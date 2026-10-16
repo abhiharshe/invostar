@@ -149,3 +149,4 @@ func main() {
 		slog.Info("API Gateway stopped cleanly")
 	}
 }
+

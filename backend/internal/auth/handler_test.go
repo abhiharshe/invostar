@@ -74,3 +74,4 @@ func TestAuthEndpoints(t *testing.T) {
 		t.Errorf("expected 401 Unauthorized, got %d", recBad.Code)
 	}
 }
+

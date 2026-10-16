@@ -83,3 +83,4 @@ func TestExpiredToken(t *testing.T) {
 		t.Errorf("expected ErrExpiredToken, got %v", err)
 	}
 }
+

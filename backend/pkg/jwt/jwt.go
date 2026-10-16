@@ -127,3 +127,4 @@ func (m *Manager) ValidateAccessToken(tokenStr string) (*Claims, error) {
 
 	return claims, nil
 }
+

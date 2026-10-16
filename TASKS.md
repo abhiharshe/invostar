@@ -13,14 +13,14 @@
 | **0** | **System Architecture & Blueprints** | 21 Docs, Master Database Schema, 7 AI Skills | **COMPLETED** ✅ |
 | **1** | **Workspace Infrastructure & Tooling** | Git, Docker Compose Infra, Makefile, `.env.example` | **COMPLETED** ✅ |
 | **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **COMPLETED** ✅ |
-| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | **COMPLETED** ✅ |
-| **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **NEXT UP** ⏳ |
-| **5** | **Dynamic RBAC & Auth Service** | Argon2id, 5-attempt lockout, single-device session, `v-can` | Planned 📋 |
-| **6** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | Planned 📋 |
-| **7** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | Planned 📋 |
-| **8** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | Planned 📋 |
-| **9** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
-| **10** | **Multi-Tax & Accounting Ledger** | VAT, GST, double-entry journal triggers, COA, depreciation | Planned 📋 |
+| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger, Auth | **COMPLETED** ✅ |
+| **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **COMPLETED** ✅ |
+| **5** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | **NEXT UP** ⏳ |
+| **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | Planned 📋 |
+| **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | Planned 📋 |
+| **8** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
+| **9** | **Dynamic Multi-Tax Engine** | VAT, GST split rules, compound taxes, inclusive math | Planned 📋 |
+| **10** | **Double-Entry Accounting Ledger** | Journal triggers, COA, period close, depreciation | Planned 📋 |
 | **11** | **Reports & Analytics Engine** | Dashboards, KPI cards, async worker, PDF/Excel/CSV exports | Planned 📋 |
 | **12** | **WhatsApp API, Chat & Support Desk** | Meta Cloud API, WebSocket team chat, support tickets | Planned 📋 |
 | **13** | **Hardening, Testing & Deployment** | Vitest, Playwright, Go race tests, pgBackRest PITR | Planned 📋 |
@@ -105,16 +105,16 @@
 
 ---
 
-### Phase 4: Nuxt 3 Frontend Scaffold, Design System Atoms & UI Shell (`frontend/`)
-- [ ] **TASK-4.1:** Initialize Nuxt 3 project with TypeScript, Vite, and Pinia.
-- [ ] **TASK-4.2:** Configure Tailwind CSS v4 in `assets/css/main.css`:
+### Phase 4: Nuxt 3 Frontend Scaffold, Design System Atoms & UI Shell (`frontend/`) (COMPLETED ✅)
+- [x] **TASK-4.1:** Initialize Nuxt 3 project with TypeScript, Vite, and Pinia.
+- [x] **TASK-4.2:** Configure Tailwind CSS v4 in `assets/css/main.css`:
   - Define `@theme` tokens: Brand Plum `#766a7a`, Hover `#5f5462`, Surface `#f3f0f5`.
   - Typography placeholders: `--font-heading` and `--font-sans`.
   - Strict spacing scale (multiples of 2 up to 8: `0`, `2`, `4`, `6`, `8`).
   - Text color hierarchy strictly `text-neutral-*`.
-- [ ] **TASK-4.3:** Setup `@nuxtjs/color-mode` supporting Light, Dark, and System modes with instant toggle.
-- [ ] **TASK-4.4:** Install and configure Remix-Icons (`remixicon` / `@remixicon/vue`).
-- [ ] **TASK-4.5:** Build Common UI Atoms in `components/common/`:
+- [x] **TASK-4.3:** Setup `@nuxtjs/color-mode` supporting Light, Dark, and System modes with instant toggle.
+- [x] **TASK-4.4:** Install and configure Remix-Icons (`remixicon` / `@remixicon/vue`).
+- [x] **TASK-4.5:** Build Common UI Atoms in `components/common/`:
   - `BaseButton.vue` (filled, outline, ghost, danger; with & without Remix-icon; loading state).
   - `BaseInput.vue` (labeled input, prefix/suffix icons, error messaging).
   - `BaseSelect.vue` (searchable, debounced API search, infinite scroll pagination).
@@ -123,11 +123,14 @@
   - `BaseConfirmDialog.vue` (mandatory deletion confirmation dialog with red action button).
   - `BaseAccordion.vue`, `BaseBreadcrumbs.vue`, `BasePageHeader.vue`, `BaseBadge.vue`.
   - `BaseSkeleton.vue` (content-shaped skeleton pulse loaders for tables, cards, forms).
-- [ ] **TASK-4.6:** Build Shell Layout in `components/layout/`:
+  - `BaseTextarea.vue`, `BaseToggle.vue`, `BaseCheckbox.vue`, `BaseRadio.vue`, `BaseDropdown.vue`, `BaseTableActions.vue`.
+- [x] **TASK-4.6:** Build Shell Layout in `components/layout/`:
   - `AppHeader.vue` (branch switcher, active cashier, theme toggle, quick search `Cmd+K`).
   - `AppSidebar.vue` (collapsible navigation with Remix-icons, dynamic permission gating).
-- [ ] **TASK-4.7:** Implement `plugins/v-can.ts` and `composables/usePermissions.ts` for runtime RBAC checks.
-- [ ] **TASK-4.8:** Implement `composables/useKeybindings.ts` for keyboard navigation.
+  - `layouts/default.vue` (sidebar, header, content canvas, footer, shortcuts).
+  - `app.vue` and `pages/index.vue` (executive dashboard, KPI cards, recent transactions table).
+- [x] **TASK-4.7:** Implement `plugins/v-can.ts` and `composables/usePermissions.ts` for runtime RBAC checks.
+- [x] **TASK-4.8:** Implement `composables/useKeybindings.ts` for keyboard navigation.
 
 ---
 

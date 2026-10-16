@@ -103,3 +103,4 @@ func main() {
 	_ = server.Shutdown(ctx)
 	slog.Info("Auth service stopped")
 }
+
