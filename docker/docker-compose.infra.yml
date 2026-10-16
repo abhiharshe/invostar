@@ -69,3 +69,4 @@ networks:
   invostar_network:
     name: invostar_network
     driver: bridge
+

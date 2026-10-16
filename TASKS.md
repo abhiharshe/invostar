@@ -12,8 +12,8 @@
 | :---: | :--- | :--- | :---: |
 | **0** | **System Architecture & Blueprints** | 21 Docs, Master Database Schema, 7 AI Skills | **COMPLETED** ✅ |
 | **1** | **Workspace Infrastructure & Tooling** | Git, Docker Compose Infra, Makefile, `.env.example` | **COMPLETED** ✅ |
-| **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **NEXT UP** ⏳ |
-| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | Planned 📋 |
+| **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **COMPLETED** ✅ |
+| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | **NEXT UP** ⏳ |
 | **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | Planned 📋 |
 | **5** | **Dynamic RBAC & Auth Service** | Argon2id, 5-attempt lockout, single-device session, `v-can` | Planned 📋 |
 | **6** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | Planned 📋 |
@@ -45,31 +45,31 @@
 
 ---
 
-### Phase 2: Database Schema & Migration Pipeline
-- [ ] **TASK-2.1:** Setup `golang-migrate` tooling and directory structure under `backend/migrations/`.
-- [ ] **TASK-2.2:** Author `000001_init_schema.up.sql` implementing core platform tables from `docs/06_DATABASE.md`:
+### Phase 2: Database Schema & Migration Pipeline (COMPLETED ✅)
+- [x] **TASK-2.1:** Setup `golang-migrate` tooling and directory structure under `backend/migrations/`.
+- [x] **TASK-2.2:** Author `000001_init_schema.up.sql` implementing core platform tables from `docs/06_DATABASE.md`:
   - `organizations`, `branches`, `warehouses`, `registers` (Domain 1).
   - `users`, `user_sessions`, `password_resets`, `auth_logs` (Domain 2 & Security).
   - `roles`, `permissions`, `user_roles`, `role_permissions` (Domain 3).
   - `system_settings`, `settings_audit_logs` (Domain 16).
   - `currencies`, `currency_exchange_rates` (Domain 17).
-- [ ] **TASK-2.3:** Author `000002_catalog_inventory.up.sql`:
+- [x] **TASK-2.3:** Author `000002_catalog_inventory.up.sql`:
   - `uom_categories`, `uoms`, `product_uom_conversions` (Domain 4).
   - `categories`, `brands`, `products`, `product_variants`, `barcodes` (Domain 5).
   - `stock_levels`, `stock_ledger_entries`, `stock_transfers` (Domain 6).
-- [ ] **TASK-2.4:** Author `000003_sales_procurement.up.sql`:
+- [x] **TASK-2.4:** Author `000003_sales_procurement.up.sql`:
   - `tax_rates`, `tax_groups`, `tax_group_rates` (Domain 7).
   - `promotions`, `coupons`, `combos`, `volume_tiers` (Domain 8).
   - `cashier_sessions`, `pos_orders`, `pos_order_items`, `pos_returns` (Domain 9).
   - `customers`, `quotations`, `invoices`, `invoice_payments`, `credit_notes` (Domain 10).
   - `vendors`, `purchase_orders`, `grns`, `vendor_bills`, `debit_notes` (Domain 11).
-- [ ] **TASK-2.5:** Author `000004_accounting_comms.up.sql`:
+- [x] **TASK-2.5:** Author `000004_accounting_comms.up.sql`:
   - `fiscal_years`, `fiscal_periods` (Domain 12).
   - `chart_of_accounts`, `journal_entries`, `journal_lines` (Domain 13).
   - `fixed_assets`, `asset_depreciation_entries` (Domain 18).
   - `pos_offline_sync_logs` (Domain 19).
   - `whatsapp_channels`, `whatsapp_messages`, `chat_channels`, `chat_messages`, `support_tickets` (Domains 14 & 15).
-- [ ] **TASK-2.6:** Write SQL Seeder Scripts under `backend/seeds/`:
+- [x] **TASK-2.6:** Write SQL Seeder Scripts under `backend/seeds/`:
   - `01_system_seed.sql`: System permissions, default admin roles, standard UOMs, system accounts.
   - `02_essential_seed.sql`: Default demo organization, flagship branch, central warehouse, register terminal.
   - `03_demo_retail_catalog.sql`: Sample grocery/apparel SKUs, barcodes, suppliers, and retail customers.

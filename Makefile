@@ -158,3 +158,4 @@ clean: ## Clean up compiled binaries, coverage files, and temporary caches
 	@rm -rf backend/bin
 	@rm -f backend/coverage.out backend/coverage.html
 	@rm -rf frontend/.nuxt frontend/.output frontend/dist
+
