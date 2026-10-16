@@ -91,3 +91,4 @@ func maskDatabaseURL(url string) string {
 	}
 	return userPassParts[0] + ":" + userPassParts[1] + ":******@" + parts[1]
 }
+

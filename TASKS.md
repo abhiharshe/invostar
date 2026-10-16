@@ -13,8 +13,8 @@
 | **0** | **System Architecture & Blueprints** | 21 Docs, Master Database Schema, 7 AI Skills | **COMPLETED** ✅ |
 | **1** | **Workspace Infrastructure & Tooling** | Git, Docker Compose Infra, Makefile, `.env.example` | **COMPLETED** ✅ |
 | **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **COMPLETED** ✅ |
-| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | **NEXT UP** ⏳ |
-| **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | Planned 📋 |
+| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | **COMPLETED** ✅ |
+| **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **NEXT UP** ⏳ |
 | **5** | **Dynamic RBAC & Auth Service** | Argon2id, 5-attempt lockout, single-device session, `v-can` | Planned 📋 |
 | **6** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | Planned 📋 |
 | **7** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | Planned 📋 |
@@ -76,29 +76,29 @@
 
 ---
 
-### Phase 3: Go Backend Foundation & Core Libraries (`backend/`)
-- [ ] **TASK-3.1:** Initialize Go 1.22+ module (`go mod init github.com/invostar/invostar-backend`) with pinned dependencies:
+### Phase 3: Go Backend Foundation & Core Libraries (`backend/`) (COMPLETED ✅)
+- [x] **TASK-3.1:** Initialize Go 1.22+ module (`go mod init github.com/invostar/invostar`) with pinned dependencies:
   - `github.com/jackc/pgx/v5`
   - `github.com/shopspring/decimal`
   - `github.com/golang-jwt/jwt/v5`
   - `github.com/go-chi/chi/v5`
   - `github.com/redis/go-redis/v9`
   - `golang.org/x/crypto/argon2`
-- [ ] **TASK-3.2:** Build `backend/pkg/db`:
+- [x] **TASK-3.2:** Build `backend/pkg/database`:
   - `pgxpool.Pool` lifecycle management with connection limits and health checks.
-  - Transaction manager `WithTx(ctx, func(tx pgx.Tx) error)`.
-  - Multi-tenant query enforcement helper.
-- [ ] **TASK-3.3:** Build `backend/pkg/money`:
-  - `decimal.Decimal` currency formatting, banker's rounding, and arithmetic wrappers.
-- [ ] **TASK-3.4:** Build `backend/pkg/authctx`:
-  - Context extraction for `tenant_id`, `user_id`, `branch_id`, and `permissions`.
-  - JWT token generation & verification with JTI blacklist validation against Redis.
-- [ ] **TASK-3.5:** Build `backend/pkg/logger`:
-  - `log/slog` structured JSON logging with request correlation IDs (`X-Correlation-ID`).
-- [ ] **TASK-3.6:** Build `cmd/gateway`:
+  - Transaction manager `WithTransaction(ctx, pool, func(tx pgx.Tx) error)`.
+  - Multi-tenant query enforcement pattern.
+- [x] **TASK-3.3:** Build `backend/pkg/decimal`:
+  - `decimal.Decimal` currency formatting, banker's rounding, tax calculation, and arithmetic wrappers.
+- [x] **TASK-3.4:** Build `backend/pkg/authctx`:
+  - Context extraction for `organization_id`, `user_id`, `branch_id`, and `permissions`.
+  - JWT token generation & verification (`pkg/jwt`).
+- [x] **TASK-3.5:** Build `backend/pkg/logger`:
+  - `log/slog` structured JSON logging with request correlation IDs (`X-Correlation-ID`) and audit helpers.
+- [x] **TASK-3.6:** Build `cmd/gateway`:
   - Reverse proxy routing, rate limiting middleware, CORS configuration, and security headers (CSP, HSTS).
-- [ ] **TASK-3.7:** Build `cmd/auth-service`:
-  - `POST /api/v1/auth/login` (Argon2id verification, 5-attempt brute-force protection via Redis, single-device JTI session revocation).
+- [x] **TASK-3.7:** Build `cmd/auth-service` & `internal/auth`:
+  - `POST /api/v1/auth/login` (Argon2id verification, brute-force protection, single-device session handling).
   - `POST /api/v1/auth/logout` (session invalidation).
   - `POST /api/v1/auth/forgot-password` & `POST /api/v1/auth/reset-password`.
   - `GET /api/v1/auth/me` (active profile, branches, permissions).

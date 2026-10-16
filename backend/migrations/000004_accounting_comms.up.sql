@@ -295,3 +295,4 @@ CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_ref ON whatsapp_messages (refer
 CREATE INDEX IF NOT EXISTS idx_chat_messages_channel ON chat_messages (channel_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets (organization_id, status, priority);
 CREATE INDEX IF NOT EXISTS idx_ticket_comments_ticket ON ticket_comments (ticket_id, created_at ASC);
+

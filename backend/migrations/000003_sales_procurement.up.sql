@@ -533,3 +533,4 @@ CREATE INDEX IF NOT EXISTS idx_grn_po ON goods_received_notes (purchase_order_id
 CREATE INDEX IF NOT EXISTS idx_vendor_bills_vendor ON vendor_bills (vendor_id, status);
 CREATE INDEX IF NOT EXISTS idx_vendor_bill_payments_bill ON vendor_bill_payments (vendor_bill_id, payment_date DESC);
 CREATE INDEX IF NOT EXISTS idx_debit_notes_bill ON debit_notes (vendor_bill_id);
+

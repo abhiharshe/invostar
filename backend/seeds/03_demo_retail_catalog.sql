@@ -200,3 +200,4 @@ BEGIN
     ON CONFLICT (organization_id, code) DO NOTHING;
 
 END $$;
+

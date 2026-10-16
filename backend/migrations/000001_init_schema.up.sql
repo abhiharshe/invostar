@@ -286,3 +286,4 @@ CREATE INDEX IF NOT EXISTS idx_system_settings_lookup ON system_settings (organi
 CREATE INDEX IF NOT EXISTS idx_system_settings_category ON system_settings (organization_id, category);
 
 CREATE INDEX IF NOT EXISTS idx_fx_rates_lookup ON currency_exchange_rates (organization_id, from_currency_id, to_currency_id, effective_date DESC);
+

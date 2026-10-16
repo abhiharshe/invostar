@@ -66,3 +66,4 @@ VALUES
     ('settings:general:manage', 'settings', 'general', 'manage', 'Manage System Settings', 'Configure tenant-wide, branch, and register settings'),
     ('reports:analytics:view', 'reports', 'analytics', 'view', 'View Business Analytics', 'Access executive dashboards, sales KPIs, and audit trails')
 ON CONFLICT (code) DO NOTHING;
+

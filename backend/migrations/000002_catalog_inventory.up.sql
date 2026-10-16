@@ -232,3 +232,4 @@ CREATE INDEX IF NOT EXISTS idx_stock_transfers_org ON stock_transfers (organizat
 CREATE INDEX IF NOT EXISTS idx_stock_transfer_items_tx ON stock_transfer_items (stock_transfer_id);
 
 CREATE INDEX IF NOT EXISTS idx_stock_adjustments_org ON stock_adjustments (organization_id, created_at DESC);
+
