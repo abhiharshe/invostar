@@ -1,0 +1,184 @@
+# 🛡️ Invostar — Dynamic Role-Based Access Control (RBAC) Specification
+
+This document details the architecture, relational schema, permission hierarchy, and enforcement mechanisms for the **Dynamic RBAC System** in Invostar.
+
+---
+
+## 1. System Vision & Dynamic Philosophy
+
+In modern multi-store and enterprise retail, static hardcoded roles (`admin`, `cashier`) fail to accommodate real-world business structures.
+
+Invostar implements **Dynamic RBAC**:
+1. **Dynamic Roles:** Organizations can create, modify, clone, and delete custom roles at runtime (e.g., `"Senior Cashier"`, `"Night Warehouse Lead"`, `"Assistant Store Manager"`, `"Support Lead"`).
+2. **Granular Permission Registry:** Permissions are fine-grained strings formatted as `<domain>:<resource>:<action>`.
+3. **Multi-Scope Hierarchy:** A single user can hold different roles across different locations (e.g., a user is a *Store Manager* in Branch A, but only a *Cashier* in Branch B, or an *Auditor* organization-wide).
+4. **Immediate Invalidation:** When a role's permissions are modified, token claims and cache layers are updated or invalidated instantly without requiring user re-login.
+
+---
+
+## 2. Permission Taxonomy & Registry
+
+Permissions are defined in a structured hierarchy:
+
+```
+<domain>:<resource>:<action>
+```
+
+### Comprehensive Permission Matrix:
+
+| Domain | Resource | Permission Code | Description |
+| :--- | :--- | :--- | :--- |
+| **POS** | Cart | `pos:cart:view` | Access the POS billing screen |
+| | | `pos:cart:discount` | Apply line-item or cart-level discounts |
+| | | `pos:cart:price_override` | Override standard selling price (Manager authorization) |
+| | | `pos:cart:void` | Void items or cancel active transactions |
+| | | `pos:cart:park` | Park and recall customer orders |
+| | Session | `pos:session:open` | Open register and enter opening cash float |
+| | | `pos:session:close` | Perform end-of-day Z-Report reconciliation |
+| | | `pos:session:safe_drop` | Perform mid-shift cash drops to safe |
+| **Catalog** | Products | `catalog:product:view` | View product lists and pricing |
+| | | `catalog:product:create` | Add new products and variants |
+| | | `catalog:product:edit` | Edit descriptions, categories, and barcodes |
+| | | `catalog:product:delete` | Archive or delete products |
+| | Pricing | `catalog:price:view_cost` | View confidential item cost price and margins |
+| | | `catalog:price:edit` | Update retail and wholesale price tiers |
+| **Inventory** | Stock | `inventory:stock:view` | View warehouse stock on hand |
+| | Transfers | `inventory:transfer:create` | Request stock transfer between warehouses |
+| | | `inventory:transfer:approve`| Authorize dispatch of in-transit transfer |
+| | | `inventory:transfer:receive`| Confirm receipt and report discrepancy |
+| | Adjustments | `inventory:adjust:create` | Create shrinkage, damage, or audit adjustment |
+| **Invoicing** | Invoices | `invoicing:invoice:create` | Generate B2B tax invoices |
+| | | `invoicing:invoice:approve`| Finalize and issue invoices |
+| | | `invoicing:credit_note` | Issue sales return credit notes |
+| **Accounting** | Ledger | `accounting:journal:view` | Inspect general ledger entries |
+| | | `accounting:journal:post` | Create manual adjusting journal entries |
+| | Reports | `accounting:report:financial`| View P&L, Balance Sheet, and Trial Balance |
+| **Collaboration**| Chat | `chat:channel:create` | Create new department/store chat channels |
+| | | `chat:broadcast:send` | Send urgent broadcast announcements |
+| | Tickets | `tickets:ticket:view` | Access support tickets |
+| | | `tickets:ticket:manage` | Assign, prioritize, and close support tickets |
+| **WhatsApp** | Messages | `whatsapp:message:send` | Dispatch manual WhatsApp messages or invoices |
+| | Templates | `whatsapp:template:manage` | Configure Meta WhatsApp HSM templates |
+| **RBAC** | Roles | `rbac:role:manage` | Create, edit, and assign roles and permissions |
+
+---
+
+## 3. Database Schema Blueprint
+
+```mermaid
+erDiagram
+    ORGANIZATIONS ||--o{ ROLES : defines
+    PERMISSIONS ||--o{ ROLE_PERMISSIONS : contains
+    ROLES ||--o{ ROLE_PERMISSIONS : assigned_to
+    USERS ||--o{ USER_ROLES : has
+    ROLES ||--o{ USER_ROLES : grants
+    BRANCHES ||--o{ USER_ROLES : scopes
+```
+
+```sql
+-- System-wide master permission registry (immutable seeds)
+CREATE TABLE permissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(100) NOT NULL UNIQUE,       -- e.g. 'pos:cart:discount'
+    domain VARCHAR(50) NOT NULL,              -- e.g. 'pos'
+    resource VARCHAR(50) NOT NULL,            -- e.g. 'cart'
+    action VARCHAR(50) NOT NULL,              -- e.g. 'discount'
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Dynamically defined roles per organization
+CREATE TABLE roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,               -- e.g. 'Floor Supervisor'
+    description TEXT,
+    is_system BOOLEAN NOT NULL DEFAULT FALSE, -- Protect default roles from deletion
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(organization_id, name)
+);
+
+-- Role-to-Permission mapping
+CREATE TABLE role_permissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(role_id, permission_id)
+);
+
+-- User assignment with multi-branch scoping
+CREATE TABLE user_roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    branch_id UUID REFERENCES branches(id) ON DELETE CASCADE, -- NULL means Organization-wide!
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(organization_id, user_id, role_id, branch_id)
+);
+```
+
+---
+
+## 4. Enforcement Architecture
+
+### 4.1 Backend Enforcement (Go API Gateway & Microservices)
+1. **Context Extraction:** Upon validating the JWT, the API Gateway or auth middleware queries Redis for the active user's permissions:
+   - Key: `rbac:perms:{organization_id}:{user_id}:{branch_id}`
+   - Value: Compressed Bitset or JSON array of permission codes.
+2. **Route Middleware:**
+   ```go
+   // Example in Go router
+   r.With(rbac.RequirePermission("pos:cart:discount")).Post("/api/v1/pos/cart/discount", h.ApplyDiscount)
+   r.With(rbac.RequirePermission("accounting:journal:post")).Post("/api/v1/accounting/journals", h.PostJournal)
+   ```
+3. **Manager Override Flow (Step-Up Authorization):**
+   - If a cashier attempts an action without permission (e.g., a discount $>10\%$ or line void), the POS screen displays a **"Manager Authorization Required"** prompt.
+   - A manager enters their PIN or swipes their card.
+   - A short-lived step-up token ($5\text{ minute TTL}$) authorizes the single action and logs an audit trail.
+
+---
+
+### 4.2 Frontend Enforcement (Nuxt 3)
+
+1. **Pinia Store (`stores/permissions.ts`):**
+   ```typescript
+   export const usePermissionsStore = defineStore('permissions', () => {
+     const permissions = ref<Set<string>>(new Set());
+
+     const has = (perm: string): boolean => {
+       return permissions.value.has(perm) || permissions.value.has('*');
+     };
+
+     return { permissions, has };
+   });
+   ```
+
+2. **Custom Vue Directive (`v-can`):**
+   ```vue
+   <!-- frontend/plugins/v-can.ts -->
+   <button v-can="'pos:cart:price_override'" class="btn-warning">
+     Override Price
+   </button>
+   ```
+
+3. **Page Route Middleware:**
+   ```typescript
+   // pages/accounting/ledger.vue
+   definePageMeta({
+     middleware: ['auth', 'require-permission'],
+     permission: 'accounting:journal:view'
+   });
+   ```
+
+---
+
+## 5. Audit Logging for Permission Changes
+
+Any creation of a role, modification of permissions, or assignment of a role to a user writes an immutable record to `audit_logs`:
+- Timestamp, Actor User ID, Target Role/User ID, Previous Permissions, New Permissions, IP Address.
+

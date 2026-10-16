@@ -1,0 +1,272 @@
+# 📋 Invostar — Master Task Tracker & Execution Plan
+
+> **Application:** Invostar (Microservices ERP & High-Speed POS)  
+> **Brand Identity:** Primary `#766a7a` (Slate Mauve), Text `text-neutral-*`, Remix-Icons, Tailwind v4+  
+> **Status:** Phase 1 Scaffolding Ready • All 21 Architecture Specs Approved  
+
+---
+
+## 🧭 Milestone Progress Overview
+
+| Phase | Milestone Description | Target Deliverables | Status |
+| :---: | :--- | :--- | :---: |
+| **0** | **System Architecture & Blueprints** | 21 Docs, Master Database Schema, 7 AI Skills | **COMPLETED** ✅ |
+| **1** | **Workspace Infrastructure & Tooling** | Git, Docker Compose Infra, Makefile, `.env.example` | **COMPLETED** ✅ |
+| **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **NEXT UP** ⏳ |
+| **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger | Planned 📋 |
+| **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | Planned 📋 |
+| **5** | **Dynamic RBAC & Auth Service** | Argon2id, 5-attempt lockout, single-device session, `v-can` | Planned 📋 |
+| **6** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | Planned 📋 |
+| **7** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | Planned 📋 |
+| **8** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | Planned 📋 |
+| **9** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
+| **10** | **Multi-Tax & Accounting Ledger** | VAT, GST, double-entry journal triggers, COA, depreciation | Planned 📋 |
+| **11** | **Reports & Analytics Engine** | Dashboards, KPI cards, async worker, PDF/Excel/CSV exports | Planned 📋 |
+| **12** | **WhatsApp API, Chat & Support Desk** | Meta Cloud API, WebSocket team chat, support tickets | Planned 📋 |
+| **13** | **Hardening, Testing & Deployment** | Vitest, Playwright, Go race tests, pgBackRest PITR | Planned 📋 |
+
+---
+
+## 🛠️ Detailed Phase-by-Phase Task Breakdown
+
+### Phase 1: Workspace Infrastructure & Container Topology (COMPLETED ✅)
+- [x] **TASK-1.1:** Initialize Git repository and author comprehensive `.gitignore` (ignoring Go build artifacts, Node modules, `.env` files, temporary SQLite/IndexedDB caches, and OS files).
+- [x] **TASK-1.2:** Create root `.env.example` containing application secrets placeholders, database credentials, Redis ports, JWT key pairs, and master encryption key (`APP_KEY`).
+- [x] **TASK-1.3:** Create `docker/docker-compose.infra.yml` orchestrating:
+  - PostgreSQL 16+ Alpine with persistent named volumes and healthcheck probes.
+  - Redis 7+ Alpine with persistent snapshot volume and connection password.
+- [x] **TASK-1.4:** Create root `Makefile` with standardized cross-platform targets:
+  - `make dev-infra` (launches database & redis containers).
+  - `make dev-backend` (runs Go API Gateway and microservices).
+  - `make dev-frontend` (launches Nuxt 3 dev server on port 3000).
+  - `make migrate-up` / `make migrate-down` (database migrations).
+  - `make seed-system` / `make seed-essential` / `make seed-demo`.
+  - `make test` / `make lint` / `make clean`.
+
+---
+
+### Phase 2: Database Schema & Migration Pipeline
+- [ ] **TASK-2.1:** Setup `golang-migrate` tooling and directory structure under `backend/migrations/`.
+- [ ] **TASK-2.2:** Author `000001_init_schema.up.sql` implementing core platform tables from `docs/06_DATABASE.md`:
+  - `organizations`, `branches`, `warehouses`, `registers` (Domain 1).
+  - `users`, `user_sessions`, `password_resets`, `auth_logs` (Domain 2 & Security).
+  - `roles`, `permissions`, `user_roles`, `role_permissions` (Domain 3).
+  - `system_settings`, `settings_audit_logs` (Domain 16).
+  - `currencies`, `currency_exchange_rates` (Domain 17).
+- [ ] **TASK-2.3:** Author `000002_catalog_inventory.up.sql`:
+  - `uom_categories`, `uoms`, `product_uom_conversions` (Domain 4).
+  - `categories`, `brands`, `products`, `product_variants`, `barcodes` (Domain 5).
+  - `stock_levels`, `stock_ledger_entries`, `stock_transfers` (Domain 6).
+- [ ] **TASK-2.4:** Author `000003_sales_procurement.up.sql`:
+  - `tax_rates`, `tax_groups`, `tax_group_rates` (Domain 7).
+  - `promotions`, `coupons`, `combos`, `volume_tiers` (Domain 8).
+  - `cashier_sessions`, `pos_orders`, `pos_order_items`, `pos_returns` (Domain 9).
+  - `customers`, `quotations`, `invoices`, `invoice_payments`, `credit_notes` (Domain 10).
+  - `vendors`, `purchase_orders`, `grns`, `vendor_bills`, `debit_notes` (Domain 11).
+- [ ] **TASK-2.5:** Author `000004_accounting_comms.up.sql`:
+  - `fiscal_years`, `fiscal_periods` (Domain 12).
+  - `chart_of_accounts`, `journal_entries`, `journal_lines` (Domain 13).
+  - `fixed_assets`, `asset_depreciation_entries` (Domain 18).
+  - `pos_offline_sync_logs` (Domain 19).
+  - `whatsapp_channels`, `whatsapp_messages`, `chat_channels`, `chat_messages`, `support_tickets` (Domains 14 & 15).
+- [ ] **TASK-2.6:** Write SQL Seeder Scripts under `backend/seeds/`:
+  - `01_system_seed.sql`: System permissions, default admin roles, standard UOMs, system accounts.
+  - `02_essential_seed.sql`: Default demo organization, flagship branch, central warehouse, register terminal.
+  - `03_demo_retail_catalog.sql`: Sample grocery/apparel SKUs, barcodes, suppliers, and retail customers.
+
+---
+
+### Phase 3: Go Backend Foundation & Core Libraries (`backend/`)
+- [ ] **TASK-3.1:** Initialize Go 1.22+ module (`go mod init github.com/invostar/invostar-backend`) with pinned dependencies:
+  - `github.com/jackc/pgx/v5`
+  - `github.com/shopspring/decimal`
+  - `github.com/golang-jwt/jwt/v5`
+  - `github.com/go-chi/chi/v5`
+  - `github.com/redis/go-redis/v9`
+  - `golang.org/x/crypto/argon2`
+- [ ] **TASK-3.2:** Build `backend/pkg/db`:
+  - `pgxpool.Pool` lifecycle management with connection limits and health checks.
+  - Transaction manager `WithTx(ctx, func(tx pgx.Tx) error)`.
+  - Multi-tenant query enforcement helper.
+- [ ] **TASK-3.3:** Build `backend/pkg/money`:
+  - `decimal.Decimal` currency formatting, banker's rounding, and arithmetic wrappers.
+- [ ] **TASK-3.4:** Build `backend/pkg/authctx`:
+  - Context extraction for `tenant_id`, `user_id`, `branch_id`, and `permissions`.
+  - JWT token generation & verification with JTI blacklist validation against Redis.
+- [ ] **TASK-3.5:** Build `backend/pkg/logger`:
+  - `log/slog` structured JSON logging with request correlation IDs (`X-Correlation-ID`).
+- [ ] **TASK-3.6:** Build `cmd/gateway`:
+  - Reverse proxy routing, rate limiting middleware, CORS configuration, and security headers (CSP, HSTS).
+- [ ] **TASK-3.7:** Build `cmd/auth-service`:
+  - `POST /api/v1/auth/login` (Argon2id verification, 5-attempt brute-force protection via Redis, single-device JTI session revocation).
+  - `POST /api/v1/auth/logout` (session invalidation).
+  - `POST /api/v1/auth/forgot-password` & `POST /api/v1/auth/reset-password`.
+  - `GET /api/v1/auth/me` (active profile, branches, permissions).
+
+---
+
+### Phase 4: Nuxt 3 Frontend Scaffold, Design System Atoms & UI Shell (`frontend/`)
+- [ ] **TASK-4.1:** Initialize Nuxt 3 project with TypeScript, Vite, and Pinia.
+- [ ] **TASK-4.2:** Configure Tailwind CSS v4 in `assets/css/main.css`:
+  - Define `@theme` tokens: Brand Plum `#766a7a`, Hover `#5f5462`, Surface `#f3f0f5`.
+  - Typography placeholders: `--font-heading` and `--font-sans`.
+  - Strict spacing scale (multiples of 2 up to 8: `0`, `2`, `4`, `6`, `8`).
+  - Text color hierarchy strictly `text-neutral-*`.
+- [ ] **TASK-4.3:** Setup `@nuxtjs/color-mode` supporting Light, Dark, and System modes with instant toggle.
+- [ ] **TASK-4.4:** Install and configure Remix-Icons (`remixicon` / `@remixicon/vue`).
+- [ ] **TASK-4.5:** Build Common UI Atoms in `components/common/`:
+  - `BaseButton.vue` (filled, outline, ghost, danger; with & without Remix-icon; loading state).
+  - `BaseInput.vue` (labeled input, prefix/suffix icons, error messaging).
+  - `BaseSelect.vue` (searchable, debounced API search, infinite scroll pagination).
+  - `BaseCard.vue` (header, body, footer slots with `p-4`/`p-6` padding).
+  - `BaseModal.vue` (focus trap, backdrop, escape dismiss).
+  - `BaseConfirmDialog.vue` (mandatory deletion confirmation dialog with red action button).
+  - `BaseAccordion.vue`, `BaseBreadcrumbs.vue`, `BasePageHeader.vue`, `BaseBadge.vue`.
+  - `BaseSkeleton.vue` (content-shaped skeleton pulse loaders for tables, cards, forms).
+- [ ] **TASK-4.6:** Build Shell Layout in `components/layout/`:
+  - `AppHeader.vue` (branch switcher, active cashier, theme toggle, quick search `Cmd+K`).
+  - `AppSidebar.vue` (collapsible navigation with Remix-icons, dynamic permission gating).
+- [ ] **TASK-4.7:** Implement `plugins/v-can.ts` and `composables/usePermissions.ts` for runtime RBAC checks.
+- [ ] **TASK-4.8:** Implement `composables/useKeybindings.ts` for keyboard navigation.
+
+---
+
+### Phase 5: Interactive First-Time Onboarding Wizard
+- [ ] **TASK-5.1:** Build backend onboarding service endpoint (`POST /api/v1/onboarding/setup`):
+  - Validates company is uninitialized.
+  - Injects organization details, base currency, and fiscal calendar.
+  - Creates primary flagship store, central warehouse, and terminal register.
+  - Creates SuperAdmin user account with hashed password.
+  - Automatically triggers Tier-1 and Tier-2 seeders in an atomic transaction.
+- [ ] **TASK-5.2:** Build frontend onboarding wizard page (`pages/onboarding.vue`):
+  - Step 1: Organization profile, country, currency, and tax regime.
+  - Step 2: Store location & POS terminal register setup.
+  - Step 3: SuperAdmin credentials setup.
+  - Step 4: Initial catalog selection (Grocery, Retail Apparel, Electronics, or Blank).
+  - Completion: Automated login and redirect to Executive Dashboard.
+
+---
+
+### Phase 6: Multi-UOM Catalog Master & Inventory Engine
+- [ ] **TASK-6.1:** Build UOM Conversion Engine (`internal/domain/uom`):
+  - Multi-tier unit multiplier calculator (e.g. $1 \text{ Carton} = 10 \text{ Boxes} = 240 \text{ Pieces}$).
+  - Quantity translation between packaging UOM and Base stocking UOM.
+- [ ] **TASK-6.2:** Build Catalog & Barcode Service (`cmd/catalog-service`):
+  - CRUD for Products, Variants, SKUs, and Barcodes (Code 128, EAN-13).
+  - High-speed barcode lookup API (`GET /api/v1/catalog/barcode/:code`) with Redis caching.
+- [ ] **TASK-6.3:** Build Multi-Warehouse Inventory Service (`cmd/inventory-service`):
+  - Real-time stock levels with `SELECT FOR UPDATE` locking.
+  - Immutable stock movement logging (`stock_ledger_entries`).
+  - Stock Transfer Orders with In-Transit status tracking and discrepancy logging.
+  - Physical stocktaking & stock adjustments with reason codes.
+- [ ] **TASK-6.4:** Build Frontend Catalog & Inventory Pages:
+  - `pages/inventory/products.vue` (searchable data grid with 3-dots row actions).
+  - `pages/inventory/stock.vue` (multi-warehouse stock visibility matrix).
+  - `pages/inventory/transfers.vue` (transfer orders workflow).
+
+---
+
+### Phase 7: High-Speed Web POS Counter & Offline Survivability
+- [ ] **TASK-7.1:** Build Cashier Session & Register Management (`cmd/pos-service`):
+  - Shift opening float, blind drops, and Cashier X/Z reports.
+- [ ] **TASK-7.2:** Build Frontend POS Counter (`pages/pos/index.vue`):
+  - Touch-friendly visual category tabs and item grid.
+  - Dedicated cart ticket panel with live line-item discounts and multi-UOM selector.
+  - Keyboard wedge barcode listener (`<40ms` keystroke burst detector).
+  - Cashier hotkeys (`F1` Search, `F2` Qty, `F4` Discount, `F8` Hold, `F9` Pay, `Esc` Cancel).
+  - Multi-cart parking and instant recall (`posCart` Pinia store).
+  - Multi-tender split payment modal (Cash, Card, Dynamic QR, Store Credit).
+  - ESC/POS thermal receipt formatting (80mm/58mm) and cash drawer kick.
+- [ ] **TASK-7.3:** Build POS Returns & Exchanges Workflow:
+  - Receipt barcode lookup, restocking vs damaged quarantine routing, thermal return slips.
+- [ ] **TASK-7.4:** Implement Offline POS Survivability & Background Sync Engine:
+  - Client-side `IndexedDB` caching for catalog, barcodes, and active promotions.
+  - Offline receipt sequencing (`OFF-REG01-YYYYMMDD-SEQ`) with SHA-256 hash chaining.
+  - Background synchronization queue with idempotency keys (`POST /api/v1/pos/sync/batch`).
+  - Inventory overdraft conflict reconciliation with manager review logs.
+
+---
+
+### Phase 8: B2B Commercial Sales, Invoicing & Procurement
+- [ ] **TASK-8.1:** Build B2B Sales Workflow (`cmd/billing-service`):
+  - Quotations / Formal Estimates $\rightarrow$ Proforma Invoices $\rightarrow$ Commercial Tax Invoices $\rightarrow$ Delivery Challans.
+  - Full & partial customer payment allocations against open balances.
+  - Credit Notes with sales returns and tax reversal adjustments.
+  - Branded executive PDF generator (`#766a7a` header, logo, QR code).
+- [ ] **TASK-8.2:** Build Vendor Procurement & Landed Cost Engine (`cmd/procurement-service`):
+  - Purchase Orders $\rightarrow$ Goods Received Notes (GRN).
+  - Landed Cost Allocation (freight, shipping, customs distributed by value or weight).
+  - 3-Way Matching algorithm (PO vs GRN vs Vendor Bill with variance flags).
+  - Vendor Bill disbursements and Debit Notes.
+- [ ] **TASK-8.3:** Build Multi-Currency & Forex Engine:
+  - Dual currency recording (Transaction currency + Base reporting currency).
+  - Realized FX Gain/Loss calculation on payment settlement dates.
+  - Month-end unrealized FX revaluation routine.
+
+---
+
+### Phase 9: Dynamic Multi-Tax Engine
+- [ ] **TASK-9.1:** Build Tax Engine Service (`cmd/tax-service`):
+  - Flat tax rates (VAT 5%, 15%, 20%).
+  - Split tax rules (GST CGST + SGST vs IGST).
+  - Compound / cascading taxes.
+  - Tax-inclusive reverse calculations ($\text{Base} = \frac{\text{Gross}}{1 + r}$).
+  - Customer tax exemption certificates and zero-rated export handling.
+
+---
+
+### Phase 10: Double-Entry Accounting Ledger & Financial Year Management
+- [ ] **TASK-10.1:** Build General Ledger Service (`cmd/accounting-service`):
+  - Hierarchical Chart of Accounts (COA) blueprint (1000s Assets to 6000s Expenses).
+  - Automated balanced journal entry generation ($\sum \text{Debits} \equiv \sum \text{Credits}$) triggered by POS checkouts, invoices, payments, GRNs, and inventory adjustments.
+  - Immutability enforcement: Voiding via explicit reversing entries only.
+- [ ] **TASK-10.2:** Build Financial Year & Period Closing Engine:
+  - Fiscal calendars (Jan-Dec, Apr-Mar, Jul-Jun, 4-4-5).
+  - Monthly soft locks (review mode) and hard fiscal closes.
+  - Automated Year-End Closing entry transferring Net Profit/Loss into Retained Earnings (`3020`).
+- [ ] **TASK-10.3:** Build Fixed Asset Sub-Ledger:
+  - Asset register, Straight-Line & Declining-Balance schedules.
+  - Automated monthly depreciation cron batch (`Debit 6050` / `Credit 1590`).
+  - Asset disposal gain/loss postings (`4070` / `6060`).
+
+---
+
+### Phase 11: Reports, Business Intelligence & Analytics Engine
+- [ ] **TASK-11.1:** Build Visual Dashboard & KPI Metric Cards:
+  - Interactive ApexCharts / Chart.js graphs with click-through drill-down.
+  - Global filter drawer (Date presets, Branch/Warehouse, Cashier, Category, Tender).
+- [ ] **TASK-11.2:** Build Multi-Format Export Engine:
+  - Branded executive PDF (`#766a7a`), multi-sheet Excel (.xlsx) with formulas, streaming CSV for $>50\text{K}$ rows, and 80mm thermal summary slips.
+  - Asynchronous background worker with Redis Streams queue and WebSocket completion push.
+- [ ] **TASK-11.3:** Implement All 7 Report Domains:
+  1. Sales & POS (Daily summary, Cashier X/Z, tender breakdown, returns, hourly heatmap).
+  2. B2B Accounts Receivable (Aging $0-30/31-60/61-90/90+$, customer ledger, quote funnel).
+  3. Procurement & Accounts Payable (Vendor bill aging, vendor statements, 3-way match audit).
+  4. Inventory & Warehouse (WAC/FIFO valuation, bin cards, low stock triggers, batch expiry, ABC analysis).
+  5. Tax & Compliance (Output vs Input net liability, jurisdiction split, HSN/SAC register).
+  6. Double-Entry Financial (Trial Balance, P&L Statement, Balance Sheet, General Ledger, Cash Flow).
+  7. Audit & Security (Manager overrides, cash drawer pops, login lockouts, active sessions).
+
+---
+
+### Phase 12: Real-Time Team Collaboration & Customer Messaging
+- [ ] **TASK-12.1:** Build WhatsApp Cloud API Microservice (`cmd/notification-service`):
+  - Automated digital POS e-receipts and B2B Tax Invoices with payment links.
+  - Delivery updates and Meta HSM pre-approved template manager.
+- [ ] **TASK-12.2:** Build Internal Team Chat & Support Desk (`cmd/collaboration-service`):
+  - WebSocket team chat (store channels, direct messages, contextual transaction threads).
+  - Support ticketing state machine with SLA tracking and customer/internal routing.
+
+---
+
+### Phase 13: Hardening, Testing & Production Deployment
+- [ ] **TASK-13.1:** Author Automated Test Suites:
+  - Go table-driven unit tests for all math engines (Tax, Currency, Pricing, Depreciation).
+  - PostgreSQL integration tests using transactional rollbacks (`tx.Rollback`).
+  - Vitest store & composable tests (Pinia isolation, barcode wedge simulation).
+  - Playwright E2E tests for Cashier checkout, returns, and B2B billing flows.
+- [ ] **TASK-13.2:** Configure Production Deployment & Disaster Recovery:
+  - Docker Compose production topology with Nginx/Caddy reverse proxy and SSL.
+  - Continuous 60-second WAL streaming (`pgBackRest`) to S3/MinIO for PITR recovery.
+  - Tenant export and import tooling (`invostar-cli tenant export/import`).
+
