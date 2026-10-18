@@ -338,6 +338,12 @@ const quickActions = [
     to: '/inventory/transfers/new',
     icon: 'ri-exchange-line',
   },
+  {
+    title: 'Platform Onboarding Wizard',
+    description: 'First-time organization & hardware setup',
+    to: '/onboarding',
+    icon: 'ri-rocket-line',
+  },
 ]
 
 const peripherals = [

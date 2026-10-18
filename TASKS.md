@@ -15,8 +15,8 @@
 | **2** | **Database Migrations & Seeders** | PostgreSQL 16 schema, `golang-migrate`, 3-Tier Seeders | **COMPLETED** ✅ |
 | **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger, Auth | **COMPLETED** ✅ |
 | **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **COMPLETED** ✅ |
-| **5** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | **NEXT UP** ⏳ |
-| **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | Planned 📋 |
+| **5** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | **COMPLETED** ✅ |
+| **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | **NEXT UP** ⏳ |
 | **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | Planned 📋 |
 | **8** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
 | **9** | **Dynamic Multi-Tax Engine** | VAT, GST split rules, compound taxes, inclusive math | Planned 📋 |
@@ -134,19 +134,20 @@
 
 ---
 
-### Phase 5: Interactive First-Time Onboarding Wizard
-- [ ] **TASK-5.1:** Build backend onboarding service endpoint (`POST /api/v1/onboarding/setup`):
+### Phase 5: Interactive First-Time Onboarding Wizard (COMPLETED ✅)
+- [x] **TASK-5.1:** Build backend onboarding service endpoint (`POST /api/v1/onboarding/setup`) & (`GET /api/v1/onboarding/status`):
   - Validates company is uninitialized.
   - Injects organization details, base currency, and fiscal calendar.
   - Creates primary flagship store, central warehouse, and terminal register.
-  - Creates SuperAdmin user account with hashed password.
+  - Creates SuperAdmin user account with Argon2id password hash.
   - Automatically triggers Tier-1 and Tier-2 seeders in an atomic transaction.
-- [ ] **TASK-5.2:** Build frontend onboarding wizard page (`pages/onboarding.vue`):
+  - Issues JWT tokens for immediate authenticated session.
+- [x] **TASK-5.2:** Build frontend onboarding wizard page (`pages/onboarding.vue`):
   - Step 1: Organization profile, country, currency, and tax regime.
   - Step 2: Store location & POS terminal register setup.
-  - Step 3: SuperAdmin credentials setup.
-  - Step 4: Initial catalog selection (Grocery, Retail Apparel, Electronics, or Blank).
-  - Completion: Automated login and redirect to Executive Dashboard.
+  - Step 3: SuperAdmin credentials setup with password strength meter.
+  - Step 4: Initial catalog selection (Grocery, Retail Apparel, or Blank Canvas).
+  - Completion: Celebration screen with automated login and redirect to Executive Dashboard.
 
 ---
 

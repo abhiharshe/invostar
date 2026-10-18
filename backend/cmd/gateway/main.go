@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/invostar/invostar/internal/auth"
+	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
@@ -114,6 +115,9 @@ func main() {
 	// Mount Domain Services
 	authHandler := auth.NewHandler(nil, nil, jwtMgr)
 	r.Mount("/api/v1/auth", authHandler.Routes())
+
+	onboardingHandler := onboarding.NewHandler(nil, jwtMgr)
+	r.Mount("/api/v1/onboarding", onboardingHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{

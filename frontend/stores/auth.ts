@@ -37,14 +37,24 @@ export const useAuthStore = defineStore('auth', () => {
   const permissions = computed(() => user.value?.permissions || [])
   const roles = computed(() => user.value?.roles || [])
 
-  function setAuth(newUser: UserProfile, newTokens: AuthTokens) {
+  const organizationName = ref<string>('Invostar Retail Group')
+  const branchName = computed(() => activeBranch.value?.name || 'Main Downtown Store')
+
+  function setAuth(newUser: UserProfile, newTokens: AuthTokens, orgName?: string) {
     user.value = newUser
     tokens.value = newTokens
+    if (orgName) {
+      organizationName.value = orgName
+    }
   }
 
   function clearAuth() {
     user.value = null
     tokens.value = null
+  }
+
+  function logout() {
+    clearAuth()
   }
 
   function setActiveBranch(branch: BranchInfo) {
@@ -55,12 +65,15 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     tokens,
     activeBranch,
+    organizationName,
+    branchName,
     isAuthenticated,
     isSuperadmin,
     permissions,
     roles,
     setAuth,
     clearAuth,
+    logout,
     setActiveBranch,
   }
 })
