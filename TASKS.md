@@ -211,7 +211,7 @@
 ---
 
 ### Phase 9: Dynamic Multi-Tax Engine
-- [ ] **TASK-9.1:** Build Tax Engine Service (`cmd/tax-service`):
+- [x] **TASK-9.1:** Build Tax Engine Service (`cmd/tax-service` & `internal/tax` & `frontend/pages/settings/taxes.vue`):
   - Flat tax rates (VAT 5%, 15%, 20%).
   - Split tax rules (GST CGST + SGST vs IGST).
   - Compound / cascading taxes.

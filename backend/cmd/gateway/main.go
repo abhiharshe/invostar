@@ -19,6 +19,7 @@ import (
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
+	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
@@ -138,6 +139,9 @@ func main() {
 
 	procurementHandler := procurement.NewHandler(nil)
 	r.Mount("/api/v1/procurement", procurementHandler.Routes())
+
+	taxHandler := tax.NewHandler(nil)
+	r.Mount("/api/v1/tax", taxHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{
