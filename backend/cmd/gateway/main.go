@@ -13,6 +13,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/invostar/invostar/internal/auth"
+	"github.com/invostar/invostar/internal/catalog"
+	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
@@ -118,6 +120,12 @@ func main() {
 
 	onboardingHandler := onboarding.NewHandler(nil, jwtMgr)
 	r.Mount("/api/v1/onboarding", onboardingHandler.Routes())
+
+	catalogHandler := catalog.NewHandler(nil, nil)
+	r.Mount("/api/v1/catalog", catalogHandler.Routes())
+
+	inventoryHandler := inventory.NewHandler(nil)
+	r.Mount("/api/v1/inventory", inventoryHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{

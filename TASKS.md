@@ -16,8 +16,8 @@
 | **3** | **Go Backend Foundation & Core Libs** | `pgx/v5` pool, decimal math, authctx, slog logger, Auth | **COMPLETED** ✅ |
 | **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **COMPLETED** ✅ |
 | **5** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | **COMPLETED** ✅ |
-| **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | **NEXT UP** ⏳ |
-| **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | Planned 📋 |
+| **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | **COMPLETED** ✅ |
+| **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | **NEXT UP** ⏳ |
 | **8** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
 | **9** | **Dynamic Multi-Tax Engine** | VAT, GST split rules, compound taxes, inclusive math | Planned 📋 |
 | **10** | **Double-Entry Accounting Ledger** | Journal triggers, COA, period close, depreciation | Planned 📋 |
@@ -151,22 +151,23 @@
 
 ---
 
-### Phase 6: Multi-UOM Catalog Master & Inventory Engine
-- [ ] **TASK-6.1:** Build UOM Conversion Engine (`internal/domain/uom`):
+### Phase 6: Multi-UOM Catalog Master & Inventory Engine (COMPLETED ✅)
+- [x] **TASK-6.1:** Build UOM Conversion Engine (`internal/domain/uom`):
   - Multi-tier unit multiplier calculator (e.g. $1 \text{ Carton} = 10 \text{ Boxes} = 240 \text{ Pieces}$).
-  - Quantity translation between packaging UOM and Base stocking UOM.
-- [ ] **TASK-6.2:** Build Catalog & Barcode Service (`cmd/catalog-service`):
+  - Quantity translation between packaging UOM and Base stocking UOM with precision checks.
+  - Unit price resolution (proportional vs custom override for bulk discounting).
+- [x] **TASK-6.2:** Build Catalog & Barcode Service (`cmd/catalog-service` & `internal/catalog`):
   - CRUD for Products, Variants, SKUs, and Barcodes (Code 128, EAN-13).
-  - High-speed barcode lookup API (`GET /api/v1/catalog/barcode/:code`) with Redis caching.
-- [ ] **TASK-6.3:** Build Multi-Warehouse Inventory Service (`cmd/inventory-service`):
-  - Real-time stock levels with `SELECT FOR UPDATE` locking.
+  - High-speed barcode lookup API (`GET /api/v1/catalog/barcode/:code`) with Redis caching and packaging UOM support.
+- [x] **TASK-6.3:** Build Multi-Warehouse Inventory Service (`cmd/inventory-service` & `internal/inventory`):
+  - Real-time stock levels with `SELECT FOR UPDATE` locking to prevent overdrafts.
   - Immutable stock movement logging (`stock_ledger_entries`).
-  - Stock Transfer Orders with In-Transit status tracking and discrepancy logging.
+  - Stock Transfer Orders with In-Transit status tracking (`draft` -> `dispatched` -> `received` / `discrepancy`).
   - Physical stocktaking & stock adjustments with reason codes.
-- [ ] **TASK-6.4:** Build Frontend Catalog & Inventory Pages:
-  - `pages/inventory/products.vue` (searchable data grid with 3-dots row actions).
-  - `pages/inventory/stock.vue` (multi-warehouse stock visibility matrix).
-  - `pages/inventory/transfers.vue` (transfer orders workflow).
+- [x] **TASK-6.4:** Build Frontend Catalog & Inventory Pages:
+  - `pages/inventory/index.vue` (searchable data grid with 3-dots row actions, UOM badges, creation drawer).
+  - `pages/inventory/stock.vue` (multi-warehouse stock visibility matrix, KPI summary, adjustment modal).
+  - `pages/inventory/transfers.vue` (transfer orders workflow with dispatch & receive actions).
 
 ---
 

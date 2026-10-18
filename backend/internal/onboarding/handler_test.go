@@ -181,3 +181,4 @@ func TestSetupSuccessAndConflict(t *testing.T) {
 		t.Errorf("expected can_onboard to be false after setup, got %v", statusData["can_onboard"])
 	}
 }
+

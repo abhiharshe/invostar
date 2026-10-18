@@ -619,3 +619,4 @@ function finishAndEnter() {
   router.push('/')
 }
 </script>
+
