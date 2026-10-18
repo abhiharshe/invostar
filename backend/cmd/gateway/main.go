@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/internal/auth"
 	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/internal/catalog"
@@ -142,6 +143,9 @@ func main() {
 
 	taxHandler := tax.NewHandler(nil)
 	r.Mount("/api/v1/tax", taxHandler.Routes())
+
+	accountingHandler := accounting.NewHandler(nil)
+	r.Mount("/api/v1/accounting", accountingHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{

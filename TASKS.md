@@ -220,16 +220,16 @@
 
 ---
 
-### Phase 10: Double-Entry Accounting Ledger & Financial Year Management
-- [ ] **TASK-10.1:** Build General Ledger Service (`cmd/accounting-service`):
+### Phase 10: Double-Entry Accounting Ledger & Financial Year Management (COMPLETED ✅)
+- [x] **TASK-10.1:** Build General Ledger Service (`cmd/accounting-service` & `internal/accounting` & `frontend/pages/accounting/index.vue`):
   - Hierarchical Chart of Accounts (COA) blueprint (1000s Assets to 6000s Expenses).
   - Automated balanced journal entry generation ($\sum \text{Debits} \equiv \sum \text{Credits}$) triggered by POS checkouts, invoices, payments, GRNs, and inventory adjustments.
   - Immutability enforcement: Voiding via explicit reversing entries only.
-- [ ] **TASK-10.2:** Build Financial Year & Period Closing Engine:
+- [x] **TASK-10.2:** Build Financial Year & Period Closing Engine:
   - Fiscal calendars (Jan-Dec, Apr-Mar, Jul-Jun, 4-4-5).
   - Monthly soft locks (review mode) and hard fiscal closes.
   - Automated Year-End Closing entry transferring Net Profit/Loss into Retained Earnings (`3020`).
-- [ ] **TASK-10.3:** Build Fixed Asset Sub-Ledger:
+- [x] **TASK-10.3:** Build Fixed Asset Sub-Ledger:
   - Asset register, Straight-Line & Declining-Balance schedules.
   - Automated monthly depreciation cron batch (`Debit 6050` / `Credit 1590`).
   - Asset disposal gain/loss postings (`4070` / `6060`).
