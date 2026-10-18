@@ -21,7 +21,9 @@ import (
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
 	"github.com/invostar/invostar/internal/reports"
+	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
+	"github.com/invostar/invostar/internal/whatsapp"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
@@ -150,6 +152,12 @@ func main() {
 
 	reportsHandler := reports.NewHandler(nil)
 	r.Mount("/api/v1/reports", reportsHandler.Routes())
+
+	whatsappHandler := whatsapp.NewHandler(nil)
+	r.Mount("/api/v1/whatsapp", whatsappHandler.Routes())
+
+	supportHandler := support.NewHandler(nil)
+	r.Mount("/api/v1/support", supportHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{

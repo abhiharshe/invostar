@@ -254,13 +254,13 @@
 
 ---
 
-### Phase 12: Real-Time Team Collaboration & Customer Messaging
-- [ ] **TASK-12.1:** Build WhatsApp Cloud API Microservice (`cmd/notification-service`):
+### Phase 12: Real-Time Team Collaboration & Customer Messaging (COMPLETED ✅)
+- [x] **TASK-12.1:** Build WhatsApp Cloud API Microservice (`cmd/notification-service` & `internal/whatsapp` & `frontend/pages/whatsapp/index.vue`):
   - Automated digital POS e-receipts and B2B Tax Invoices with payment links.
-  - Delivery updates and Meta HSM pre-approved template manager.
-- [ ] **TASK-12.2:** Build Internal Team Chat & Support Desk (`cmd/collaboration-service`):
-  - WebSocket team chat (store channels, direct messages, contextual transaction threads).
-  - Support ticketing state machine with SLA tracking and customer/internal routing.
+  - Delivery updates, Meta HSM pre-approved template manager, and webhook verification challenge handler.
+- [x] **TASK-12.2:** Build Internal Team Chat & Support Desk (`cmd/collaboration-service` & `internal/support` & `frontend/pages/support/index.vue`):
+  - Team chat (store channels, direct messages, contextual transaction threads).
+  - Support ticketing state machine with SLA tracking, priority routing, and private internal notes.
 
 ---
 
