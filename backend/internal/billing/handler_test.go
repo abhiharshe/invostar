@@ -1,0 +1,192 @@
+package billing
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+func TestCreateInvoiceAndPaymentLifecycle(t *testing.T) {
+	h := NewHandler(nil)
+	router := h.Routes()
+
+	// 1. Create a Commercial Tax Invoice
+	reqBody := CreateInvoiceRequest{
+		BranchID:         uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
+		WarehouseID:      uuid.MustParse("a1000000-0000-0000-0000-000000000001"),
+		CustomerID:       uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
+		CustomerName:     "Pacific Rim Wholesalers Ltd",
+		CustomerTaxID:    "TAX-992144",
+		PaymentTermsDays: 30,
+		Notes:            "Commercial supply contract #9901",
+		Items: []CreateInvoiceLineItem{
+			{
+				VariantID:           uuid.MustParse("f1000000-0000-0000-0000-000000000001"),
+				SKU:                 "AP-TEE-BLK-XL",
+				ProductName:         "Classic Crewneck Tee - XL (Wholesale Box)",
+				UOMID:               uuid.MustParse("d1000000-0000-0000-0000-000000000003"),
+				UOMCode:             "BOX",
+				UOMConversionFactor: decimal.NewFromInt(12),
+				Quantity:            decimal.NewFromInt(10),
+				UnitPrice:           decimal.NewFromFloat(200.00),
+				DiscountAmount:      decimal.NewFromFloat(100.00),
+				TaxRatePercent:      decimal.NewFromInt(10), // 10% VAT
+			},
+		},
+	}
+
+	body, _ := json.Marshal(reqBody)
+	req := httptest.NewRequest(http.MethodPost, "/invoices", bytes.NewReader(body))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 Created, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	var createdRes map[string]interface{}
+	_ = json.Unmarshal(rr.Body.Bytes(), &createdRes)
+	invData := createdRes["data"].(map[string]interface{})
+	invoiceID := invData["id"].(string)
+
+	// Subtotal: 10 * 200 - 100 = 1900. Tax: 190. Total: 2090.
+	if invData["total_amount"].(string) != "2090" && invData["total_amount"].(string) != "2090.00" {
+		t.Errorf("expected total 2090, got %v", invData["total_amount"])
+	}
+
+	// 2. Record Partial Payment of $1,000
+	pay1Body, _ := json.Marshal(RecordPaymentRequest{
+		Amount:        decimal.NewFromFloat(1000.00),
+		PaymentMethod: "bank_transfer",
+		ReferenceCode: "WIRE-001",
+	})
+	reqPay1 := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/payments", bytes.NewReader(pay1Body))
+	rrPay1 := httptest.NewRecorder()
+	router.ServeHTTP(rrPay1, reqPay1)
+
+	if rrPay1.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rrPay1.Code, rrPay1.Body.String())
+	}
+
+	var payRes map[string]interface{}
+	_ = json.Unmarshal(rrPay1.Body.Bytes(), &payRes)
+	payData := payRes["data"].(map[string]interface{})
+	invAfterPay1 := payData["invoice"].(map[string]interface{})
+
+	if invAfterPay1["status"] != "partially_paid" {
+		t.Errorf("expected status partially_paid, got %v", invAfterPay1["status"])
+	}
+	if invAfterPay1["balance_due"].(string) != "1090" && invAfterPay1["balance_due"].(string) != "1090.00" {
+		t.Errorf("expected balance due 1090, got %v", invAfterPay1["balance_due"])
+	}
+
+	// 3. Test Overpayment Protection (attempting $2,000 against $1,090 balance)
+	overpayBody, _ := json.Marshal(RecordPaymentRequest{
+		Amount:        decimal.NewFromFloat(2000.00),
+		PaymentMethod: "bank_transfer",
+	})
+	reqOverpay := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/payments", bytes.NewReader(overpayBody))
+	rrOverpay := httptest.NewRecorder()
+	router.ServeHTTP(rrOverpay, reqOverpay)
+
+	if rrOverpay.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400 Bad Request on overpayment, got %d", rrOverpay.Code)
+	}
+
+	// 4. Record Final Settlement of remaining $1,090
+	pay2Body, _ := json.Marshal(RecordPaymentRequest{
+		Amount:        decimal.NewFromFloat(1090.00),
+		PaymentMethod: "cheque",
+		ReferenceCode: "CHQ-8821",
+	})
+	reqPay2 := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/payments", bytes.NewReader(pay2Body))
+	rrPay2 := httptest.NewRecorder()
+	router.ServeHTTP(rrPay2, reqPay2)
+
+	if rrPay2.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rrPay2.Code, rrPay2.Body.String())
+	}
+
+	var finalPayRes map[string]interface{}
+	_ = json.Unmarshal(rrPay2.Body.Bytes(), &finalPayRes)
+	invFinal := finalPayRes["data"].(map[string]interface{})["invoice"].(map[string]interface{})
+
+	if invFinal["status"] != "paid" {
+		t.Errorf("expected status paid, got %v", invFinal["status"])
+	}
+	if invFinal["balance_due"].(string) != "0" && invFinal["balance_due"].(string) != "0.00" {
+		t.Errorf("expected balance due 0, got %v", invFinal["balance_due"])
+	}
+}
+
+func TestQuotationCreationAndConversion(t *testing.T) {
+	h := NewHandler(nil)
+	router := h.Routes()
+
+	// 1. Create a Quotation
+	qt := Quotation{
+		BranchID:        uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
+		CustomerID:      uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
+		CustomerName:    "Alpha Global Retail",
+		ValidUntil:      time.Now().AddDate(0, 0, 15),
+		SubtotalAmount:  decimal.NewFromFloat(1000.00),
+		DiscountAmount:  decimal.Zero,
+		TaxAmount:       decimal.NewFromFloat(100.00),
+		TotalAmount:     decimal.NewFromFloat(1100.00),
+		Notes:           "15-day quote",
+		Items: []QuotationItem{
+			{
+				VariantID:           uuid.MustParse("f1000000-0000-0000-0000-000000000001"),
+				SKU:                 "SKU-01",
+				ProductName:         "Sample Product",
+				UOMID:               uuid.MustParse("d1000000-0000-0000-0000-000000000001"),
+				UOMCode:             "PCS",
+				UOMConversionFactor: decimal.NewFromInt(1),
+				Quantity:            decimal.NewFromInt(10),
+				UnitPrice:           decimal.NewFromFloat(100.00),
+				DiscountAmount:      decimal.Zero,
+				TaxAmount:           decimal.NewFromFloat(100.00),
+				LineTotal:           decimal.NewFromFloat(1100.00),
+			},
+		},
+	}
+
+	body, _ := json.Marshal(qt)
+	req := httptest.NewRequest(http.MethodPost, "/quotations", bytes.NewReader(body))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 Created, got %d", rr.Code)
+	}
+
+	var res map[string]interface{}
+	_ = json.Unmarshal(rr.Body.Bytes(), &res)
+	qtID := res["data"].(map[string]interface{})["id"].(string)
+
+	// 2. Convert Quotation to Invoice
+	reqConvert := httptest.NewRequest(http.MethodPost, "/quotations/"+qtID+"/convert", nil)
+	rrConvert := httptest.NewRecorder()
+	router.ServeHTTP(rrConvert, reqConvert)
+
+	if rrConvert.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 Created on conversion, got %d: %s", rrConvert.Code, rrConvert.Body.String())
+	}
+
+	var invRes map[string]interface{}
+	_ = json.Unmarshal(rrConvert.Body.Bytes(), &invRes)
+	invData := invRes["data"].(map[string]interface{})
+
+	if invData["status"] != "issued" {
+		t.Errorf("expected converted invoice status issued, got %v", invData["status"])
+	}
+	if invData["total_amount"].(string) != "1100" && invData["total_amount"].(string) != "1100.00" {
+		t.Errorf("expected total amount 1100, got %v", invData["total_amount"])
+	}
+}

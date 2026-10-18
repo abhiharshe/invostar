@@ -13,10 +13,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/invostar/invostar/internal/auth"
+	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/internal/catalog"
 	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
+	"github.com/invostar/invostar/internal/procurement"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
@@ -130,6 +132,12 @@ func main() {
 
 	posHandler := pos.NewHandler(nil)
 	r.Mount("/api/v1/pos", posHandler.Routes())
+
+	billingHandler := billing.NewHandler(nil)
+	r.Mount("/api/v1/billing", billingHandler.Routes())
+
+	procurementHandler := procurement.NewHandler(nil)
+	r.Mount("/api/v1/procurement", procurementHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{

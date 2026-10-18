@@ -567,3 +567,4 @@ export const usePosCartStore = defineStore('posCart', () => {
     syncOfflineQueue,
   }
 })
+

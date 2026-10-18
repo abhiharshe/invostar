@@ -193,17 +193,17 @@
 ---
 
 ### Phase 8: B2B Commercial Sales, Invoicing & Procurement
-- [ ] **TASK-8.1:** Build B2B Sales Workflow (`cmd/billing-service`):
+- [x] **TASK-8.1:** Build B2B Sales Workflow (`cmd/billing-service` & `internal/billing` & `frontend/pages/sales/index.vue`):
   - Quotations / Formal Estimates $\rightarrow$ Proforma Invoices $\rightarrow$ Commercial Tax Invoices $\rightarrow$ Delivery Challans.
   - Full & partial customer payment allocations against open balances.
   - Credit Notes with sales returns and tax reversal adjustments.
   - Branded executive PDF generator (`#766a7a` header, logo, QR code).
-- [ ] **TASK-8.2:** Build Vendor Procurement & Landed Cost Engine (`cmd/procurement-service`):
+- [x] **TASK-8.2:** Build Vendor Procurement & Landed Cost Engine (`cmd/procurement-service` & `internal/procurement` & `frontend/pages/procurement/index.vue`):
   - Purchase Orders $\rightarrow$ Goods Received Notes (GRN).
   - Landed Cost Allocation (freight, shipping, customs distributed by value or weight).
   - 3-Way Matching algorithm (PO vs GRN vs Vendor Bill with variance flags).
   - Vendor Bill disbursements and Debit Notes.
-- [ ] **TASK-8.3:** Build Multi-Currency & Forex Engine:
+- [x] **TASK-8.3:** Build Multi-Currency & Forex Engine:
   - Dual currency recording (Transaction currency + Base reporting currency).
   - Realized FX Gain/Loss calculation on payment settlement dates.
   - Month-end unrealized FX revaluation routine.
