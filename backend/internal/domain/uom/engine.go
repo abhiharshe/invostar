@@ -119,3 +119,4 @@ func (e *Engine) ValidateQuantity(qty decimal.Decimal, isDiscrete bool, maxPreci
 
 	return nil
 }
+

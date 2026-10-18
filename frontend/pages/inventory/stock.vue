@@ -383,3 +383,4 @@ onMounted(() => {
   fetchStockMatrix()
 })
 </script>
+

@@ -172,9 +172,9 @@
 ---
 
 ### Phase 7: High-Speed Web POS Counter & Offline Survivability
-- [ ] **TASK-7.1:** Build Cashier Session & Register Management (`cmd/pos-service`):
+- [x] **TASK-7.1:** Build Cashier Session & Register Management (`cmd/pos-service` & `internal/pos`):
   - Shift opening float, blind drops, and Cashier X/Z reports.
-- [ ] **TASK-7.2:** Build Frontend POS Counter (`pages/pos/index.vue`):
+- [x] **TASK-7.2:** Build Frontend POS Counter (`pages/pos/index.vue`):
   - Touch-friendly visual category tabs and item grid.
   - Dedicated cart ticket panel with live line-item discounts and multi-UOM selector.
   - Keyboard wedge barcode listener (`<40ms` keystroke burst detector).
@@ -182,9 +182,9 @@
   - Multi-cart parking and instant recall (`posCart` Pinia store).
   - Multi-tender split payment modal (Cash, Card, Dynamic QR, Store Credit).
   - ESC/POS thermal receipt formatting (80mm/58mm) and cash drawer kick.
-- [ ] **TASK-7.3:** Build POS Returns & Exchanges Workflow:
+- [x] **TASK-7.3:** Build POS Returns & Exchanges Workflow:
   - Receipt barcode lookup, restocking vs damaged quarantine routing, thermal return slips.
-- [ ] **TASK-7.4:** Implement Offline POS Survivability & Background Sync Engine:
+- [x] **TASK-7.4:** Implement Offline POS Survivability & Background Sync Engine:
   - Client-side `IndexedDB` caching for catalog, barcodes, and active promotions.
   - Offline receipt sequencing (`OFF-REG01-YYYYMMDD-SEQ`) with SHA-256 hash chaining.
   - Background synchronization queue with idempotency keys (`POST /api/v1/pos/sync/batch`).

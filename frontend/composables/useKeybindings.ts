@@ -7,8 +7,8 @@ export interface KeyShortcut {
   action: () => void
 }
 
-export function useKeybindings() {
-  const shortcuts = ref<KeyShortcut[]>([])
+export function useKeybindings(initialShortcuts?: KeyShortcut[]) {
+  const shortcuts = ref<KeyShortcut[]>(initialShortcuts ? [...initialShortcuts] : [])
 
   function registerShortcut(shortcut: KeyShortcut) {
     shortcuts.value.push(shortcut)

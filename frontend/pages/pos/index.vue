@@ -1,0 +1,1512 @@
+<template>
+  <div class="h-screen flex flex-col bg-neutral-100 dark:bg-neutral-950 text-neutral-800 dark:text-neutral-200 overflow-hidden font-sans select-none">
+    <!-- Top Register Header Bar -->
+    <header class="h-16 shrink-0 bg-primary text-white px-6 flex items-center justify-between shadow-xs z-20">
+      <div class="flex items-center gap-6">
+        <NuxtLink to="/" class="flex items-center gap-2 hover:opacity-90 transition-opacity">
+          <div class="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center text-white">
+            <i class="ri-store-3-line text-lg" />
+          </div>
+          <div class="flex flex-col">
+            <span class="text-sm font-semibold tracking-wider font-heading leading-tight">INVOSTAR POS</span>
+            <span class="text-xs font-normal text-white/70 leading-none">Downtown Flagship Store</span>
+          </div>
+        </NuxtLink>
+
+        <div class="h-6 w-px bg-white/20 hidden sm:block" />
+
+        <div class="hidden md:flex items-center gap-4 text-xs">
+          <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
+            <i class="ri-computer-line text-white/70" />
+            <span class="font-medium text-white">{{ posCart.session.registerCode }}</span>
+          </div>
+
+          <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
+            <i class="ri-user-smile-line text-white/70" />
+            <span class="font-normal text-white">{{ posCart.session.cashierName }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center status pill (Online / Offline / Queue) -->
+      <div class="flex items-center gap-2">
+        <div
+          :class="[
+            'flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium transition-colors',
+            posCart.isOnline
+              ? 'bg-emerald-500/20 text-emerald-100 border border-emerald-400/30'
+              : 'bg-rose-500/20 text-rose-100 border border-rose-400/30',
+          ]"
+        >
+          <span :class="['w-2 h-2 rounded-full', posCart.isOnline ? 'bg-emerald-400' : 'bg-rose-400 animate-pulse']" />
+          <span>{{ posCart.isOnline ? 'Online Engine' : 'Offline Mode' }}</span>
+        </div>
+
+        <button
+          v-if="posCart.offlineQueue.length > 0"
+          type="button"
+          class="flex items-center gap-2 px-4 py-2 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40 text-xs font-medium hover:bg-amber-500/30 transition-colors"
+          title="Click to sync offline orders"
+          @click="syncOfflineOrders"
+        >
+          <i class="ri-refresh-line animate-spin text-sm" />
+          <span>Queue ({{ posCart.offlineQueue.length }})</span>
+        </button>
+      </div>
+
+      <!-- Right Action Controls -->
+      <div class="flex items-center gap-2">
+        <!-- Parked Carts Button (F10) -->
+        <button
+          type="button"
+          class="flex items-center gap-2 px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors relative"
+          @click="showParkedModal = true"
+        >
+          <i class="ri-pause-circle-line text-base" />
+          <span class="hidden sm:inline">Parked</span>
+          <span
+            v-if="posCart.parkedCarts.length > 0"
+            class="px-2 py-0 text-xs rounded-full bg-amber-400 text-neutral-900 font-semibold"
+          >
+            {{ posCart.parkedCarts.length }}
+          </span>
+          <span class="hidden lg:inline text-white/60">[F10]</span>
+        </button>
+
+        <!-- Cashier Shift / Safe Drop / Z-Report -->
+        <button
+          type="button"
+          class="flex items-center gap-2 px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
+          @click="showShiftModal = true"
+        >
+          <i class="ri-wallet-3-line text-base" />
+          <span class="hidden sm:inline">Shift</span>
+        </button>
+
+        <!-- Keyboard Help -->
+        <button
+          type="button"
+          class="w-8 h-8 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-sm transition-colors"
+          title="Keyboard Shortcuts Cheat Sheet"
+          @click="showHelpModal = true"
+        >
+          <i class="ri-keyboard-line" />
+        </button>
+
+        <!-- Exit POS to Dashboard -->
+        <NuxtLink
+          to="/"
+          class="flex items-center gap-2 px-4 py-2 rounded-md bg-white/10 hover:bg-rose-500/40 text-white text-xs font-medium transition-colors"
+          title="Return to Main ERP Dashboard"
+        >
+          <i class="ri-logout-box-r-line text-base" />
+          <span class="hidden md:inline">Exit</span>
+        </NuxtLink>
+      </div>
+    </header>
+
+    <!-- POS Main Operational Body -->
+    <div class="flex-1 flex overflow-hidden">
+      <!-- Left Section: Catalog Launcher & Category Filters -->
+      <div class="flex-1 flex flex-col border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden">
+        <!-- Top Search Bar (F1) & Barcode Scanner Status -->
+        <div class="p-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-4 bg-neutral-50 dark:bg-neutral-900/50">
+          <div class="relative flex-1">
+            <i class="ri-barcode-line absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 text-lg" />
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              placeholder="Scan barcode or search SKU, product name... [F1]"
+              class="w-full pl-8 pr-8 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 text-sm focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary"
+              @keydown.enter="handleSearchEnter"
+            />
+            <button
+              v-if="searchQuery"
+              type="button"
+              class="absolute right-4 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
+              @click="searchQuery = ''"
+            >
+              <i class="ri-close-circle-fill text-base" />
+            </button>
+          </div>
+
+          <!-- Customer Attachment Pill (F7) -->
+          <button
+            type="button"
+            class="flex items-center gap-2 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-700 text-xs text-neutral-700 dark:text-neutral-300 transition-colors shrink-0"
+            @click="showCustomerModal = true"
+          >
+            <i class="ri-user-star-line text-primary text-base" />
+            <span class="max-w-[140px] truncate font-medium">{{ posCart.customer.name }}</span>
+            <span class="text-neutral-400 text-xs">[F7]</span>
+          </button>
+        </div>
+
+        <!-- Category Horizontal Tabs -->
+        <div class="px-4 py-2 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2 overflow-x-auto bg-neutral-50/50 dark:bg-neutral-950/20">
+          <button
+            v-for="cat in categories"
+            :key="cat.id"
+            type="button"
+            :class="[
+              'px-4 py-2 rounded-md text-xs font-medium whitespace-nowrap transition-colors shrink-0',
+              activeCategory === cat.id
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-white dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-700 border border-neutral-200 dark:border-neutral-700',
+            ]"
+            @click="activeCategory = cat.id"
+          >
+            <i :class="[cat.icon, 'mr-2']" />
+            {{ cat.name }}
+          </button>
+        </div>
+
+        <!-- Product Grid Tiles -->
+        <div class="flex-1 p-4 overflow-y-auto">
+          <div v-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
+            <i class="ri-search-line text-4xl mb-2 text-neutral-300 dark:text-neutral-600" />
+            <p class="text-sm font-medium">No products match your search</p>
+            <p class="text-xs text-neutral-500 mt-2">Scan a hardware barcode or clear the filter query.</p>
+          </div>
+
+          <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <button
+              v-for="p in filteredProducts"
+              :key="p.variantId"
+              type="button"
+              class="flex flex-col text-left p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800 hover:border-primary dark:hover:border-primary hover:shadow-xs transition-all active:scale-[0.98] group relative"
+              @click="addProductToCart(p)"
+            >
+              <div class="flex items-center justify-between w-full mb-2">
+                <span class="text-xs font-mono text-neutral-400 uppercase tracking-wider">{{ p.sku }}</span>
+                <span
+                  :class="[
+                    'text-xs px-2 py-0 rounded-full font-medium',
+                    p.stock > 10
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                      : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',
+                  ]"
+                >
+                  {{ p.stock }} in stock
+                </span>
+              </div>
+
+              <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 line-clamp-2 leading-snug group-hover:text-primary transition-colors">
+                {{ p.name }}
+              </div>
+
+              <div class="mt-4 pt-2 border-t border-neutral-100 dark:border-neutral-700/60 flex items-end justify-between w-full">
+                <div class="flex flex-col">
+                  <span class="text-xs text-neutral-400 font-normal">Price</span>
+                  <span class="text-base font-semibold text-neutral-900 dark:text-neutral-100 font-mono">
+                    ${{ p.basePrice.toFixed(2) }}
+                  </span>
+                </div>
+
+                <div class="w-8 h-8 rounded-md bg-neutral-100 dark:bg-neutral-700 group-hover:bg-primary group-hover:text-white flex items-center justify-center text-neutral-500 transition-colors">
+                  <i class="ri-add-line text-base" />
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Section: Interactive Cart Ticket & Multi-Tender Actions -->
+      <div class="w-full sm:w-96 md:w-[440px] shrink-0 flex flex-col bg-neutral-50 dark:bg-neutral-950 overflow-hidden">
+        <!-- Ticket Header (Ticket ID, Customer, Clear) -->
+        <div class="p-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between bg-white dark:bg-neutral-900">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 font-heading">Active Ticket</span>
+            <span class="text-xs px-2 py-0 rounded-full bg-primary-tint text-primary dark:bg-neutral-800 dark:text-neutral-300 font-mono">
+              {{ posCart.totalItemCount }} items
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <!-- Park Cart Shortcut (F8) -->
+            <button
+              type="button"
+              :disabled="posCart.items.length === 0"
+              class="p-2 rounded-md text-neutral-500 hover:text-amber-600 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              title="Hold / Park Cart [F8]"
+              @click="handleParkCart"
+            >
+              <i class="ri-pause-circle-line text-lg" />
+            </button>
+
+            <!-- Clear Cart -->
+            <button
+              type="button"
+              :disabled="posCart.items.length === 0"
+              class="p-2 rounded-md text-neutral-500 hover:text-rose-600 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              title="Void / Clear Cart"
+              @click="posCart.clearCart()"
+            >
+              <i class="ri-delete-bin-line text-lg" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable Ticket Items List -->
+        <div class="flex-1 overflow-y-auto p-4 space-y-2">
+          <div v-if="posCart.items.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
+            <div class="w-16 h-16 rounded-full bg-neutral-200/50 dark:bg-neutral-800 flex items-center justify-center mb-4 text-neutral-400">
+              <i class="ri-shopping-cart-2-line text-2xl" />
+            </div>
+            <p class="text-sm font-semibold text-neutral-700 dark:text-neutral-300">Ticket is empty</p>
+            <p class="text-xs text-neutral-500 text-center max-w-[220px] mt-2">
+              Scan barcode wedge or click catalog items to start checkout.
+            </p>
+          </div>
+
+          <div
+            v-for="(item, idx) in posCart.items"
+            :key="item.id"
+            class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs flex flex-col gap-2"
+          >
+            <!-- Line Item Header & Remove -->
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex-1 min-w-0">
+                <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                  {{ item.name }}
+                </div>
+                <div class="flex items-center gap-2 mt-0">
+                  <span class="text-xs font-mono text-neutral-400">{{ item.sku }}</span>
+                  <span class="text-xs font-mono text-neutral-600 dark:text-neutral-400">
+                    ${{ item.price.toFixed(2) }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Delete line button -->
+              <button
+                type="button"
+                class="text-neutral-400 hover:text-rose-600 p-2 -mr-2 -mt-2 transition-colors"
+                title="Remove item"
+                @click="posCart.removeItem(idx)"
+              >
+                <i class="ri-close-line text-base" />
+              </button>
+            </div>
+
+            <!-- Controls: Packaging UOM Pill + Quantity Stepper + Line Subtotal -->
+            <div class="flex items-center justify-between pt-2 border-t border-neutral-100 dark:border-neutral-800">
+              <!-- Packaging UOM Dropdown / Pill -->
+              <div class="relative">
+                <select
+                  :value="item.uomCode"
+                  class="text-xs font-medium bg-primary-tint dark:bg-neutral-800 text-primary dark:text-neutral-200 py-0 pl-2 pr-6 rounded-md border border-neutral-200 dark:border-neutral-700 focus:outline-hidden appearance-none cursor-pointer"
+                  @change="handleUomChange(idx, $event)"
+                >
+                  <option
+                    v-for="uom in item.packagingUnits"
+                    :key="uom.code"
+                    :value="uom.code"
+                  >
+                    {{ uom.code }} ({{ uom.name }})
+                  </option>
+                </select>
+                <i class="ri-arrow-down-s-line absolute right-2 top-1/2 -translate-y-1/2 text-xs pointer-events-none text-primary dark:text-neutral-400" />
+              </div>
+
+              <!-- Quantity Stepper -->
+              <div class="flex items-center border border-neutral-200 dark:border-neutral-700 rounded-md bg-neutral-50 dark:bg-neutral-800">
+                <button
+                  type="button"
+                  class="w-8 h-8 flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white transition-colors"
+                  @click="posCart.updateQuantity(idx, item.quantity - 1)"
+                >
+                  <i class="ri-subtract-line text-xs" />
+                </button>
+                <input
+                  :value="item.quantity"
+                  type="number"
+                  min="1"
+                  class="w-12 h-8 text-center text-xs font-mono font-medium bg-transparent border-x border-neutral-200 dark:border-neutral-700 text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+                  @change="handleQuantityInput(idx, $event)"
+                />
+                <button
+                  type="button"
+                  class="w-8 h-8 flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white transition-colors"
+                  @click="posCart.updateQuantity(idx, item.quantity + 1)"
+                >
+                  <i class="ri-add-line text-xs" />
+                </button>
+              </div>
+
+              <!-- Line Total -->
+              <div class="text-right">
+                <span class="text-sm font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                  ${{ item.total.toFixed(2) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ticket Summary & Discount Controls -->
+        <div class="p-4 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-2">
+          <!-- Subtotal -->
+          <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
+            <span>Subtotal</span>
+            <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.subtotal.toFixed(2) }}</span>
+          </div>
+
+          <!-- Discount Line -->
+          <div v-if="posCart.discountTotal > 0" class="flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400">
+            <span class="flex items-center gap-2">
+              <i class="ri-coupon-3-line" />
+              <span>Discount {{ posCart.appliedCoupon ? `(${posCart.appliedCoupon})` : '' }}</span>
+            </span>
+            <span class="font-mono">-${{ posCart.discountTotal.toFixed(2) }}</span>
+          </div>
+
+          <!-- Tax (VAT 10%) -->
+          <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
+            <span>Tax (VAT 10%)</span>
+            <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.taxTotal.toFixed(2) }}</span>
+          </div>
+
+          <!-- High-Contrast Total Due -->
+          <div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+            <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Total Due</span>
+            <span class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+              ${{ posCart.totalDue.toFixed(2) }}
+            </span>
+          </div>
+
+          <!-- Quick Action Buttons: Discount [F4], Park [F8], Pay [F9] -->
+          <div class="pt-2 grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              class="px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/60 dark:hover:bg-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300 transition-colors flex items-center justify-center gap-2"
+              @click="showDiscountModal = true"
+            >
+              <i class="ri-percent-line text-sm" />
+              <span>Disc [F4]</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="posCart.items.length === 0"
+              class="px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/60 dark:hover:bg-neutral-700 text-xs font-medium text-neutral-700 dark:text-neutral-300 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none"
+              @click="handleParkCart"
+            >
+              <i class="ri-pause-circle-line text-sm" />
+              <span>Hold [F8]</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="posCart.items.length === 0"
+              class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-semibold shadow-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
+              @click="openPaymentModal"
+            >
+              <i class="ri-bank-card-line text-sm" />
+              <span>PAY [F9]</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 1: Multi-Tender Split Payment Modal (F9) -->
+    <div
+      v-if="showPaymentModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-xl rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <!-- Modal Header -->
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-bank-card-line text-xl" />
+            <span class="text-base font-semibold font-heading">Multi-Tender Payment</span>
+          </div>
+          <button
+            type="button"
+            class="text-white/80 hover:text-white text-lg p-2 transition-colors"
+            @click="showPaymentModal = false"
+          >
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <!-- Total & Remaining Banner -->
+          <div class="grid grid-cols-3 gap-4 p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 text-center">
+            <div>
+              <span class="text-xs text-neutral-500 block">Total Due</span>
+              <span class="text-lg font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                ${{ posCart.totalDue.toFixed(2) }}
+              </span>
+            </div>
+            <div>
+              <span class="text-xs text-neutral-500 block">Paid So Far</span>
+              <span class="text-lg font-semibold font-mono text-primary dark:text-neutral-300">
+                ${{ posCart.totalPaid.toFixed(2) }}
+              </span>
+            </div>
+            <div>
+              <span class="text-xs text-neutral-500 block">{{ posCart.changeDue > 0 ? 'Change Due' : 'Balance Remaining' }}</span>
+              <span
+                :class="[
+                  'text-lg font-semibold font-mono',
+                  posCart.changeDue > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-900 dark:text-neutral-100',
+                ]"
+              >
+                ${{ (posCart.changeDue > 0 ? posCart.changeDue : posCart.remainingDue).toFixed(2) }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Payment Tender Tabs -->
+          <div class="flex border-b border-neutral-200 dark:border-neutral-800 gap-2">
+            <button
+              v-for="t in tenderOptions"
+              :key="t.id"
+              type="button"
+              :class="[
+                'px-4 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-2',
+                selectedTenderMethod === t.id
+                  ? 'border-primary text-primary dark:text-neutral-100'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200',
+              ]"
+              @click="selectedTenderMethod = t.id"
+            >
+              <i :class="t.icon" />
+              {{ t.label }}
+            </button>
+          </div>
+
+          <!-- Cash Denomination Quick Buttons -->
+          <div v-if="selectedTenderMethod === 'cash'" class="space-y-4">
+            <div class="flex items-center gap-2">
+              <input
+                v-model.number="tenderAmountInput"
+                type="number"
+                step="0.01"
+                placeholder="Amount received"
+                class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 text-base font-mono focus:outline-hidden focus:border-primary"
+              />
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-neutral-800 dark:bg-neutral-700 text-white text-xs font-medium hover:bg-neutral-700 transition-colors"
+                @click="addTender"
+              >
+                Add Tender
+              </button>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
+                @click="tenderExact"
+              >
+                Exact Cash (${{ posCart.remainingDue.toFixed(2) }})
+              </button>
+              <button
+                v-for="den in quickDenominations"
+                :key="den"
+                type="button"
+                class="px-4 py-2 rounded-md bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-mono font-medium transition-colors"
+                @click="tenderQuickAmount(den)"
+              >
+                ${{ den }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Card Payment -->
+          <div v-else-if="selectedTenderMethod === 'card'" class="space-y-4">
+            <p class="text-xs text-neutral-500">Insert, swipe or tap customer card on connected EMV terminal.</p>
+            <div class="flex items-center gap-2">
+              <input
+                v-model="cardRefInput"
+                type="text"
+                placeholder="Auth approval reference code (e.g. AUTH-88219)"
+                class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs focus:outline-hidden"
+              />
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                @click="addCardTender"
+              >
+                Authorize Card
+              </button>
+            </div>
+          </div>
+
+          <!-- QR Code Payment -->
+          <div v-else-if="selectedTenderMethod === 'qr'" class="flex flex-col items-center justify-center p-4 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg space-y-2">
+            <div class="w-32 h-32 bg-neutral-200 dark:bg-neutral-800 rounded-lg flex items-center justify-center">
+              <i class="ri-qr-code-line text-6xl text-neutral-800 dark:text-neutral-200" />
+            </div>
+            <span class="text-xs text-neutral-500">Customer scans dynamic instant payment QR code</span>
+            <button
+              type="button"
+              class="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
+              @click="addQrTender"
+            >
+              Confirm QR Payment Received
+            </button>
+          </div>
+
+          <!-- Store Credit -->
+          <div v-else-if="selectedTenderMethod === 'credit'" class="space-y-4">
+            <p class="text-xs text-neutral-500">
+              Deduct from registered customer store credit ledger. Customer: <strong>{{ posCart.customer.name }}</strong>
+            </p>
+            <button
+              type="button"
+              class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+              @click="addCreditTender"
+            >
+              Apply Store Credit (${{ posCart.remainingDue.toFixed(2) }})
+            </button>
+          </div>
+
+          <!-- Tenders Recorded Breakdown List -->
+          <div v-if="posCart.payments.length > 0" class="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
+            <span class="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Recorded Tender Lines:</span>
+            <div class="space-y-0">
+              <div
+                v-for="(pay, pIdx) in posCart.payments"
+                :key="pIdx"
+                class="flex items-center justify-between text-xs py-2 px-4 rounded-md bg-neutral-50 dark:bg-neutral-800/50"
+              >
+                <span class="capitalize flex items-center gap-2">
+                  <i class="ri-check-line text-emerald-500" />
+                  <strong>{{ pay.method }}</strong> {{ pay.reference ? `(${pay.reference})` : '' }}
+                </span>
+                <div class="flex items-center gap-4">
+                  <span class="font-mono">${{ pay.amount.toFixed(2) }}</span>
+                  <button
+                    type="button"
+                    class="text-neutral-400 hover:text-rose-500 transition-colors"
+                    @click="posCart.removePayment(pIdx)"
+                  >
+                    <i class="ri-close-line" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Footer Actions -->
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="showPaymentModal = false"
+          >
+            Cancel [Esc]
+          </button>
+
+          <button
+            type="button"
+            :disabled="posCart.totalPaid < posCart.totalDue"
+            class="px-6 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2"
+            @click="finalizeSale"
+          >
+            <i class="ri-check-double-line text-base" />
+            <span>Complete Checkout & Print Receipt</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 2: ESC/POS Thermal Receipt Preview Modal -->
+    <div
+      v-if="showReceiptModal && latestOrderReceipt"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-sm rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-4 py-2 bg-neutral-800 text-white flex items-center justify-between text-xs font-medium">
+          <span>80mm Thermal Receipt Preview</span>
+          <button type="button" @click="showReceiptModal = false">
+            <i class="ri-close-line text-base" />
+          </button>
+        </div>
+
+        <!-- Monospace Thermal Receipt Slip -->
+        <div class="p-6 overflow-y-auto max-h-[70vh] font-mono text-xs text-neutral-800 dark:text-neutral-200 space-y-2 bg-neutral-50 dark:bg-neutral-950">
+          <div class="text-center space-y-0">
+            <div class="font-semibold text-sm">INVOSTAR RETAIL GROUP</div>
+            <div>Downtown Flagship Store</div>
+            <div>123 Commercial Avenue, Suite 100</div>
+            <div>Tel: +1 (555) 019-2830</div>
+            <div>VAT No: US-98234-TAX</div>
+          </div>
+
+          <div class="border-t border-dashed border-neutral-400 my-2" />
+
+          <div class="space-y-0">
+            <div>Receipt: {{ latestOrderReceipt.receiptNumber }}</div>
+            <div>Date: {{ new Date().toLocaleString() }}</div>
+            <div>Cashier: {{ posCart.session.cashierName }}</div>
+            <div>Register: {{ posCart.session.registerCode }}</div>
+            <div>Customer: {{ latestOrderReceipt.customerName }}</div>
+          </div>
+
+          <div class="border-t border-dashed border-neutral-400 my-2" />
+
+          <!-- Receipt Item Lines -->
+          <div class="space-y-2">
+            <div v-for="item in latestOrderReceipt.items" :key="item.id" class="flex justify-between">
+              <div>
+                <div>{{ item.name }}</div>
+                <div class="text-neutral-500">{{ item.quantity }} x ${{ item.price.toFixed(2) }} ({{ item.uomCode }})</div>
+              </div>
+              <div class="font-medium">${{ item.total.toFixed(2) }}</div>
+            </div>
+          </div>
+
+          <div class="border-t border-dashed border-neutral-400 my-2" />
+
+          <div class="space-y-0">
+            <div class="flex justify-between">
+              <span>Subtotal:</span>
+              <span>${{ latestOrderReceipt.subtotal.toFixed(2) }}</span>
+            </div>
+            <div v-if="latestOrderReceipt.discountTotal > 0" class="flex justify-between text-emerald-600">
+              <span>Discount:</span>
+              <span>-${{ latestOrderReceipt.discountTotal.toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between">
+              <span>VAT (10%):</span>
+              <span>${{ latestOrderReceipt.taxTotal.toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between font-semibold text-sm pt-2">
+              <span>TOTAL DUE:</span>
+              <span>${{ latestOrderReceipt.totalDue.toFixed(2) }}</span>
+            </div>
+          </div>
+
+          <div class="border-t border-dashed border-neutral-400 my-2" />
+
+          <div class="space-y-0">
+            <div class="flex justify-between">
+              <span>Amount Paid:</span>
+              <span>${{ latestOrderReceipt.totalPaid.toFixed(2) }}</span>
+            </div>
+            <div class="flex justify-between font-semibold text-emerald-600">
+              <span>Change Given:</span>
+              <span>${{ latestOrderReceipt.changeDue.toFixed(2) }}</span>
+            </div>
+          </div>
+
+          <div class="border-t border-dashed border-neutral-400 my-2" />
+
+          <div class="text-center text-xs space-y-0 text-neutral-500">
+            <div>Thank you for shopping with Invostar!</div>
+            <div>Return within 30 days with receipt.</div>
+            <div class="pt-2 text-2xs font-mono break-all">HASH: {{ latestOrderReceipt.receiptHash }}</div>
+          </div>
+        </div>
+
+        <div class="p-4 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+            @click="printThermalReceipt"
+          >
+            <i class="ri-printer-line mr-2" />
+            Print ESC/POS
+          </button>
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-semibold shadow-xs transition-colors"
+            @click="showReceiptModal = false"
+          >
+            New Sale [Esc]
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 3: Parked Carts Modal (F10) -->
+    <div
+      v-if="showParkedModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-pause-circle-line text-lg" />
+            <span class="text-base font-semibold font-heading">Parked Carts [F10]</span>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white text-lg p-2 transition-colors" @click="showParkedModal = false">
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 overflow-y-auto max-h-[60vh]">
+          <div v-if="posCart.parkedCarts.length === 0" class="text-center py-8 text-neutral-400">
+            <i class="ri-inbox-line text-4xl mb-2 text-neutral-300 dark:text-neutral-600" />
+            <p class="text-sm font-medium">No parked carts available</p>
+            <p class="text-xs text-neutral-500 mt-2">Hold an active cart using [F8] to park it here.</p>
+          </div>
+
+          <div v-else class="space-y-4">
+            <div
+              v-for="p in posCart.parkedCarts"
+              :key="p.id"
+              class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 flex items-center justify-between"
+            >
+              <div>
+                <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                  {{ p.customer.name }} &bull; ${{ p.totalDue.toFixed(2) }}
+                </div>
+                <div class="text-xs text-neutral-500 mt-0">
+                  {{ p.items.length }} line items &bull; Held at {{ p.parkedAt }}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                  @click="resumeParked(p.id)"
+                >
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  class="p-2 text-neutral-400 hover:text-rose-500 transition-colors"
+                  title="Discard"
+                  @click="posCart.removeParkedCart(p.id)"
+                >
+                  <i class="ri-delete-bin-line text-base" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex justify-end">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="showParkedModal = false"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 4: Cashier Shift Session & Safe Drop & Z-Report -->
+    <div
+      v-if="showShiftModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-wallet-3-line text-lg" />
+            <span class="text-base font-semibold font-heading">Cashier Shift & Drawer Controls</span>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white text-lg p-2 transition-colors" @click="showShiftModal = false">
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <!-- Session Statistics Grid -->
+          <div class="grid grid-cols-2 gap-4">
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Opening Float</span>
+              <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                ${{ posCart.session.openingFloat.toFixed(2) }}
+              </span>
+            </div>
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Total Cash In Drawer</span>
+              <span class="text-base font-semibold font-mono text-emerald-600 dark:text-emerald-400">
+                ${{ (posCart.session.openingFloat + posCart.session.totalCashSales - posCart.session.totalSafeDrops).toFixed(2) }}
+              </span>
+            </div>
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Total Cash Sales</span>
+              <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                ${{ posCart.session.totalCashSales.toFixed(2) }}
+              </span>
+            </div>
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Safe Drops (Transfers)</span>
+              <span class="text-base font-semibold font-mono text-amber-600 dark:text-amber-400">
+                ${{ posCart.session.totalSafeDrops.toFixed(2) }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Safe Drop Trigger -->
+          <div class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/30 space-y-2">
+            <span class="text-xs font-semibold text-neutral-800 dark:text-neutral-200 block">Perform Safe Drop (Drawer to Vault)</span>
+            <div class="flex items-center gap-2">
+              <input
+                v-model.number="safeDropAmount"
+                type="number"
+                step="1"
+                placeholder="Drop amount ($)"
+                class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+              />
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium transition-colors"
+                @click="performSafeDrop"
+              >
+                Execute Drop
+              </button>
+            </div>
+          </div>
+
+          <!-- Close Session & Z-Report -->
+          <div class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/30 space-y-2">
+            <span class="text-xs font-semibold text-neutral-800 dark:text-neutral-200 block">Close Cashier Session (Z-Report)</span>
+            <div class="flex items-center gap-2">
+              <input
+                v-model.number="countedCashAmount"
+                type="number"
+                step="0.01"
+                placeholder="Physical counted cash"
+                class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+              />
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors"
+                @click="performCloseSession"
+              >
+                Close & Generate Z-Report
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex justify-end">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="showShiftModal = false"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 5: Customer Lookup Modal (F7) -->
+    <div
+      v-if="showCustomerModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-user-star-line text-lg" />
+            <span class="text-base font-semibold font-heading">Customer Attachment [F7]</span>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white text-lg p-2 transition-colors" @click="showCustomerModal = false">
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <input
+            v-model="customerSearchQuery"
+            type="text"
+            placeholder="Search customer by name or phone..."
+            class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs focus:outline-hidden"
+          />
+
+          <div class="space-y-2 max-h-60 overflow-y-auto">
+            <button
+              v-for="c in filteredCustomers"
+              :key="c.id || 'guest'"
+              type="button"
+              class="w-full p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800/60 hover:border-primary text-left flex items-center justify-between transition-colors"
+              @click="selectCustomer(c)"
+            >
+              <div>
+                <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">{{ c.name }}</div>
+                <div class="text-xs text-neutral-500">{{ c.phone || 'Standard Walk-In' }}</div>
+              </div>
+              <div v-if="c.loyaltyPoints" class="text-xs text-primary font-medium">
+                {{ c.loyaltyPoints }} pts
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="resetWalkInGuest"
+          >
+            Reset to Walk-In Guest
+          </button>
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md bg-neutral-800 dark:bg-neutral-700 text-white text-xs font-medium transition-colors"
+            @click="showCustomerModal = false"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 6: Discount & Coupon Modal (F4) -->
+    <div
+      v-if="showDiscountModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-sm rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-percent-line text-lg" />
+            <span class="text-base font-semibold font-heading">Apply Discount / Coupon [F4]</span>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white text-lg p-2 transition-colors" @click="showDiscountModal = false">
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <div>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Coupon Code</label>
+            <div class="flex items-center gap-2">
+              <input
+                v-model="couponCodeInput"
+                type="text"
+                placeholder="e.g. SAVE10 or PROMO20"
+                class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 uppercase text-xs focus:outline-hidden"
+              />
+              <button
+                type="button"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                @click="applyCouponCode"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+
+          <div class="border-t border-neutral-200 dark:border-neutral-800 pt-4">
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Quick Percent Discount</label>
+            <div class="grid grid-cols-4 gap-2">
+              <button
+                v-for="pct in [5, 10, 15, 20]"
+                :key="pct"
+                type="button"
+                class="px-4 py-2 rounded-md bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-medium transition-colors"
+                @click="applyQuickDiscount(pct)"
+              >
+                {{ pct }}%
+              </button>
+            </div>
+          </div>
+
+          <button
+            v-if="posCart.appliedCoupon || posCart.orderDiscountPercent > 0"
+            type="button"
+            class="w-full px-4 py-2 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 text-xs font-medium hover:bg-rose-100 transition-colors"
+            @click="posCart.removeCoupon()"
+          >
+            Remove Active Discount
+          </button>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex justify-end">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="showDiscountModal = false"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal 7: Keyboard Shortcuts Cheat Sheet (?) -->
+    <div
+      v-if="showHelpModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-keyboard-line text-lg" />
+            <span class="text-base font-semibold font-heading">POS Keyboard Shortcuts</span>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white text-lg p-2 transition-colors" @click="showHelpModal = false">
+            <i class="ri-close-line" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-2 font-mono text-xs text-neutral-700 dark:text-neutral-300">
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F1]</span>
+            <span>Focus Barcode / SKU Search</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F4]</span>
+            <span>Open Discount & Coupon Dialog</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F7]</span>
+            <span>Customer Attachment & Loyalty</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F8]</span>
+            <span>Park Active Cart (Hold Order)</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F9]</span>
+            <span>Open Multi-Tender Pay Modal</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F10]</span>
+            <span>View & Recall Parked Orders</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[Esc]</span>
+            <span>Dismiss Open Dialog or Modal</span>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex justify-end">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md bg-neutral-800 dark:bg-neutral-700 text-white text-xs font-medium transition-colors"
+            @click="showHelpModal = false"
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { usePosCartStore, type CustomerInfo, type CartLineItem } from '~/stores/posCart'
+import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
+
+definePageMeta({
+  layout: false,
+})
+
+const posCart = usePosCartStore()
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const searchQuery = ref('')
+const activeCategory = ref('all')
+
+// Modals
+const showPaymentModal = ref(false)
+const showReceiptModal = ref(false)
+const showParkedModal = ref(false)
+const showShiftModal = ref(false)
+const showCustomerModal = ref(false)
+const showDiscountModal = ref(false)
+const showHelpModal = ref(false)
+
+// Payment State
+const selectedTenderMethod = ref<'cash' | 'card' | 'qr' | 'credit'>('cash')
+const tenderAmountInput = ref<number | undefined>(undefined)
+const cardRefInput = ref('')
+const quickDenominations = [5, 10, 20, 50, 100]
+
+// Shift State
+const safeDropAmount = ref<number | undefined>(undefined)
+const countedCashAmount = ref<number | undefined>(undefined)
+
+// Customer & Discount State
+const customerSearchQuery = ref('')
+const couponCodeInput = ref('')
+
+// Thermal receipt state
+interface LatestReceipt {
+  receiptNumber: string
+  customerName: string
+  items: CartLineItem[]
+  subtotal: number
+  discountTotal: number
+  taxTotal: number
+  totalDue: number
+  totalPaid: number
+  changeDue: number
+  receiptHash: string
+}
+const latestOrderReceipt = ref<LatestReceipt | null>(null)
+
+// Hardware Barcode Scanner Hook
+useBarcodeScanner((scannedCode) => {
+  posCart.addItemByBarcode(scannedCode)
+})
+
+// Categories definition
+const categories = [
+  { id: 'all', name: 'All Products', icon: 'ri-apps-line' },
+  { id: 'apparel', name: 'Apparel', icon: 'ri-t-shirt-line' },
+  { id: 'beverages', name: 'Beverages', icon: 'ri-cup-line' },
+  { id: 'snacks', name: 'Snacks & Bakery', icon: 'ri-cake-3-line' },
+  { id: 'groceries', name: 'Groceries', icon: 'ri-shopping-basket-line' },
+]
+
+// Mock Products Catalog
+const catalogProducts = [
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000001',
+    productId: 'p1000000-0000-0000-0000-000000000001',
+    sku: 'AP-TEE-BLK-XL',
+    name: 'Classic Heather Crewneck Tee - XL',
+    category: 'apparel',
+    barcode: '8901234567890',
+    basePrice: 24.99,
+    stock: 45,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000002',
+    productId: 'p1000000-0000-0000-0000-000000000001',
+    sku: 'AP-TEE-NVY-L',
+    name: 'Classic Heather Crewneck Tee - Navy L',
+    category: 'apparel',
+    barcode: '8901234567891',
+    basePrice: 24.99,
+    stock: 28,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000003',
+    productId: 'p1000000-0000-0000-0000-000000000002',
+    sku: 'BV-COL-500ML',
+    name: 'Cold-Pressed Sparkling Cola 500ml',
+    category: 'beverages',
+    barcode: '8909876543210',
+    basePrice: 3.49,
+    stock: 120,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000004',
+    productId: 'p1000000-0000-0000-0000-000000000003',
+    sku: 'SN-CHIP-TRF-150G',
+    name: 'Artisan Black Truffle Crisps 150g',
+    category: 'snacks',
+    barcode: '8905555444433',
+    basePrice: 4.75,
+    stock: 64,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000005',
+    productId: 'p1000000-0000-0000-0000-000000000004',
+    sku: 'AP-JNS-SLM-32',
+    name: 'Premium Slim Denim Jeans (32/32)',
+    category: 'apparel',
+    barcode: '8906666777788',
+    basePrice: 59.99,
+    stock: 19,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000006',
+    productId: 'p1000000-0000-0000-0000-000000000005',
+    sku: 'BV-MAT-LAT-250',
+    name: 'Organic Ceremonial Matcha Latte 250ml',
+    category: 'beverages',
+    barcode: '8907777888899',
+    basePrice: 4.95,
+    stock: 8,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000007',
+    productId: 'p1000000-0000-0000-0000-000000000006',
+    sku: 'GR-OAT-ORG-1KG',
+    name: 'Rolled Organic Oats 1kg Bag',
+    category: 'groceries',
+    barcode: '8908888999900',
+    basePrice: 6.25,
+    stock: 35,
+  },
+  {
+    variantId: 'v1000000-0000-0000-0000-000000000008',
+    productId: 'p1000000-0000-0000-0000-000000000007',
+    sku: 'SN-BAR-ALM-50G',
+    name: 'Dark Chocolate Almond Energy Bar 50g',
+    category: 'snacks',
+    barcode: '8909999000011',
+    basePrice: 2.25,
+    stock: 140,
+  },
+]
+
+// Customer Directory
+const customersList: CustomerInfo[] = [
+  { id: 'c1', name: 'Sarah Jenkins', phone: '+1 555-0182', loyaltyPoints: 340, creditBalance: 120.00 },
+  { id: 'c2', name: 'Marcus Chen', phone: '+1 555-0193', loyaltyPoints: 1250, creditBalance: 50.00 },
+  { id: 'c3', name: 'Elena Rostova', phone: '+1 555-0144', loyaltyPoints: 85, creditBalance: 0.00 },
+  { id: 'c4', name: 'TechCorp Office Services', phone: '+1 555-0100', loyaltyPoints: 4800, creditBalance: 1500.00 },
+]
+
+// Tender Options definition
+const tenderOptions = [
+  { id: 'cash' as const, label: 'Cash Drawer', icon: 'ri-money-dollar-circle-line' },
+  { id: 'card' as const, label: 'Credit / EMV Card', icon: 'ri-bank-card-line' },
+  { id: 'qr' as const, label: 'Dynamic QR / UPI', icon: 'ri-qr-code-line' },
+  { id: 'credit' as const, label: 'Customer Store Credit', icon: 'ri-account-pin-box-line' },
+]
+
+// Filtered Catalog
+const filteredProducts = computed(() => {
+  return catalogProducts.filter((p) => {
+    const matchesCat = activeCategory.value === 'all' || p.category === activeCategory.value
+    const q = searchQuery.value.toLowerCase().trim()
+    if (!q) return matchesCat
+
+    const matchesQuery =
+      p.name.toLowerCase().includes(q) ||
+      p.sku.toLowerCase().includes(q) ||
+      p.barcode.includes(q)
+
+    return matchesCat && matchesQuery
+  })
+})
+
+// Filtered Customers
+const filteredCustomers = computed(() => {
+  const q = customerSearchQuery.value.toLowerCase().trim()
+  if (!q) return customersList
+  return customersList.filter(
+    (c) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
+  )
+})
+
+// Product & Cart Actions
+function addProductToCart(p: (typeof catalogProducts)[0]) {
+  posCart.addItem(p)
+}
+
+function handleSearchEnter() {
+  const q = searchQuery.value.trim()
+  if (!q) return
+
+  // Check if matches barcode exactly
+  const matched = catalogProducts.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
+  if (matched) {
+    posCart.addItem(matched)
+    searchQuery.value = ''
+    return
+  }
+
+  // If first filtered product exists, add it
+  if (filteredProducts.value.length > 0) {
+    posCart.addItem(filteredProducts.value[0])
+    searchQuery.value = ''
+  }
+}
+
+function handleUomChange(index: number, e: Event) {
+  const target = e.target as HTMLSelectElement
+  posCart.updateUOM(index, target.value)
+}
+
+function handleQuantityInput(index: number, e: Event) {
+  const target = e.target as HTMLInputElement
+  const val = parseInt(target.value, 10)
+  posCart.updateQuantity(index, isNaN(val) ? 1 : val)
+}
+
+function handleParkCart() {
+  const parked = posCart.parkActiveCart()
+  if (parked) {
+    // Successfully parked
+  }
+}
+
+function resumeParked(id: string) {
+  posCart.recallParkedCart(id)
+  showParkedModal.value = false
+}
+
+// Payment Handlers
+function openPaymentModal() {
+  tenderAmountInput.value = undefined
+  showPaymentModal.value = true
+}
+
+function tenderExact() {
+  if (posCart.remainingDue > 0) {
+    posCart.addPayment('cash', posCart.remainingDue)
+  }
+}
+
+function tenderQuickAmount(amt: number) {
+  posCart.addPayment('cash', amt)
+}
+
+function addTender() {
+  if (tenderAmountInput.value && tenderAmountInput.value > 0) {
+    posCart.addPayment('cash', tenderAmountInput.value)
+    tenderAmountInput.value = undefined
+  }
+}
+
+function addCardTender() {
+  const refCode = cardRefInput.value || `EMV-${Math.floor(100000 + Math.random() * 900000)}`
+  posCart.addPayment('card', posCart.remainingDue, refCode)
+  cardRefInput.value = ''
+}
+
+function addQrTender() {
+  posCart.addPayment('qr', posCart.remainingDue, `QR-${Date.now().toString().slice(-6)}`)
+}
+
+function addCreditTender() {
+  posCart.addPayment('credit', posCart.remainingDue, 'STORE-CREDIT')
+}
+
+async function finalizeSale() {
+  const itemsSnapshot = JSON.parse(JSON.stringify(posCart.items))
+  const subtotalSnapshot = posCart.subtotal
+  const discountSnapshot = posCart.discountTotal
+  const taxSnapshot = posCart.taxTotal
+  const totalDueSnapshot = posCart.totalDue
+  const totalPaidSnapshot = posCart.totalPaid
+  const custNameSnapshot = posCart.customer.name
+
+  const res = await posCart.completeCheckout()
+  if (res.success) {
+    latestOrderReceipt.value = {
+      receiptNumber: res.receiptNumber,
+      customerName: custNameSnapshot,
+      items: itemsSnapshot,
+      subtotal: subtotalSnapshot,
+      discountTotal: discountSnapshot,
+      taxTotal: taxSnapshot,
+      totalDue: totalDueSnapshot,
+      totalPaid: totalPaidSnapshot,
+      changeDue: res.changeDue,
+      receiptHash: `SHA-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+    }
+
+    showPaymentModal.value = false
+    showReceiptModal.value = true
+  }
+}
+
+function printThermalReceipt() {
+  if (typeof window !== 'undefined') {
+    window.print()
+  }
+}
+
+// Shift Handlers
+function performSafeDrop() {
+  if (safeDropAmount.value && safeDropAmount.value > 0) {
+    posCart.recordSafeDrop(safeDropAmount.value)
+    safeDropAmount.value = undefined
+  }
+}
+
+function performCloseSession() {
+  const counted = countedCashAmount.value ?? 0
+  posCart.closeSession(counted)
+  showShiftModal.value = false
+}
+
+// Customer Handlers
+function selectCustomer(c: CustomerInfo) {
+  posCart.setCustomer(c)
+  showCustomerModal.value = false
+}
+
+function resetWalkInGuest() {
+  posCart.resetToGuest()
+  showCustomerModal.value = false
+}
+
+// Discount Handlers
+function applyCouponCode() {
+  if (couponCodeInput.value) {
+    posCart.applyCoupon(couponCodeInput.value, 10)
+    couponCodeInput.value = ''
+    showDiscountModal.value = false
+  }
+}
+
+function applyQuickDiscount(pct: number) {
+  posCart.orderDiscountPercent = pct
+  showDiscountModal.value = false
+}
+
+async function syncOfflineOrders() {
+  await posCart.syncOfflineQueue()
+}
+
+// Global Keyboard Navigation Listener (F1 - F10, Esc)
+function handleGlobalKeys(e: KeyboardEvent) {
+  // Ignore inside inputs if not a Function key or Esc
+  const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
+
+  switch (e.key) {
+    case 'F1':
+      e.preventDefault()
+      searchInputRef.value?.focus()
+      break
+    case 'F4':
+      e.preventDefault()
+      showDiscountModal.value = true
+      break
+    case 'F7':
+      e.preventDefault()
+      showCustomerModal.value = true
+      break
+    case 'F8':
+      e.preventDefault()
+      handleParkCart()
+      break
+    case 'F9':
+      e.preventDefault()
+      if (posCart.items.length > 0) {
+        openPaymentModal()
+      }
+      break
+    case 'F10':
+      e.preventDefault()
+      showParkedModal.value = true
+      break
+    case 'Escape':
+      if (showPaymentModal.value || showReceiptModal.value || showParkedModal.value || showShiftModal.value || showCustomerModal.value || showDiscountModal.value || showHelpModal.value) {
+        showPaymentModal.value = false
+        showReceiptModal.value = false
+        showParkedModal.value = false
+        showShiftModal.value = false
+        showCustomerModal.value = false
+        showDiscountModal.value = false
+        showHelpModal.value = false
+      } else if (isInputFocused) {
+        ;(e.target as HTMLElement)?.blur()
+      }
+      break
+    default:
+      break
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleGlobalKeys)
+  }
+})
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleGlobalKeys)
+  }
+})
+</script>

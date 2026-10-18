@@ -152,3 +152,4 @@ func TestStockTransferLifecycle(t *testing.T) {
 		t.Errorf("expected status 'received', got %v", receivedTransfer["status"])
 	}
 }
+

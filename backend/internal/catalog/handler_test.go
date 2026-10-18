@@ -142,3 +142,4 @@ func TestLookupBarcode(t *testing.T) {
 		t.Errorf("expected 404 for unknown barcode, got %d", rr3.Code)
 	}
 }
+

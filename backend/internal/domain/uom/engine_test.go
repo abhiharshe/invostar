@@ -175,3 +175,4 @@ func TestValidateQuantity(t *testing.T) {
 		t.Error("expected precision error for excessive decimals, got nil")
 	}
 }
+

@@ -16,6 +16,7 @@ import (
 	"github.com/invostar/invostar/internal/catalog"
 	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/internal/onboarding"
+	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
@@ -126,6 +127,9 @@ func main() {
 
 	inventoryHandler := inventory.NewHandler(nil)
 	r.Mount("/api/v1/inventory", inventoryHandler.Routes())
+
+	posHandler := pos.NewHandler(nil)
+	r.Mount("/api/v1/pos", posHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{
