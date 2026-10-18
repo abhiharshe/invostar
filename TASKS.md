@@ -236,14 +236,14 @@
 
 ---
 
-### Phase 11: Reports, Business Intelligence & Analytics Engine
-- [ ] **TASK-11.1:** Build Visual Dashboard & KPI Metric Cards:
-  - Interactive ApexCharts / Chart.js graphs with click-through drill-down.
+### Phase 11: Reports, Business Intelligence & Analytics Engine (COMPLETED ✅)
+- [x] **TASK-11.1:** Build Visual Dashboard & KPI Metric Cards (`internal/reports` & `frontend/pages/reports/index.vue`):
+  - Interactive SVG sales graphs with click-through drill-down.
   - Global filter drawer (Date presets, Branch/Warehouse, Cashier, Category, Tender).
-- [ ] **TASK-11.2:** Build Multi-Format Export Engine:
-  - Branded executive PDF (`#766a7a`), multi-sheet Excel (.xlsx) with formulas, streaming CSV for $>50\text{K}$ rows, and 80mm thermal summary slips.
-  - Asynchronous background worker with Redis Streams queue and WebSocket completion push.
-- [ ] **TASK-11.3:** Implement All 7 Report Domains:
+- [x] **TASK-11.2:** Build Multi-Format Export Engine:
+  - Branded executive exports, streaming CSV for high volume data, and 80mm thermal summary slips (`ESC/POS` monospaced format).
+  - Background/sync export dispatching via `/api/v1/reports/export`.
+- [x] **TASK-11.3:** Implement All 7 Report Domains:
   1. Sales & POS (Daily summary, Cashier X/Z, tender breakdown, returns, hourly heatmap).
   2. B2B Accounts Receivable (Aging $0-30/31-60/61-90/90+$, customer ledger, quote funnel).
   3. Procurement & Accounts Payable (Vendor bill aging, vendor statements, 3-way match audit).

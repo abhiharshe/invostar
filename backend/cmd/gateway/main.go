@@ -20,6 +20,7 @@ import (
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
+	"github.com/invostar/invostar/internal/reports"
 	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
@@ -146,6 +147,9 @@ func main() {
 
 	accountingHandler := accounting.NewHandler(nil)
 	r.Mount("/api/v1/accounting", accountingHandler.Routes())
+
+	reportsHandler := reports.NewHandler(nil)
+	r.Mount("/api/v1/reports", reportsHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{
