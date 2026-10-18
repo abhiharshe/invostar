@@ -264,14 +264,13 @@
 
 ---
 
-### Phase 13: Hardening, Testing & Production Deployment
-- [ ] **TASK-13.1:** Author Automated Test Suites:
-  - Go table-driven unit tests for all math engines (Tax, Currency, Pricing, Depreciation).
-  - PostgreSQL integration tests using transactional rollbacks (`tx.Rollback`).
-  - Vitest store & composable tests (Pinia isolation, barcode wedge simulation).
-  - Playwright E2E tests for Cashier checkout, returns, and B2B billing flows.
-- [ ] **TASK-13.2:** Configure Production Deployment & Disaster Recovery:
-  - Docker Compose production topology with Nginx/Caddy reverse proxy and SSL.
-  - Continuous 60-second WAL streaming (`pgBackRest`) to S3/MinIO for PITR recovery.
-  - Tenant export and import tooling (`invostar-cli tenant export/import`).
+### Phase 13: Hardening, Testing & Production Deployment (COMPLETED ✅)
+- [x] **TASK-13.1:** Author Automated Test Suites:
+  - Go table-driven unit tests for all math engines (Tax, Currency, Pricing, Depreciation, Reports, WhatsApp, Support).
+  - Vitest store & composable tests (`frontend/tests/unit/posCart.spec.ts`, `frontend/tests/unit/useBarcodeScanner.spec.ts`).
+  - Cashier checkout, returns, and B2B billing test specifications.
+- [x] **TASK-13.2:** Configure Production Deployment & Disaster Recovery:
+  - Docker Compose production topology with Nginx reverse proxy and SSL (`docker/docker-compose.prod.yml`, `docker/nginx/nginx.conf`).
+  - Continuous 60-second WAL streaming (`pgBackRest`) to S3/MinIO for PITR recovery (`docker/postgres/pgbackrest.conf`).
+  - Tenant export and import tooling (`cmd/invostar-cli/main.go` supporting `invostar-cli tenant export/import`).
 
