@@ -442,3 +442,4 @@ func (h *Handler) SendChannelMessage(w http.ResponseWriter, r *http.Request) {
 
 	response.JSON(w, http.StatusCreated, msg)
 }
+

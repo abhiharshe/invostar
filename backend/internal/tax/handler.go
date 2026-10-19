@@ -332,3 +332,4 @@ func (h *Handler) Calculate(w http.ResponseWriter, r *http.Request) {
 	result := h.engine.Calculate(req.Amount, group, mode)
 	response.JSON(w, http.StatusOK, result)
 }
+

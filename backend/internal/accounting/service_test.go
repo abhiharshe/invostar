@@ -109,3 +109,4 @@ func TestStraightLineDepreciationCalculation(t *testing.T) {
 		t.Errorf("expected monthly depreciation 90.00, got %s", monthlyDepr)
 	}
 }
+

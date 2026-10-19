@@ -120,3 +120,4 @@ volumes:
 networks:
   invostar-net:
     driver: bridge
+

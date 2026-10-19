@@ -82,3 +82,4 @@ func TestSLAOverdueCheck(t *testing.T) {
 		t.Fatalf("resolved ticket should not be marked overdue")
 	}
 }
+

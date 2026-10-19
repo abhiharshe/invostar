@@ -1356,3 +1356,4 @@ const triggerExport = (type: string) => {
   window.open(url, '_blank')
 }
 </script>
+

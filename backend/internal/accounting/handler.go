@@ -464,3 +464,4 @@ func (h *Handler) DepreciateFixedAsset(w http.ResponseWriter, r *http.Request) {
 		"entry": entry,
 	})
 }
+

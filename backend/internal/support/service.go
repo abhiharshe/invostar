@@ -163,3 +163,4 @@ func (s *Service) IsSLAOverdue(ticket SupportTicket, checkTime time.Time) bool {
 	}
 	return checkTime.After(ticket.SLADueAt)
 }
+

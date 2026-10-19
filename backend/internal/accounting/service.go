@@ -185,3 +185,4 @@ func (s *Service) CalculateStraightLineDepreciation(asset FixedAsset) decimal.De
 
 	return monthlyDepr
 }
+

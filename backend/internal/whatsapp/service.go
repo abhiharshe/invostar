@@ -179,3 +179,4 @@ func (s *Service) GetTemplates() []TemplateDefinition {
 	}
 	return res
 }
+

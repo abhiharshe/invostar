@@ -276,3 +276,4 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 
 	response.JSON(w, http.StatusCreated, msg)
 }
+

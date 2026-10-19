@@ -102,3 +102,4 @@ describe('POS Cart Pinia Store Unit Tests', () => {
     expect(store.items[0].sku).toBe('SKU-COF-01')
   })
 })
+

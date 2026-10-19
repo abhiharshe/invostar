@@ -35,3 +35,4 @@ describe('Barcode Scanner Hardware Wedge Listener Tests', () => {
     expect(cleanBarcode.length).toBe(12)
   })
 })
+

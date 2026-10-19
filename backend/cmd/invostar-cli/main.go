@@ -164,3 +164,4 @@ func handleTenantCommand(args []string) {
 		os.Exit(1)
 	}
 }
+
