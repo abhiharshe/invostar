@@ -99,29 +99,29 @@
             </div>
 
             <div class="py-2">
-              <button
-                type="button"
+              <NuxtLink
+                to="/profile"
                 class="w-full flex items-center gap-2 px-4 py-2 text-xs font-normal text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
                 @click="close"
               >
                 <i class="ri-user-line text-sm text-neutral-400" />
                 <span>My Profile</span>
-              </button>
-              <button
-                type="button"
+              </NuxtLink>
+              <NuxtLink
+                to="/settings"
                 class="w-full flex items-center gap-2 px-4 py-2 text-xs font-normal text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
                 @click="close"
               >
                 <i class="ri-settings-4-line text-sm text-neutral-400" />
-                <span>Branch Settings</span>
-              </button>
+                <span>System Settings</span>
+              </NuxtLink>
             </div>
 
             <div class="pt-2 border-t border-neutral-100 dark:border-neutral-800">
               <button
                 type="button"
-                class="w-full flex items-center gap-2 px-4 py-2 text-xs font-normal text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
-                @click="handleLogout"
+                class="w-full flex items-center gap-2 px-4 py-2 text-xs font-normal text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                @click="() => { close(); handleLogout() }"
               >
                 <i class="ri-logout-box-r-line text-sm" />
                 <span>Sign Out</span>
@@ -152,7 +152,7 @@ const authStore = useAuthStore()
 const currentBranchName = computed(() => authStore.branchName || 'Main Downtown Store')
 const currentOrgName = computed(() => authStore.organizationName || 'Invostar Retail Group')
 const isShiftActive = computed(() => true) // Active cashier register session
-const userName = computed(() => authStore.user?.fullName || 'Alex Vance')
+const userName = computed(() => authStore.user?.full_name || (authStore.user as any)?.fullName || 'Alex Vance')
 const userEmail = computed(() => authStore.user?.email || 'alex.vance@invostar.io')
 const userRole = computed(() => authStore.user?.roles?.[0] || 'Store Manager')
 

@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Safari / WebKit native select dropdown reset */
+select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
 @theme {
   /* Invostar Brand Identity Palette */
   --color-primary: #766a7a;

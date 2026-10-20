@@ -249,8 +249,8 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 
 			// 4. Insert Primary Branch
 			err = tx.QueryRow(ctx, `
-				INSERT INTO branches (organization_id, name, code, is_headquarters, address)
-				VALUES ($1, $2, $3, TRUE, '{"status": "active"}'::jsonb)
+				INSERT INTO branches (organization_id, name, code, address)
+				VALUES ($1, $2, $3, '{"status": "active", "is_headquarters": true}'::jsonb)
 				RETURNING id
 			`, orgID, req.BranchName, req.BranchCode).Scan(&branchID)
 			if err != nil {
@@ -259,8 +259,8 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 
 			// 5. Insert Central Warehouse
 			err = tx.QueryRow(ctx, `
-				INSERT INTO warehouses (organization_id, branch_id, name, code, is_default, address)
-				VALUES ($1, $2, $3, 'WH-01', TRUE, '{"status": "active"}'::jsonb)
+				INSERT INTO warehouses (organization_id, branch_id, name, code, address)
+				VALUES ($1, $2, $3, 'WH-01', '{"status": "active", "is_default": true}'::jsonb)
 				RETURNING id
 			`, orgID, branchID, req.WarehouseName).Scan(&whID)
 			if err != nil {
@@ -301,19 +301,19 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 
 			// 11. Insert SuperAdmin User
 			err = tx.QueryRow(ctx, `
-				INSERT INTO users (organization_id, branch_id, email, password_hash, full_name, is_superadmin, is_active)
-				VALUES ($1, $2, $3, $4, $5, TRUE, TRUE)
+				INSERT INTO users (organization_id, email, password_hash, full_name, is_superadmin, is_active)
+				VALUES ($1, $2, $3, $4, TRUE, TRUE)
 				RETURNING id
-			`, orgID, branchID, req.AdminEmail, hashedPassword, req.AdminName).Scan(&adminID)
+			`, orgID, req.AdminEmail, hashedPassword, req.AdminName).Scan(&adminID)
 			if err != nil {
 				return fmt.Errorf("inserting superadmin user: %w", err)
 			}
 
 			// 12. Assign Organization Owner Role to SuperAdmin
 			_, err = tx.Exec(ctx, `
-				INSERT INTO user_roles (user_id, role_id)
-				VALUES ($1, $2)
-			`, adminID, ownerRole)
+				INSERT INTO user_roles (organization_id, user_id, role_id, branch_id)
+				VALUES ($1, $2, $3, $4)
+			`, orgID, adminID, ownerRole, branchID)
 			if err != nil {
 				return fmt.Errorf("assigning owner role: %w", err)
 			}
@@ -550,8 +550,8 @@ func seedStandardUOMs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 	var countCatID, weightCatID uuid.UUID
 
 	err := tx.QueryRow(ctx, `
-		INSERT INTO uom_categories (organization_id, name, description)
-		VALUES ($1, 'Count / Quantity', 'Individual discrete units and bundle counts')
+		INSERT INTO uom_categories (organization_id, name, is_discrete, decimal_precision)
+		VALUES ($1, 'Count / Quantity', TRUE, 0)
 		RETURNING id
 	`, orgID).Scan(&countCatID)
 	if err != nil {
@@ -559,8 +559,8 @@ func seedStandardUOMs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 	}
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO uom_categories (organization_id, name, description)
-		VALUES ($1, 'Weight', 'Mass and physical weight units')
+		INSERT INTO uom_categories (organization_id, name, is_discrete, decimal_precision)
+		VALUES ($1, 'Weight', FALSE, 3)
 		RETURNING id
 	`, orgID).Scan(&weightCatID)
 	if err != nil {
@@ -568,25 +568,24 @@ func seedStandardUOMs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 	}
 
 	uoms := []struct {
-		catID            uuid.UUID
-		name, code       string
-		isBase           bool
-		conversionFactor float64
+		catID      uuid.UUID
+		name, code string
+		isBase     bool
 	}{
-		{countCatID, "Piece", "pcs", true, 1.0},
-		{countCatID, "Dozen", "doz", false, 12.0},
-		{countCatID, "Box", "bx", false, 24.0},
-		{countCatID, "Carton", "ctn", false, 144.0},
-		{weightCatID, "Kilogram", "kg", true, 1.0},
-		{weightCatID, "Gram", "g", false, 0.001},
+		{countCatID, "Piece", "pcs", true},
+		{countCatID, "Dozen", "doz", false},
+		{countCatID, "Box", "bx", false},
+		{countCatID, "Carton", "ctn", false},
+		{weightCatID, "Kilogram", "kg", true},
+		{weightCatID, "Gram", "g", false},
 	}
 
 	for _, u := range uoms {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO uoms (organization_id, uom_category_id, name, code, is_base_unit, conversion_factor)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO uoms (organization_id, category_id, name, code, is_base_for_category)
+			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (organization_id, code) DO NOTHING
-		`, orgID, u.catID, u.name, u.code, u.isBase, u.conversionFactor)
+		`, orgID, u.catID, u.name, u.code, u.isBase)
 		if err != nil {
 			return err
 		}
@@ -598,7 +597,7 @@ func seedStandardUOMs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 // seedChartOfAccounts inserts standard double-entry COA accounts.
 func seedChartOfAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 	accounts := []struct {
-		code, name, acctType string
+		accountNumber, name, acctType string
 	}{
 		{"1010", "Main Operating Cash", "asset"},
 		{"1020", "Undeposited POS Receipts", "asset"},
@@ -610,17 +609,17 @@ func seedChartOfAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error 
 		{"3020", "Retained Earnings", "equity"},
 		{"4010", "POS Retail Sales", "revenue"},
 		{"4020", "Commercial B2B Sales", "revenue"},
-		{"5010", "Cost of Goods Sold (COGS)", "cogs"},
+		{"5010", "Cost of Goods Sold (COGS)", "expense"},
 		{"6010", "Store Rent Expense", "expense"},
 		{"6020", "Utilities & Power Expense", "expense"},
 	}
 
 	for _, a := range accounts {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO chart_of_accounts (organization_id, code, name, account_type, is_active)
+			INSERT INTO accounts (organization_id, account_number, name, account_type, is_active)
 			VALUES ($1, $2, $3, $4, TRUE)
-			ON CONFLICT (organization_id, code) DO NOTHING
-		`, orgID, a.code, a.name, a.acctType)
+			ON CONFLICT (organization_id, account_number) DO NOTHING
+		`, orgID, a.accountNumber, a.name, a.acctType)
 		if err != nil {
 			return err
 		}

@@ -143,7 +143,7 @@ BEGIN
     -- Bcrypt hash generated for 'Invostar@2026' with cost 10
     INSERT INTO users (organization_id, email, password_hash, full_name, phone, is_superadmin)
     VALUES (org_id, 'admin@invostar.local', 
-            '$2a$10$7v.gW8Yf9O/9gQG9E3B4UeR6V1b2C3d4E5f6G7h8I9j0K1l2M3n4O', 
+            '$argon2id$v=19$m=65536,t=1,p=4$fEo1hPM6uhqyu4YfLoA7vg$aA5KNQrfeDEi8BZfrg6PWudSDsqm6Ope3IdUy67M7sc', 
             'Master SuperAdmin', '+1-555-0100', TRUE)
     ON CONFLICT (organization_id, email) DO UPDATE SET is_superadmin = TRUE
     RETURNING id INTO admin_user_id;

@@ -25,6 +25,7 @@ REDIS_PORT ?= 6379
 REDIS_PASSWORD ?= invostar_redis_dev_2026
 
 COMPOSE_INFRA := docker compose -f docker/docker-compose.infra.yml
+COMPOSE_PROD  := docker compose -f docker/docker-compose.prod.yml
 
 # Colors for terminal output
 COLOR_RESET   := \033[0m
@@ -35,6 +36,7 @@ COLOR_YELLOW  := \033[33m
 COLOR_CYAN    := \033[36m
 
 .PHONY: help dev-infra dev-infra-down dev-infra-logs dev-backend dev-frontend \
+        prod-build prod-up prod-down prod-logs prod-migrate prod-seed \
         migrate-up migrate-down migrate-create \
         seed seed-system seed-essential seed-demo \
         test test-backend test-backend-coverage test-frontend test-e2e \
@@ -46,6 +48,31 @@ help: ## Show this interactive help message
 	@echo -e "$(COLOR_BOLD)$(COLOR_MAUVE)Invostar ERP & High-Speed POS$(COLOR_RESET)"
 	@echo -e "Available targets in root Makefile:\n"
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  $(COLOR_CYAN)%-22s$(COLOR_RESET) %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+## ── PRODUCTION ORCHESTRATION ──────────────────────────────────────────────────
+
+prod-build: ## Build all production Docker containers (Frontend SSR, Backend API Gateway)
+	@echo -e "$(COLOR_GREEN)Building production Docker containers...$(COLOR_RESET)"
+	@$(COMPOSE_PROD) build
+
+prod-up: ## Start full production stack in background (Nginx, SSR, API, PostgreSQL, Redis)
+	@echo -e "$(COLOR_GREEN)Starting Invostar production stack...$(COLOR_RESET)"
+	@$(COMPOSE_PROD) up -d
+
+prod-down: ## Stop production stack
+	@echo -e "$(COLOR_YELLOW)Stopping Invostar production stack...$(COLOR_RESET)"
+	@$(COMPOSE_PROD) down
+
+prod-logs: ## Tail production container logs
+	@$(COMPOSE_PROD) logs -f
+
+prod-migrate: ## Run database migrations inside production environment
+	@echo -e "$(COLOR_GREEN)Running production migrations...$(COLOR_RESET)"
+	@$(COMPOSE_PROD) run --rm backend-migrate
+
+prod-seed: ## Seed essential system roles and master permissions in production
+	@echo -e "$(COLOR_GREEN)Seeding system roles in production...$(COLOR_RESET)"
+	@$(COMPOSE_PROD) run --rm backend-seed
 
 ## ── INFRASTRUCTURE & CONTAINERS ──────────────────────────────────────────────
 
