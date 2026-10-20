@@ -1,0 +1,270 @@
+<template>
+  <div class="space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
+      <div>
+        <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">
+          Warehouses &amp; Storage Locations
+        </h1>
+        <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+          Manage central distribution centers, fulfillment stockrooms, and regional transit hubs
+        </p>
+      </div>
+
+      <BaseButton
+        variant="primary"
+        icon="ri-add-line"
+        @click="openCreateModal"
+      >
+        Add Warehouse
+      </BaseButton>
+    </div>
+
+    <!-- Feedback Message -->
+    <div
+      v-if="feedbackMsg"
+      class="p-4 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300"
+    >
+      <i class="ri-checkbox-circle-line text-sm" />
+      <span>{{ feedbackMsg }}</span>
+    </div>
+
+    <!-- Warehouses Data Table -->
+    <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+            <tr>
+              <th class="px-4 py-3">Warehouse Name</th>
+              <th class="px-4 py-3">Code</th>
+              <th class="px-4 py-3">Linked Branch</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+            <tr v-if="isLoading" class="text-center py-6">
+              <td colspan="5" class="py-8 text-neutral-400">Loading warehouses...</td>
+            </tr>
+            <tr v-else-if="warehouses.length === 0" class="text-center py-6">
+              <td colspan="5" class="py-8 text-neutral-400">No warehouses configured yet.</td>
+            </tr>
+            <tr
+              v-for="wh in warehouses"
+              :key="wh.id"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
+            >
+              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+                <div class="flex items-center gap-2">
+                  <i class="ri-archive-line text-[#766a7a]" />
+                  <span>{{ wh.name }}</span>
+                </div>
+              </td>
+              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono text-[11px]">
+                {{ wh.code }}
+              </td>
+              <td class="px-4 py-3 text-neutral-500">
+                <span>{{ wh.branch_name || 'Central / Unassigned' }}</span>
+              </td>
+              <td class="px-4 py-3">
+                <BaseBadge :variant="wh.is_active ? 'success' : 'neutral'" size="sm">
+                  {{ wh.is_active ? 'Active' : 'Inactive' }}
+                </BaseBadge>
+              </td>
+              <td class="px-4 py-3 text-right">
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  title="Edit Warehouse"
+                  @click="openEditModal(wh)"
+                >
+                  <i class="ri-edit-line text-sm" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Modal Drawer -->
+    <BaseModal
+      v-model="isModalOpen"
+      :title="isEditing ? 'Edit Warehouse' : 'Add New Warehouse'"
+      size="md"
+    >
+      <form @submit.prevent="saveWarehouse" class="space-y-4">
+        <div>
+          <BaseInput
+            v-model="modalForm.name"
+            label="Warehouse / Facility Name"
+            required
+            placeholder="e.g. Central Distribution Hub"
+            prefix-icon="ri-archive-line"
+          />
+        </div>
+
+        <div>
+          <BaseInput
+            v-model="modalForm.code"
+            label="Warehouse Code"
+            required
+            :disabled="isEditing"
+            placeholder="e.g. WH-02"
+            prefix-icon="ri-hashtag"
+          />
+        </div>
+
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
+            Linked Retail Branch (Optional)
+          </label>
+          <select
+            v-model="modalForm.branch_id"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+          >
+            <option value="">Unassigned / Central Hub</option>
+            <option v-for="b in branches" :key="b.id" :value="b.id">
+              {{ b.name }} ({{ b.code }})
+            </option>
+          </select>
+        </div>
+
+        <div v-if="isEditing" class="pt-2">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              v-model="modalForm.is_active"
+              type="checkbox"
+              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+            />
+            <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Warehouse is active</span>
+          </label>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2">
+          <BaseButton variant="outline" size="sm" @click="isModalOpen = false">
+            Cancel
+          </BaseButton>
+          <BaseButton variant="primary" size="sm" :loading="isSaving" @click="saveWarehouse">
+            {{ isEditing ? 'Save Changes' : 'Create Warehouse' }}
+          </BaseButton>
+        </div>
+      </template>
+    </BaseModal>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, onMounted } from 'vue'
+import { useApi } from '~/composables/useApi'
+import BaseInput from '~/components/common/BaseInput.vue'
+import BaseButton from '~/components/common/BaseButton.vue'
+import BaseBadge from '~/components/common/BaseBadge.vue'
+import BaseModal from '~/components/common/BaseModal.vue'
+
+definePageMeta({
+  layout: 'settings',
+})
+
+const api = useApi()
+const warehouses = ref<any[]>([])
+const branches = ref<any[]>([])
+const isLoading = ref(false)
+const isSaving = ref(false)
+const isModalOpen = ref(false)
+const isEditing = ref(false)
+const selectedWhId = ref('')
+const feedbackMsg = ref('')
+
+const modalForm = reactive({
+  name: '',
+  code: '',
+  branch_id: '',
+  is_active: true,
+})
+
+async function fetchWarehouses() {
+  isLoading.value = true
+  try {
+    const res = await api.get<any[]>('/settings/warehouses')
+    if (res.success && res.data) {
+      warehouses.value = res.data
+    }
+  } catch (err: any) {
+    console.error(err)
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function fetchBranches() {
+  try {
+    const res = await api.get<any[]>('/settings/branches')
+    if (res.success && res.data) {
+      branches.value = res.data
+    }
+  } catch (err: any) {
+    console.error(err)
+  }
+}
+
+function openCreateModal() {
+  isEditing.value = false
+  selectedWhId.value = ''
+  modalForm.name = ''
+  modalForm.code = ''
+  modalForm.branch_id = ''
+  modalForm.is_active = true
+  isModalOpen.value = true
+}
+
+function openEditModal(wh: any) {
+  isEditing.value = true
+  selectedWhId.value = wh.id
+  modalForm.name = wh.name
+  modalForm.code = wh.code
+  modalForm.branch_id = wh.branch_id || ''
+  modalForm.is_active = wh.is_active
+  isModalOpen.value = true
+}
+
+async function saveWarehouse() {
+  if (!modalForm.name || (!isEditing.value && !modalForm.code)) return
+  isSaving.value = true
+  feedbackMsg.value = ''
+
+  try {
+    let res: any
+    if (isEditing.value) {
+      res = await api.put(`/settings/warehouses/${selectedWhId.value}`, {
+        name: modalForm.name,
+        branch_id: modalForm.branch_id || null,
+        is_active: modalForm.is_active,
+      })
+    } else {
+      res = await api.post('/settings/warehouses', {
+        name: modalForm.name,
+        code: modalForm.code,
+        branch_id: modalForm.branch_id || null,
+      })
+    }
+
+    if (res.success) {
+      feedbackMsg.value = isEditing.value ? 'Warehouse updated successfully' : 'Warehouse created successfully'
+      isModalOpen.value = false
+      await fetchWarehouses()
+    }
+  } catch (err: any) {
+    console.error(err)
+  } finally {
+    isSaving.value = false
+  }
+}
+
+onMounted(() => {
+  fetchWarehouses()
+  fetchBranches()
+})
+</script>

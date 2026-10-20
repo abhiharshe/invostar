@@ -1,0 +1,266 @@
+<template>
+  <div class="space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
+      <div>
+        <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">
+          Branches &amp; Store Outlets
+        </h1>
+        <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+          Manage commercial sales locations, retail store counters, and regional branch outlets
+        </p>
+      </div>
+
+      <BaseButton
+        variant="primary"
+        icon="ri-add-line"
+        @click="openCreateModal"
+      >
+        Add New Branch
+      </BaseButton>
+    </div>
+
+    <!-- Feedback Alerts -->
+    <div
+      v-if="feedbackMsg"
+      class="p-4 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300"
+    >
+      <i class="ri-checkbox-circle-line text-sm" />
+      <span>{{ feedbackMsg }}</span>
+    </div>
+
+    <!-- Branches Data Table -->
+    <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+            <tr>
+              <th class="px-4 py-3">Branch Name</th>
+              <th class="px-4 py-3">Code</th>
+              <th class="px-4 py-3">Contact</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+            <tr v-if="isLoading" class="text-center py-6">
+              <td colspan="5" class="py-8 text-neutral-400">Loading branch records...</td>
+            </tr>
+            <tr v-else-if="branches.length === 0" class="text-center py-6">
+              <td colspan="5" class="py-8 text-neutral-400">No branches configured yet.</td>
+            </tr>
+            <tr
+              v-for="branch in branches"
+              :key="branch.id"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
+            >
+              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+                <div class="flex items-center gap-2">
+                  <i class="ri-store-2-line text-[#766a7a]" />
+                  <span>{{ branch.name }}</span>
+                </div>
+              </td>
+              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono text-[11px]">
+                {{ branch.code }}
+              </td>
+              <td class="px-4 py-3 text-neutral-500">
+                <span>{{ branch.phone || branch.email || '—' }}</span>
+              </td>
+              <td class="px-4 py-3">
+                <BaseBadge :variant="branch.is_active ? 'success' : 'neutral'" size="sm">
+                  {{ branch.is_active ? 'Active' : 'Inactive' }}
+                </BaseBadge>
+              </td>
+              <td class="px-4 py-3 text-right space-x-2">
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  title="Edit Branch"
+                  @click="openEditModal(branch)"
+                >
+                  <i class="ri-edit-line text-sm" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Create/Edit Modal Drawer -->
+    <BaseModal
+      v-model="isModalOpen"
+      :title="isEditing ? 'Edit Store Branch' : 'Add New Store Branch'"
+      size="md"
+    >
+      <form @submit.prevent="saveBranch" class="space-y-4">
+        <div>
+          <BaseInput
+            v-model="modalForm.name"
+            label="Branch / Store Name"
+            required
+            placeholder="e.g. Uptown Retail Outlet"
+            prefix-icon="ri-store-2-line"
+          />
+        </div>
+
+        <div>
+          <BaseInput
+            v-model="modalForm.code"
+            label="Unique Branch Code"
+            required
+            :disabled="isEditing"
+            placeholder="e.g. STORE-02"
+            prefix-icon="ri-hashtag"
+          />
+        </div>
+
+        <div>
+          <BaseInput
+            v-model="modalForm.phone"
+            label="Phone Number"
+            placeholder="+1-555-0199"
+            prefix-icon="ri-phone-line"
+          />
+        </div>
+
+        <div>
+          <BaseInput
+            v-model="modalForm.email"
+            label="Contact Email"
+            type="email"
+            placeholder="branch02@invostar.io"
+            prefix-icon="ri-mail-line"
+          />
+        </div>
+
+        <div v-if="isEditing" class="pt-2">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              v-model="modalForm.is_active"
+              type="checkbox"
+              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+            />
+            <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Branch is active and open for transactions</span>
+          </label>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2">
+          <BaseButton variant="outline" size="sm" @click="isModalOpen = false">
+            Cancel
+          </BaseButton>
+          <BaseButton variant="primary" size="sm" :loading="isSaving" @click="saveBranch">
+            {{ isEditing ? 'Save Changes' : 'Create Branch' }}
+          </BaseButton>
+        </div>
+      </template>
+    </BaseModal>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, onMounted } from 'vue'
+import { useApi } from '~/composables/useApi'
+import BaseInput from '~/components/common/BaseInput.vue'
+import BaseButton from '~/components/common/BaseButton.vue'
+import BaseBadge from '~/components/common/BaseBadge.vue'
+import BaseModal from '~/components/common/BaseModal.vue'
+
+definePageMeta({
+  layout: 'settings',
+})
+
+const api = useApi()
+const branches = ref<any[]>([])
+const isLoading = ref(false)
+const isSaving = ref(false)
+const isModalOpen = ref(false)
+const isEditing = ref(false)
+const selectedBranchId = ref('')
+const feedbackMsg = ref('')
+
+const modalForm = reactive({
+  name: '',
+  code: '',
+  phone: '',
+  email: '',
+  is_active: true,
+})
+
+async function fetchBranches() {
+  isLoading.value = true
+  try {
+    const res = await api.get<any[]>('/settings/branches')
+    if (res.success && res.data) {
+      branches.value = res.data
+    }
+  } catch (err: any) {
+    console.error('Failed to load branches', err)
+  } finally {
+    isLoading.value = false
+  }
+}
+
+function openCreateModal() {
+  isEditing.value = false
+  selectedBranchId.value = ''
+  modalForm.name = ''
+  modalForm.code = ''
+  modalForm.phone = ''
+  modalForm.email = ''
+  modalForm.is_active = true
+  isModalOpen.value = true
+}
+
+function openEditModal(branch: any) {
+  isEditing.value = true
+  selectedBranchId.value = branch.id
+  modalForm.name = branch.name
+  modalForm.code = branch.code
+  modalForm.phone = branch.phone
+  modalForm.email = branch.email
+  modalForm.is_active = branch.is_active
+  isModalOpen.value = true
+}
+
+async function saveBranch() {
+  if (!modalForm.name || (!isEditing.value && !modalForm.code)) return
+  isSaving.value = true
+  feedbackMsg.value = ''
+
+  try {
+    let res: any
+    if (isEditing.value) {
+      res = await api.put(`/settings/branches/${selectedBranchId.value}`, {
+        name: modalForm.name,
+        phone: modalForm.phone,
+        email: modalForm.email,
+        is_active: modalForm.is_active,
+      })
+    } else {
+      res = await api.post('/settings/branches', {
+        name: modalForm.name,
+        code: modalForm.code,
+        phone: modalForm.phone,
+        email: modalForm.email,
+      })
+    }
+
+    if (res.success) {
+      feedbackMsg.value = isEditing.value ? 'Branch updated successfully' : 'Branch created successfully'
+      isModalOpen.value = false
+      await fetchBranches()
+    }
+  } catch (err: any) {
+    console.error(err)
+  } finally {
+    isSaving.value = false
+  }
+}
+
+onMounted(() => {
+  fetchBranches()
+})
+</script>
