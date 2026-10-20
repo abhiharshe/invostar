@@ -22,13 +22,12 @@
         </BaseBadge>
         <button
           type="button"
-          class="p-2 rounded-md text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/50 dark:hover:bg-neutral-800 dark:text-neutral-400 transition-colors"
-          :title="`Theme: ${colorMode.preference}`"
+          class="p-2 rounded-md text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/50 dark:hover:bg-neutral-800 dark:text-neutral-400 transition-colors cursor-pointer"
+          :title="`Theme: ${colorMode.value}. Click to switch.`"
           @click="cycleColorMode"
         >
-          <i v-if="colorMode.preference === 'dark'" class="ri-moon-line text-base text-primary" />
-          <i v-else-if="colorMode.preference === 'light'" class="ri-sun-line text-base text-amber-500" />
-          <i v-else class="ri-computer-line text-base" />
+          <i v-if="colorMode.value === 'dark'" class="ri-sun-line text-base text-amber-500" />
+          <i v-else class="ri-moon-line text-base text-primary" />
         </button>
       </div>
     </header>
@@ -114,23 +113,28 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label class="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
                 Base Currency <span class="text-rose-500">*</span>
               </label>
-              <select
-                v-model="form.currency_code"
-                class="w-full rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-2 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                @change="handleCurrencyChange"
-              >
-                <option value="USD">USD — US Dollar ($)</option>
-                <option value="EUR">EUR — Euro (€)</option>
-                <option value="GBP">GBP — British Pound (£)</option>
-                <option value="INR">INR — Indian Rupee (₹)</option>
-                <option value="CAD">CAD — Canadian Dollar ($)</option>
-                <option value="AUD">AUD — Australian Dollar ($)</option>
-                <option value="AED">AED — UAE Dirham (AED)</option>
-                <option value="SAR">SAR — Saudi Riyal (SAR)</option>
-              </select>
+              <div class="relative flex items-center">
+                <select
+                  v-model="form.currency_code"
+                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-[#766a7a] focus:ring-2 focus:ring-[#766a7a] transition-colors cursor-pointer"
+                  @change="handleCurrencyChange"
+                >
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="USD">USD — US Dollar ($)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="EUR">EUR — Euro (€)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="GBP">GBP — British Pound (£)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="INR">INR — Indian Rupee (₹)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="CAD">CAD — Canadian Dollar ($)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="AUD">AUD — Australian Dollar ($)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="AED">AED — UAE Dirham (AED)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="SAR">SAR — Saudi Riyal (SAR)</option>
+                </select>
+                <div class="pointer-events-none absolute right-3 flex items-center text-neutral-400 dark:text-neutral-500">
+                  <i class="ri-arrow-down-s-line text-lg" />
+                </div>
+              </div>
             </div>
 
             <BaseInput
@@ -143,18 +147,23 @@
             />
 
             <div>
-              <label class="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
                 Fiscal Year Start Month <span class="text-rose-500">*</span>
               </label>
-              <select
-                v-model.number="form.fiscal_year_start_month"
-                class="w-full rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-2 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-              >
-                <option :value="1">January (Calendar Year)</option>
-                <option :value="4">April (Commonwealth/India Fiscal)</option>
-                <option :value="7">July (US Mid-Year / Australia)</option>
-                <option :value="10">October (US Federal Fiscal)</option>
-              </select>
+              <div class="relative flex items-center">
+                <select
+                  v-model.number="form.fiscal_year_start_month"
+                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-[#766a7a] focus:ring-2 focus:ring-[#766a7a] transition-colors cursor-pointer"
+                >
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="1">January (Calendar Year)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="4">April (Commonwealth/India Fiscal)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="7">July (US Mid-Year / Australia)</option>
+                  <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="10">October (US Federal Fiscal)</option>
+                </select>
+                <div class="pointer-events-none absolute right-3 flex items-center text-neutral-400 dark:text-neutral-500">
+                  <i class="ri-arrow-down-s-line text-lg" />
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -532,9 +541,7 @@ function handleCurrencyChange() {
 }
 
 function cycleColorMode() {
-  const modes = ['light', 'dark', 'system'] as const
-  const nextIdx = (modes.indexOf(colorMode.preference as any) + 1) % modes.length
-  colorMode.preference = modes[nextIdx]
+  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
 }
 
 const passwordMismatch = computed(() => {
@@ -589,27 +596,28 @@ async function submitOnboarding() {
   try {
     const res = await api.post<any>('/onboarding/setup', form)
     if (res?.success) {
+      const payload = res.data || res
       // Store user and tokens in auth store
-      if (res.user && res.tokens) {
+      if (payload.user && payload.tokens) {
         authStore.setAuth(
-          res.user,
-          res.tokens,
-          res.organization?.name
+          payload.user,
+          payload.tokens,
+          payload.organization?.name
         )
       }
-      if (res.branch) {
+      if (payload.branch) {
         authStore.setActiveBranch({
-          id: res.branch.id,
-          name: res.branch.name,
-          code: res.branch.code,
+          id: payload.branch.id,
+          name: payload.branch.name,
+          code: payload.branch.code,
         })
       }
       currentStep.value = 5 // Show completion celebration screen
     } else {
-      errorMessage.value = res?.message || 'Failed to initialize organization'
+      errorMessage.value = res?.error?.message || res?.message || 'Failed to initialize organization'
     }
   } catch (err: any) {
-    errorMessage.value = err?.data?.message || err?.message || 'Initialization request failed. Please check backend connection.'
+    errorMessage.value = err?.data?.error?.message || err?.data?.message || err?.message || 'Initialization request failed. Please check backend connection.'
   } finally {
     isSubmitting.value = false
   }

@@ -29,3 +29,4 @@ Welcome to the **Invostar** documentation repository. All architectural blueprin
 | **19** | **[19_INTERNAL_CHAT_AND_TICKETS.md](./19_INTERNAL_CHAT_AND_TICKETS.md)** | Real-time WebSocket team chat, branch channels, contextual transaction threads, and support ticketing desk. |
 | **20** | **[20_TESTING.md](./20_TESTING.md)** | Testing strategy, Go table-driven tests, PostgreSQL transaction rollbacks, Vitest composables, and Playwright E2E. |
 | **21** | **[21_DEVELOPMENT_AND_DEPLOYMENT.md](./21_DEVELOPMENT_AND_DEPLOYMENT.md)** | Local development runbook, Docker Compose environment, production deployment, `.env` variables, and Makefile targets. |
+| **—**  | **[DEPLOYMENT.md](../DEPLOYMENT.md)** | **Master Enterprise Production Deployment Runbook:** Topologies, host hardening, kernel tuning, SSL/TLS, PITR, and incident playbooks. |

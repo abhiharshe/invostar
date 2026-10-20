@@ -17,13 +17,13 @@
 | **4** | **Nuxt 3 Frontend Scaffold & UI Atoms** | Tailwind v4, Remix-icons, Light/Dark/System, Base Atoms | **COMPLETED** ✅ |
 | **5** | **Interactive Onboarding Wizard** | 4-step first-run wizard, auto-seeding, admin creation | **COMPLETED** ✅ |
 | **6** | **Multi-UOM Catalog & Stock Engine** | Packaging conversions, variants, barcodes, multi-warehouse | **COMPLETED** ✅ |
-| **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | **NEXT UP** ⏳ |
-| **8** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | Planned 📋 |
-| **9** | **Dynamic Multi-Tax Engine** | VAT, GST split rules, compound taxes, inclusive math | Planned 📋 |
-| **10** | **Double-Entry Accounting Ledger** | Journal triggers, COA, period close, depreciation | Planned 📋 |
-| **11** | **Reports & Analytics Engine** | Dashboards, KPI cards, async worker, PDF/Excel/CSV exports | Planned 📋 |
-| **12** | **WhatsApp API, Chat & Support Desk** | Meta Cloud API, WebSocket team chat, support tickets | Planned 📋 |
-| **13** | **Hardening, Testing & Deployment** | Vitest, Playwright, Go race tests, pgBackRest PITR | Planned 📋 |
+| **7** | **High-Speed Web POS & Offline Sync** | Scanner wedge (<40ms), hotkeys, offline IndexedDB sync | **COMPLETED** ✅ |
+| **8** | **B2B Invoicing, Procurement & Forex** | Quotes, Invoices, POs, GRN, Landed cost, 3-Way match, FX | **COMPLETED** ✅ |
+| **9** | **Dynamic Multi-Tax Engine** | VAT, GST split rules, compound taxes, inclusive math | **COMPLETED** ✅ |
+| **10** | **Double-Entry Accounting Ledger** | Journal triggers, COA, period close, depreciation | **COMPLETED** ✅ |
+| **11** | **Reports & Analytics Engine** | Dashboards, KPI cards, async worker, PDF/Excel/CSV exports | **COMPLETED** ✅ |
+| **12** | **WhatsApp API, Chat & Support Desk** | Meta Cloud API, WebSocket team chat, support tickets | **COMPLETED** ✅ |
+| **13** | **Hardening, Testing & Deployment** | Vitest, Playwright, Go race tests, pgBackRest PITR | **COMPLETED** ✅ |
 
 ---
 
@@ -273,4 +273,19 @@
   - Docker Compose production topology with Nginx reverse proxy and SSL (`docker/docker-compose.prod.yml`, `docker/nginx/nginx.conf`).
   - Continuous 60-second WAL streaming (`pgBackRest`) to S3/MinIO for PITR recovery (`docker/postgres/pgbackrest.conf`).
   - Tenant export and import tooling (`cmd/invostar-cli/main.go` supporting `invostar-cli tenant export/import`).
+
+---
+
+## 🚀 Sequential 8-Group Missing Feature Implementation Tracker
+
+| Group | Feature Domain | Deliverables | Branch | Automated E2E | Status |
+| :---: | :--- | :--- | :---: | :---: | :---: |
+| **1** | **Authentication & User Profile Security** | `layouts/auth.vue`, `/login`, `/forgot-password`, `/reset-password`, `/profile`, `auth.global.ts`, `SessionConflictModal`, Argon2id backend | `feat/auth-security` | 6/6 Playwright E2E (`auth.spec.ts`) | **COMPLETED** ✅ |
+| **2** | **System Settings, RBAC & Multi-Location** | Dedicated settings layout & sidebar, 10 settings tabs, dynamic role/permission manager, branch/terminal manager | `feat/settings-rbac` | Pending | **NEXT** ⏳ |
+| **3** | **Customer Relationship Management & B2B Sales** | Customer directory, credit limits, price lists, quotations, proforma invoices, sales orders | `feat/crm-sales` | Pending | ⏳ |
+| **4** | **Commercial B2B Billing & Accounts Receivable** | Tax invoice builder, credit notes, receipts, aged AR aging, payment allocations | `feat/b2b-billing` | Pending | ⏳ |
+| **5** | **Procurement, Vendor Management & Landed Cost** | Vendor directory, POs, GRN, Landed cost allocation, vendor bills, debit notes | `feat/procurement-grn` | Pending | ⏳ |
+| **6** | **Promotions, Discounts & Loyalty Engine** | Percentage/fixed coupons, BXGY rules, customer tier loyalty points, POS validation | `feat/promotions-loyalty` | Pending | ⏳ |
+| **7** | **General Ledger, Financial Year & Period Closing** | COA hierarchy, manual journals, recurring entries, fiscal period soft/hard lock, year-end closing | `feat/general-ledger` | Pending | ⏳ |
+| **8** | **Live Team Collaboration & Omnichannel Support** | WebSocket team chat, customer WhatsApp inbox, support tickets, internal mentions | `feat/chat-support` | Pending | ⏳ |
 

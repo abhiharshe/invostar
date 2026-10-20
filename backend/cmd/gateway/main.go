@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -24,9 +25,12 @@ import (
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/internal/whatsapp"
+	"github.com/invostar/invostar/pkg/cache"
+	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
 	"github.com/invostar/invostar/pkg/response"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -50,6 +54,64 @@ func main() {
 		slog.String("env", env),
 		slog.String("port", port),
 	)
+
+	// Initialize PostgreSQL Connection Pool
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		dbHost := os.Getenv("DB_HOST")
+		if dbHost == "" {
+			dbHost = "localhost"
+		}
+		dbPortStr := os.Getenv("DB_PORT")
+		dbPort := 5432
+		if p, err := strconv.Atoi(dbPortStr); err == nil && p > 0 {
+			dbPort = p
+		}
+		dbUser := os.Getenv("DB_USER")
+		if dbUser == "" {
+			dbUser = "invostar"
+		}
+		dbPass := os.Getenv("DB_PASSWORD")
+		dbName := os.Getenv("DB_NAME")
+		if dbName == "" {
+			dbName = "invostar_db"
+		}
+		dbSSL := os.Getenv("DB_SSLMODE")
+		if dbSSL == "" {
+			dbSSL = "disable"
+		}
+		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=%s", dbUser, dbPass, dbHost, dbPort, dbName, dbSSL)
+	}
+
+	dbCtx, dbCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	pool, err := database.NewPool(dbCtx, database.Config{URL: dbURL})
+	dbCancel()
+	if err != nil {
+		slog.Warn("Failed to connect to PostgreSQL database pool (operating in fallback mock mode)", slog.String("error", err.Error()))
+	} else {
+		defer pool.Close()
+		slog.Info("PostgreSQL connection pool established successfully")
+	}
+
+	// Initialize Redis Client & Cache
+	redisHost := os.Getenv("REDIS_HOST")
+	if redisHost == "" {
+		redisHost = "localhost"
+	}
+	redisPort := os.Getenv("REDIS_PORT")
+	if redisPort == "" {
+		redisPort = "6379"
+	}
+	redisPass := os.Getenv("REDIS_PASSWORD")
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     fmt.Sprintf("%s:%s", redisHost, redisPort),
+		Password: redisPass,
+		DB:       0,
+	})
+	cacheClient := cache.New(cache.Config{
+		Client: rdb,
+		Prefix: "invostar:",
+	})
 
 	// Initialize JWT Manager
 	jwtSecret := os.Getenv("JWT_SECRET")
@@ -123,40 +185,40 @@ func main() {
 	})
 
 	// Mount Domain Services
-	authHandler := auth.NewHandler(nil, nil, jwtMgr)
+	authHandler := auth.NewHandler(pool, rdb, jwtMgr)
 	r.Mount("/api/v1/auth", authHandler.Routes())
 
-	onboardingHandler := onboarding.NewHandler(nil, jwtMgr)
+	onboardingHandler := onboarding.NewHandler(pool, jwtMgr)
 	r.Mount("/api/v1/onboarding", onboardingHandler.Routes())
 
-	catalogHandler := catalog.NewHandler(nil, nil)
+	catalogHandler := catalog.NewHandler(pool, cacheClient)
 	r.Mount("/api/v1/catalog", catalogHandler.Routes())
 
-	inventoryHandler := inventory.NewHandler(nil)
+	inventoryHandler := inventory.NewHandler(pool)
 	r.Mount("/api/v1/inventory", inventoryHandler.Routes())
 
-	posHandler := pos.NewHandler(nil)
+	posHandler := pos.NewHandler(pool)
 	r.Mount("/api/v1/pos", posHandler.Routes())
 
-	billingHandler := billing.NewHandler(nil)
+	billingHandler := billing.NewHandler(pool)
 	r.Mount("/api/v1/billing", billingHandler.Routes())
 
-	procurementHandler := procurement.NewHandler(nil)
+	procurementHandler := procurement.NewHandler(pool)
 	r.Mount("/api/v1/procurement", procurementHandler.Routes())
 
-	taxHandler := tax.NewHandler(nil)
+	taxHandler := tax.NewHandler(pool)
 	r.Mount("/api/v1/tax", taxHandler.Routes())
 
-	accountingHandler := accounting.NewHandler(nil)
+	accountingHandler := accounting.NewHandler(pool)
 	r.Mount("/api/v1/accounting", accountingHandler.Routes())
 
-	reportsHandler := reports.NewHandler(nil)
+	reportsHandler := reports.NewHandler(pool)
 	r.Mount("/api/v1/reports", reportsHandler.Routes())
 
-	whatsappHandler := whatsapp.NewHandler(nil)
+	whatsappHandler := whatsapp.NewHandler(pool)
 	r.Mount("/api/v1/whatsapp", whatsappHandler.Routes())
 
-	supportHandler := support.NewHandler(nil)
+	supportHandler := support.NewHandler(pool)
 	r.Mount("/api/v1/support", supportHandler.Routes())
 
 	// HTTP Server Configuration

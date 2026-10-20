@@ -211,13 +211,14 @@ CREATE TABLE IF NOT EXISTS system_settings (
     is_overridable BOOLEAN NOT NULL DEFAULT TRUE,
     updated_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_system_settings_hierarchy UNIQUE (
-        organization_id, 
-        COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid), 
-        COALESCE(register_id, '00000000-0000-0000-0000-000000000000'::uuid), 
-        setting_key
-    )
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_system_settings_hierarchy ON system_settings (
+    organization_id, 
+    COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid), 
+    COALESCE(register_id, '00000000-0000-0000-0000-000000000000'::uuid), 
+    setting_key
 );
 
 CREATE TABLE IF NOT EXISTS settings_audit_logs (

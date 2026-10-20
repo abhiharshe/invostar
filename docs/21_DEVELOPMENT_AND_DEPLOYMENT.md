@@ -106,45 +106,37 @@ DEFAULT_CURRENCY=USD
 
 ## 5. Standard Makefile Targets
 
-A `Makefile` is provided in the repository root to streamline daily workflows:
+A `Makefile` is provided in the repository root to streamline daily development and production orchestration:
 
-```makefile
-# Run full stack in background
-up:
-	docker compose up -d
+```bash
+# Production Orchestration
+make prod-build        # Build production Docker containers (Frontend SSR & Go Gateway)
+make prod-up           # Start production stack (Nginx, SSR, API, PostgreSQL, Redis)
+make prod-down         # Stop production stack
+make prod-logs         # Follow production container logs
+make prod-migrate      # Apply migrations in production environment
+make prod-seed         # Seed Tier 1 master system roles and permissions
 
-# Stop all containers
-down:
-	docker compose down
+# Local Development & Infrastructure
+make dev-infra         # Start PostgreSQL 16 & Redis 7 containers
+make dev-infra-down    # Stop infrastructure containers
+make dev-backend       # Run Go API Gateway locally
+make dev-frontend      # Run Nuxt 3 dev server locally
 
-# Rebuild containers after code updates
-build:
-	docker compose build
+# Database Migrations & Seeders
+make migrate-up        # Apply all pending schema migrations
+make migrate-down      # Rollback last migration step
+make migrate-create    # Create new up/down migration pair (name=...)
+make seed-system       # Seed Tier 1: Master system permissions & roles
+make seed-essential    # Seed Tier 2: Essential Onboarding (Org, Branch, Warehouse)
+make seed-demo         # Seed Tier 3: Demo Retail Catalog & Barcodes
+make seed              # Run all seed tiers sequentially
 
-# Apply all pending PostgreSQL schema migrations
-migrate-up:
-	docker compose exec backend /app/bin/migrate -path=/app/migrations -database="postgres://$(DB_USER):$(DB_PASSWORD)@postgres:5432/$(DB_NAME)?sslmode=disable" up
-
-# Rollback last migration step
-migrate-down:
-	docker compose exec backend /app/bin/migrate -path=/app/migrations -database="postgres://$(DB_USER):$(DB_PASSWORD)@postgres:5432/$(DB_NAME)?sslmode=disable" down 1
-
-# Seed demo retail store with products, variants, barcodes, and accounts
-seed:
-	go run backend/cmd/seed/main.go
-
-# Run all backend tests
-test-backend:
-	cd backend && go test -v -race ./...
-
-# Run all frontend unit tests
-test-frontend:
-	cd frontend && pnpm test:unit
-
-# Lint codebase
-lint:
-	cd backend && golangci-lint run
-	cd frontend && pnpm lint
+# Quality Assurance & Testing
+make test              # Run backend and frontend test suites
+make test-backend      # Run Go tests with race detection
+make test-frontend     # Run Nuxt 3 / Vitest unit tests
+make lint              # Lint Go and TypeScript codebases
 ```
 
 ---
@@ -172,6 +164,9 @@ Running `make seed` prepares a pre-configured multi-store retail company:
 ---
 
 ## 7. Production Deployment & Container Orchestration
+
+> [!IMPORTANT]
+> For the comprehensive, end-to-end production operational guide including Linux host hardening, kernel network tuning, Let's Encrypt SSL/TLS, automated zero-downtime rolling updates, and incident playbooks, refer to **[DEPLOYMENT.md](../DEPLOYMENT.md)** in the repository root.
 
 Invostar supports multiple production deployment topologies depending on company size and infrastructure constraints:
 

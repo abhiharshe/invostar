@@ -108,9 +108,19 @@ frontend/
 │   ├── tickets.ts                  # Support ticket queues, active ticket detail
 │   └── settings.ts                 # Tax rules, printer configurations, currency formatting
 │
+├── layouts/                        # Application layout templates
+│   ├── default.vue                 # Standard ERP back-office shell with sidebar & header
+│   └── auth.vue                    # Centered, distraction-free branding card layout for authentication
+│
+├── middleware/                     # Nuxt route guards
+│   └── auth.global.ts              # Protects routes, redirects unauthenticated users to /login
+│
 ├── pages/                          # File-system routing
 │   ├── index.vue                   # Executive ERP overview dashboard
-│   ├── login.vue                   # Cashier & admin authentication
+│   ├── login.vue                   # Cashier PIN & staff email authentication
+│   ├── forgot-password.vue         # Password recovery token request
+│   ├── reset-password.vue          # NIST SP 800-63B password reset with strength meter
+│   ├── profile.vue                 # User credentials, single-device session security & password change
 │   │
 │   ├── pos/                        # Dedicated fullscreen POS billing counter
 │   │   └── index.vue

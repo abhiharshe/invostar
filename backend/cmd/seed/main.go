@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func main() {
@@ -77,7 +81,35 @@ func executeSeed(seedsDir, filename, title, dbURL string) {
 
 	masked := maskDatabaseURL(dbURL)
 	fmt.Printf("   Database:  %s\n", masked)
-	fmt.Println("   Status:    SQL script verified and ready for psql/pgx ingestion.")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	conn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		fmt.Printf("❌ Failed to connect to database: %v\n", err)
+		os.Exit(1)
+	}
+	defer conn.Close(ctx)
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		fmt.Printf("❌ Failed to start transaction: %v\n", err)
+		os.Exit(1)
+	}
+
+	if _, err := tx.Exec(ctx, string(data)); err != nil {
+		_ = tx.Rollback(ctx)
+		fmt.Printf("❌ Failed to execute seed '%s': %v\n", filename, err)
+		os.Exit(1)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		fmt.Printf("❌ Failed to commit seed transaction: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("   ✅ Seed '%s' executed successfully!\n", title)
 }
 
 func maskDatabaseURL(url string) string {

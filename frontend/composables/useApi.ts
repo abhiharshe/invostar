@@ -24,7 +24,10 @@ export function useApi() {
     endpoint: string,
     options: Parameters<typeof $fetch>[1] = {}
   ): Promise<ApiResponse<T>> {
-    const baseURL = config.public.apiBase || 'http://localhost:8080/api/v1'
+    let baseURL = config.public.apiBase || '/api/v1'
+    if (import.meta.server && !baseURL.startsWith('http://') && !baseURL.startsWith('https://')) {
+      baseURL = 'http://backend:8080' + (baseURL.startsWith('/') ? baseURL : '/' + baseURL)
+    }
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
