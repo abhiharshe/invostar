@@ -182,3 +182,31 @@ CREATE TABLE user_roles (
 Any creation of a role, modification of permissions, or assignment of a role to a user writes an immutable record to `audit_logs`:
 - Timestamp, Actor User ID, Target Role/User ID, Previous Permissions, New Permissions, IP Address.
 
+---
+
+## 6. Settings & RBAC REST API Reference
+
+All routes are mounted under `/api/v1/settings` and require authenticated session context:
+
+| Endpoint | Method | Permission Required | Description |
+| :--- | :---: | :--- | :--- |
+| `/api/v1/settings/organization` | `GET` | `settings:system:view` | Fetch active organization legal profile, tax ID, and timezone |
+| `/api/v1/settings/organization` | `PUT` | `settings:system:manage` | Update organization trade details and tax settings |
+| `/api/v1/settings/branches` | `GET`, `POST` | `settings:branch:view`, `settings:branch:manage` | List branches or register new store outlet |
+| `/api/v1/settings/branches/{id}` | `PUT`, `DELETE` | `settings:branch:manage` | Update or soft-deactivate store branch |
+| `/api/v1/settings/warehouses` | `GET`, `POST` | `inventory:stock:view`, `settings:branch:manage` | List warehouses or provision new stock facility |
+| `/api/v1/settings/warehouses/{id}` | `PUT`, `DELETE` | `settings:branch:manage` | Update or soft-deactivate warehouse |
+| `/api/v1/settings/registers` | `GET`, `POST` | `pos:register:view`, `pos:register:manage` | List POS terminals with ESC/POS printer profiles |
+| `/api/v1/settings/registers/{id}` | `PUT`, `DELETE` | `pos:register:manage` | Update POS hardware settings or deactivate register |
+| `/api/v1/settings/roles` | `GET`, `POST` | `users:role:view`, `users:role:manage` | List custom roles or build dynamic role with permission matrix |
+| `/api/v1/settings/roles/{id}` | `PUT`, `DELETE` | `users:role:manage` | Modify permissions on role or delete non-system role |
+| `/api/v1/settings/permissions` | `GET` | `users:role:view` | Return domain-grouped permission catalog for matrix selector |
+| `/api/v1/settings/users` | `GET`, `POST` | `users:staff:view`, `users:staff:manage` | List staff accounts or onboard new user with branch & role assignment |
+| `/api/v1/settings/users/{id}` | `PUT`, `DELETE` | `users:staff:manage` | Update user roles/branches or revoke system access |
+| `/api/v1/settings/uoms` | `GET`, `POST` | `catalog:uom:view`, `catalog:uom:manage` | List units of measure or create conversion ratios |
+| `/api/v1/settings/fiscal-years` | `GET`, `POST` | `accounting:fiscal:view`, `accounting:fiscal:manage` | List fiscal years or initialize new 12-month calendar |
+| `/api/v1/settings/fiscal-periods/{id}/lock` | `PATCH` | `accounting:fiscal:manage` | Lock or unlock accounting period (OPEN, SOFT_LOCK, HARD_LOCK) |
+| `/api/v1/settings/system` | `GET`, `PUT` | `settings:system:view`, `settings:system:manage` | Read or update 4-tier configuration parameters |
+| `/api/v1/settings/audit-logs` | `GET` | `system:audit:view` | View security mutation ledger & configuration audit trail |
+
+

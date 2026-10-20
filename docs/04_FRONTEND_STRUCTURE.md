@@ -110,7 +110,8 @@ frontend/
 │
 ├── layouts/                        # Application layout templates
 │   ├── default.vue                 # Standard ERP back-office shell with sidebar & header
-│   └── auth.vue                    # Centered, distraction-free branding card layout for authentication
+│   ├── auth.vue                    # Centered, distraction-free branding card layout for authentication
+│   └── settings.vue                # 2-column layout with category sub-navigation sidebar for settings hub
 │
 ├── middleware/                     # Nuxt route guards
 │   └── auth.global.ts              # Protects routes, redirects unauthenticated users to /login
@@ -153,10 +154,18 @@ frontend/
 │   │   └── whatsapp.vue            # WhatsApp messaging center & message logs
 │   │
 │   └── settings/
-│       ├── organization.vue        # Company, branches, and warehouses
-│       ├── roles.vue               # Dynamic RBAC roles and permissions management
-│       ├── users.vue               # User accounts & branch assignments
-│       └── taxes.vue               # Dynamic Multi-Tax rules
+│       ├── index.vue               # Settings hub directory & quick navigation cards
+│       ├── organization.vue        # Legal trade profile, tax IDs & operating timezone
+│       ├── branches.vue            # Store branches, retail outlets & POS stations
+│       ├── warehouses.vue          # Stock storage facilities & branch linkages
+│       ├── registers.vue           # POS terminals & ESC/POS thermal printer hardware profiles
+│       ├── roles.vue               # Dynamic RBAC roles & interactive permission matrix
+│       ├── users.vue               # Staff directory, branch access & role assignments
+│       ├── uom.vue                 # Unit of measure engine & packaging conversions
+│       ├── fiscal-years.vue        # Fiscal year definitions & monthly accounting period locks
+│       ├── system.vue              # 4-tier configuration parameters & feature toggles
+│       ├── audit-logs.vue          # Security mutation ledger & tamper-evident audit trail
+│       └── taxes.vue               # Dynamic Multi-Tax rates & calculation rules
 │
 ├── plugins/                        # Nuxt plugins
 │   ├── v-can.ts                    # Custom Vue directive for permission checks (`v-can="'pos:discount'"`)

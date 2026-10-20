@@ -22,6 +22,7 @@ import (
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
 	"github.com/invostar/invostar/internal/reports"
+	"github.com/invostar/invostar/internal/settings"
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/internal/whatsapp"
@@ -220,6 +221,9 @@ func main() {
 
 	supportHandler := support.NewHandler(pool)
 	r.Mount("/api/v1/support", supportHandler.Routes())
+
+	settingsHandler := settings.NewHandler(pool, authHandler.AuthMiddleware)
+	r.Mount("/api/v1/settings", settingsHandler.Routes())
 
 	// HTTP Server Configuration
 	server := &http.Server{
