@@ -17,6 +17,7 @@ import (
 	"github.com/invostar/invostar/internal/auth"
 	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/internal/catalog"
+	"github.com/invostar/invostar/internal/crm"
 	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
@@ -203,6 +204,9 @@ func main() {
 
 	billingHandler := billing.NewHandler(pool)
 	r.Mount("/api/v1/billing", billingHandler.Routes())
+
+	crmHandler := crm.NewHandler(pool, authHandler.AuthMiddleware)
+	r.Mount("/api/v1/crm", crmHandler.Routes())
 
 	procurementHandler := procurement.NewHandler(pool)
 	r.Mount("/api/v1/procurement", procurementHandler.Routes())

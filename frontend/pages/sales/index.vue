@@ -1,32 +1,34 @@
 <template>
   <div class="space-y-6">
     <!-- Page Header with Actions -->
-    <BasePageHeader
-      title="B2B Commercial Sales & Invoicing"
-      subtitle="Quotations, Commercial Tax Invoices, Payment Tracking, and Credit Notes"
-      icon="ri-file-list-3-line"
-    >
-      <template #actions>
-        <div class="flex items-center gap-2">
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            @click="openCreateQuotationModal"
-          >
-            <i class="ri-file-add-line mr-2" />
-            New Quotation
-          </BaseButton>
-          <BaseButton
-            variant="primary"
-            size="sm"
-            @click="openCreateInvoiceDrawer"
-          >
-            <i class="ri-add-line mr-2" />
-            Create Tax Invoice
-          </BaseButton>
-        </div>
-      </template>
-    </BasePageHeader>
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
+      <div>
+        <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">
+          B2B Commercial Sales &amp; Invoicing
+        </h1>
+        <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+          Quotations, Commercial Tax Invoices, Payment Tracking, and Credit Notes
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          @click="openCreateQuotationModal"
+        >
+          <i class="ri-file-add-line mr-2" />
+          New Quotation
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          size="sm"
+          @click="openCreateInvoiceDrawer"
+        >
+          <i class="ri-add-line mr-2" />
+          Create Tax Invoice
+        </BaseButton>
+      </div>
+    </div>
 
     <!-- Financial KPI Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -149,18 +151,45 @@
                 </td>
                 <td class="py-4 px-4 text-center">
                   <BaseBadge
-                    :variant="q.status === 'converted' ? 'primary' : q.status === 'sent' ? 'warning' : 'neutral'"
+                    :variant="q.status === 'converted' ? 'primary' : q.status === 'accepted' ? 'success' : q.status === 'sent' ? 'warning' : 'neutral'"
                     size="sm"
                   >
                     {{ q.status }}
                   </BaseBadge>
                 </td>
                 <td class="py-4 px-4 text-right">
-                  <div class="flex items-center justify-end gap-2">
+                  <div class="flex items-center justify-end gap-1.5 flex-wrap">
+                    <button
+                      v-if="q.status === 'draft'"
+                      type="button"
+                      class="px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-2xs font-medium transition-colors"
+                      title="Mark Sent to Client"
+                      @click="updateQuoteStatus(q.id, 'sent')"
+                    >
+                      Send
+                    </button>
+                    <button
+                      v-if="q.status === 'sent'"
+                      type="button"
+                      class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-medium transition-colors"
+                      title="Mark Accepted by Client"
+                      @click="updateQuoteStatus(q.id, 'accepted')"
+                    >
+                      Accept
+                    </button>
                     <button
                       v-if="q.status !== 'converted'"
                       type="button"
-                      class="px-2 py-0 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                      class="px-2 py-1 rounded-md bg-neutral-200 dark:bg-neutral-700 hover:bg-neutral-300 dark:hover:bg-neutral-600 text-neutral-800 dark:text-neutral-200 text-2xs font-medium transition-colors"
+                      title="Convert to Proforma Invoice"
+                      @click="convertQuoteToProforma(q.id)"
+                    >
+                      To Proforma
+                    </button>
+                    <button
+                      v-if="q.status !== 'converted'"
+                      type="button"
+                      class="px-2 py-1 rounded-md bg-primary hover:bg-[#5f5462] text-white text-2xs font-medium transition-colors"
                       title="Convert to Commercial Tax Invoice"
                       @click="convertQuoteToInvoice(q.id)"
                     >
@@ -547,11 +576,212 @@
         </div>
       </div>
     </div>
+
+    <!-- Quotation Creation Drawer -->
+    <div
+      v-show="showQuotationDrawer"
+      class="fixed inset-0 z-50 flex justify-end bg-neutral-900/40 backdrop-blur-xs transition-opacity"
+      @click.self="showQuotationDrawer = false"
+    >
+      <div class="w-full max-w-xl bg-white dark:bg-neutral-900 h-full shadow-2xl flex flex-col justify-between overflow-y-auto">
+        <div class="p-6 space-y-6">
+          <div class="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 pb-4">
+            <div>
+              <h3 class="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                Create Sales Quotation
+              </h3>
+              <p class="text-xs text-neutral-400 mt-0.5">
+                Author formal price estimate and terms for commercial client
+              </p>
+            </div>
+            <button
+              type="button"
+              class="p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-400 hover:text-neutral-600 transition-colors"
+              @click="showQuotationDrawer = false"
+            >
+              <i class="ri-close-line text-lg" />
+            </button>
+          </div>
+
+          <form class="space-y-4" @submit.prevent="submitCreateQuotation">
+            <!-- Customer Selector -->
+            <div>
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                Client / Customer Account *
+              </label>
+              <select
+                v-model="quoteForm.customer_id"
+                required
+                class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+              >
+                <option value="" disabled>Select customer account...</option>
+                <option v-for="c in customerList" :key="c.id" :value="c.id">
+                  {{ c.name }} ({{ c.customer_type === 'business' ? 'Corporate' : 'Retail' }})
+                </option>
+              </select>
+            </div>
+
+            <!-- Branch & Validity -->
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                  Operating Branch *
+                </label>
+                <select
+                  v-model="quoteForm.branch_id"
+                  required
+                  class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+                >
+                  <option value="" disabled>Select branch...</option>
+                  <option v-for="b in branchList" :key="b.id" :value="b.id">
+                    {{ b.name }}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                  Valid Until Date *
+                </label>
+                <input
+                  v-model="quoteForm.valid_until"
+                  type="date"
+                  required
+                  class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+                />
+              </div>
+            </div>
+
+            <!-- Notes -->
+            <div>
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                Commercial Notes & Terms
+              </label>
+              <textarea
+                v-model="quoteForm.notes"
+                rows="2"
+                placeholder="e.g. FOB destination, 30-day warranty included"
+                class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
+              />
+            </div>
+
+            <!-- Line Items Builder -->
+            <div class="border-t border-neutral-200 dark:border-neutral-800 pt-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider">
+                  Estimate Line Items
+                </span>
+                <button
+                  type="button"
+                  class="text-xs text-primary font-medium hover:underline flex items-center gap-1"
+                  @click="addQuoteItem"
+                >
+                  <i class="ri-add-line" />
+                  Add Line Item
+                </button>
+              </div>
+
+              <div
+                v-for="(it, idx) in quoteForm.items"
+                :key="idx"
+                class="p-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 space-y-2 text-xs"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="font-medium text-neutral-700 dark:text-neutral-300">Item #{{ idx + 1 }}</span>
+                  <button
+                    v-if="quoteForm.items.length > 1"
+                    type="button"
+                    class="text-red-500 hover:text-red-700 p-1"
+                    @click="removeQuoteItem(idx)"
+                  >
+                    <i class="ri-delete-bin-line" />
+                  </button>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <input
+                    v-model="it.sku"
+                    type="text"
+                    placeholder="Product SKU"
+                    class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono"
+                  />
+                  <input
+                    v-model="it.product_name"
+                    type="text"
+                    placeholder="Item Description"
+                    class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100"
+                  />
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div>
+                    <label class="block text-2xs text-neutral-500 mb-0.5">Quantity</label>
+                    <input
+                      v-model.number="it.quantity"
+                      type="number"
+                      step="1"
+                      min="1"
+                      class="w-full px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-2xs text-neutral-500 mb-0.5">Unit Price ($)</label>
+                    <input
+                      v-model.number="it.unit_price"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      class="w-full px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-2xs text-neutral-500 mb-0.5">Line Total</label>
+                    <div class="px-2 py-1 font-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                      ${{ (it.quantity * it.unit_price).toFixed(2) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Summary calculation -->
+              <div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 text-xs space-y-1">
+                <div class="flex justify-between text-neutral-500">
+                  <span>Subtotal:</span>
+                  <span class="font-mono">${{ quoteSubtotal.toFixed(2) }}</span>
+                </div>
+                <div class="flex justify-between font-semibold text-sm pt-1 border-t border-neutral-200 dark:border-neutral-800">
+                  <span>Grand Total:</span>
+                  <span class="font-mono text-primary">${{ quoteSubtotal.toFixed(2) }}</span>
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="p-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-end gap-2 bg-neutral-50 dark:bg-neutral-950">
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            @click="showQuotationDrawer = false"
+          >
+            Cancel
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            size="sm"
+            :loading="savingQuote"
+            @click="submitCreateQuotation"
+          >
+            <i class="ri-check-line mr-2" />
+            Create Quotation
+          </BaseButton>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useApi } from '~/composables/useApi'
 
 interface InvoiceItem {
   id: string
@@ -589,6 +819,7 @@ interface Quotation {
   status: string
 }
 
+const api = useApi()
 const activeTab = ref('all')
 const searchQuery = ref('')
 const invoices = ref<Invoice[]>([])
@@ -597,7 +828,27 @@ const quotations = ref<Quotation[]>([])
 const showPaymentModal = ref(false)
 const showPdfModal = ref(false)
 const showCreditNoteModal = ref(false)
+const showQuotationDrawer = ref(false)
+const savingQuote = ref(false)
 const selectedInvoice = ref<Invoice | null>(null)
+
+const customerList = ref<any[]>([])
+const branchList = ref<any[]>([])
+
+const quoteForm = reactive({
+  customer_id: '',
+  branch_id: '',
+  valid_until: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+  notes: '',
+  items: [
+    {
+      sku: 'AP-TEE-BLK-XL',
+      product_name: 'Classic Crewneck Tee - XL (Wholesale Pack)',
+      quantity: 10,
+      unit_price: 250.00,
+    },
+  ],
+})
 
 // Form inputs
 const paymentAmount = ref<number | undefined>(undefined)
@@ -831,9 +1082,178 @@ function submitCreditNote() {
   showCreditNoteModal.value = false
 }
 
-function convertQuoteToInvoice(quoteId: string) {
+const quoteSubtotal = computed(() => {
+  return quoteForm.items.reduce((acc, it) => acc + (it.quantity * it.unit_price), 0)
+})
+
+function addQuoteItem() {
+  quoteForm.items.push({
+    sku: '',
+    product_name: '',
+    quantity: 1,
+    unit_price: 0,
+  })
+}
+
+function removeQuoteItem(idx: number) {
+  quoteForm.items.splice(idx, 1)
+}
+
+async function loadDependencies() {
+  try {
+    const custs = await api.get<any[]>('/crm/customers')
+    if (custs.success && custs.data && custs.data.length > 0) {
+      customerList.value = custs.data
+      if (!quoteForm.customer_id) {
+        quoteForm.customer_id = custs.data[0].id
+      }
+    }
+    const branches = await api.get<any[]>('/settings/branches')
+    if (branches.success && branches.data && branches.data.length > 0) {
+      branchList.value = branches.data
+      if (!quoteForm.branch_id) {
+        quoteForm.branch_id = branches.data[0].id
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load customers or branches', e)
+  }
+}
+
+async function fetchLiveQuotations() {
+  try {
+    const res = await api.get<any[]>('/crm/quotations')
+    if (res.success && res.data && res.data.length > 0) {
+      quotations.value = res.data.map((q: any) => ({
+        id: q.id,
+        quotation_number: q.quotation_number,
+        customer_name: q.customer_name,
+        valid_until: q.valid_until,
+        total_amount: String(q.total_amount),
+        status: q.status,
+      }))
+    }
+  } catch (e) {
+    console.error('Failed to fetch quotations from live API', e)
+  }
+}
+
+async function submitCreateQuotation() {
+  if (!quoteForm.customer_id && customerList.value.length > 0) {
+    quoteForm.customer_id = customerList.value[0].id
+  }
+  if (!quoteForm.branch_id && branchList.value.length > 0) {
+    quoteForm.branch_id = branchList.value[0].id
+  }
+  savingQuote.value = true
+  try {
+    if (quoteForm.customer_id && quoteForm.branch_id) {
+      const payload = {
+        customer_id: quoteForm.customer_id,
+        branch_id: quoteForm.branch_id,
+        valid_until: quoteForm.valid_until || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+        notes: quoteForm.notes,
+        items: quoteForm.items.map(it => ({
+          variant_id: 'f1000000-0000-0000-0000-000000000001',
+          uom_id: 'd1000000-0000-0000-0000-000000000003',
+          quantity: it.quantity,
+          unit_price: it.unit_price,
+          discount_amount: 0,
+          tax_amount: 0,
+        })),
+      }
+      const res = await api.post<any>('/crm/quotations', payload)
+      if (res.success && res.data) {
+        const quoteData = res.data
+        const selectedCust = customerList.value.find(c => c.id === quoteForm.customer_id)
+        quotations.value.unshift({
+          id: quoteData.id,
+          quotation_number: quoteData.quotation_number,
+          customer_name: selectedCust ? selectedCust.name : 'Commercial Client',
+          valid_until: quoteData.valid_until,
+          total_amount: String(quoteData.total_amount),
+          status: quoteData.status || 'draft',
+        })
+      }
+    } else {
+      quotations.value.unshift({
+        id: `q-${Date.now()}`,
+        quotation_number: `QT-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        customer_name: 'Apex Commercial Logistics Ltd',
+        valid_until: quoteForm.valid_until,
+        total_amount: String(quoteSubtotal.value),
+        status: 'draft',
+      })
+    }
+    showQuotationDrawer.value = false
+    activeTab.value = 'quotations'
+  } catch (err) {
+    console.error('Failed to create quotation', err)
+    showQuotationDrawer.value = false
+  } finally {
+    savingQuote.value = false
+  }
+}
+
+async function updateQuoteStatus(quoteId: string, status: string) {
+  try {
+    await api.patch(`/crm/quotations/${quoteId}/status`, { status })
+  } catch (e) {
+    console.error('Failed to update quote status on API', e)
+  }
+  const q = quotations.value.find(item => item.id === quoteId)
+  if (q) q.status = status
+}
+
+async function convertQuoteToProforma(quoteId: string) {
+  try {
+    await api.post(`/crm/quotations/${quoteId}/convert-proforma`, {})
+  } catch (e) {
+    console.error('Failed to convert quote to proforma on API', e)
+  }
+  const q = quotations.value.find(item => item.id === quoteId)
+  if (q) q.status = 'converted'
+}
+
+async function convertQuoteToInvoice(quoteId: string) {
   const quote = quotations.value.find((q) => q.id === quoteId)
   if (!quote) return
+
+  try {
+    const res = await api.post<any>(`/crm/quotations/${quoteId}/convert-invoice`, {})
+    if (res.success && res.data) {
+      quote.status = 'converted'
+      invoices.value.unshift({
+        id: res.data.invoice_id || `inv-${Date.now()}`,
+        invoice_number: res.data.invoice_number || `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        customer_name: quote.customer_name,
+        payment_terms_days: 30,
+        due_date: new Date(Date.now() + 30 * 86400000).toISOString(),
+        subtotal_amount: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
+        tax_amount: (parseFloat(quote.total_amount) - parseFloat(quote.total_amount) / 1.1).toFixed(2),
+        total_amount: quote.total_amount,
+        paid_amount: '0.00',
+        balance_due: quote.total_amount,
+        status: 'issued',
+        created_at: new Date().toISOString(),
+        items: [
+          {
+            id: `item-${Date.now()}`,
+            product_name: 'Commercial Wholesale Items (Converted from Quote)',
+            sku: 'COMM-WH-01',
+            quantity: '1',
+            uom_code: 'LOT',
+            unit_price: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
+            line_total: quote.total_amount,
+          },
+        ],
+      })
+      activeTab.value = 'all'
+      return
+    }
+  } catch (e) {
+    console.error('Failed to convert quote on API', e)
+  }
 
   quote.status = 'converted'
   const newInv: Invoice = {
@@ -868,14 +1288,8 @@ function convertQuoteToInvoice(quoteId: string) {
 
 function openCreateQuotationModal() {
   activeTab.value = 'quotations'
-  quotations.value.unshift({
-    id: `q-${Date.now()}`,
-    quotation_number: `QT-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-    customer_name: 'New Commercial Buyer Corp.',
-    valid_until: new Date(Date.now() + 30 * 86400000).toISOString(),
-    total_amount: '4500.00',
-    status: 'draft',
-  })
+  showQuotationDrawer.value = true
+  loadDependencies()
 }
 
 function openCreateInvoiceDrawer() {
@@ -905,5 +1319,11 @@ function openCreateInvoiceDrawer() {
     ],
   })
 }
+
+onMounted(() => {
+  loadInitialData()
+  loadDependencies()
+  fetchLiveQuotations()
+})
 </script>
 

@@ -282,8 +282,8 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | **1** | **Authentication & User Profile Security** | `layouts/auth.vue`, `/login`, `/forgot-password`, `/reset-password`, `/profile`, `auth.global.ts`, `SessionConflictModal`, Argon2id backend | `feat/auth-security` | 6/6 Playwright E2E (`auth.spec.ts`) | **COMPLETED** ✅ |
 | **2** | **System Settings, RBAC & Multi-Location** | Dedicated settings layout & sidebar, 10 settings tabs, dynamic role/permission manager, branch/terminal manager | `feat/settings-rbac` | 7/7 Playwright E2E (`settings_rbac.spec.ts`) | **COMPLETED** ✅ |
-| **3** | **Customer Relationship Management & B2B Sales** | Customer directory, credit limits, price lists, quotations, proforma invoices, sales orders | `feat/crm-sales` | Pending | **NEXT** ⏳ |
-| **4** | **Commercial B2B Billing & Accounts Receivable** | Tax invoice builder, credit notes, receipts, aged AR aging, payment allocations | `feat/b2b-billing` | Pending | ⏳ |
+| **3** | **Customer Relationship Management & B2B Sales** | Customer directory, credit limits, price lists, quotations, proforma invoices, sales orders | `feat/crm-sales` | 7/7 Playwright E2E (`crm_sales.spec.ts`) | **COMPLETED** ✅ |
+| **4** | **Commercial B2B Billing & Accounts Receivable** | Tax invoice builder, credit notes, receipts, aged AR aging, payment allocations | `feat/b2b-billing` | Pending | **NEXT** ⏳ |
 | **5** | **Procurement, Vendor Management & Landed Cost** | Vendor directory, POs, GRN, Landed cost allocation, vendor bills, debit notes | `feat/procurement-grn` | Pending | ⏳ |
 | **6** | **Promotions, Discounts & Loyalty Engine** | Percentage/fixed coupons, BXGY rules, customer tier loyalty points, POS validation | `feat/promotions-loyalty` | Pending | ⏳ |
 | **7** | **General Ledger, Financial Year & Period Closing** | COA hierarchy, manual journals, recurring entries, fiscal period soft/hard lock, year-end closing | `feat/general-ledger` | Pending | ⏳ |

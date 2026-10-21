@@ -142,7 +142,22 @@ describe('POS Cart Store', () => {
 
 Playwright tests run in headless Chromium/Firefox/WebKit to validate complete real-world cashier and admin journeys:
 
-1. **Test Suite: `pos-checkout.spec.ts`:**
+1. **Test Suite: `auth.spec.ts` (Group 1: Authentication & User Profile Security):**
+   - Unauthenticated route guard and login redirection (`/` -> `/login`).
+   - Staff Email vs Cashier PIN authentication modes.
+   - Credentials validation and inline error alerts.
+   - Password reset flow with NIST password strength score evaluation.
+   - User profile update and session logout.
+
+2. **Test Suite: `crm_sales.spec.ts` (Group 3: CRM & B2B Commercial Sales):**
+   - Customer Directory Hub, KPI summary metrics, and account segmentation filters.
+   - Creation of B2B corporate customers with Tax ID, Net 30 payment terms, and credit limits.
+   - Drawer-based customer profile modification (credit limit and billing/shipping addresses).
+   - Commercial Quotations authoring with line item math and validity periods.
+   - Quotation status lifecycle transitions (`draft` -> `sent` -> `accepted`).
+   - Conversion of accepted Quotations directly into Commercial Tax Invoices with balance tracking.
+
+3. **Test Suite: `pos-checkout.spec.ts`:**
    - Cashier logs in and enters opening float (\$100).
    - Simulates hardware scanner typing `890103001245` followed by `Enter`.
    - Verifies item tile appears in ticket with correct price and tax.
@@ -152,7 +167,7 @@ Playwright tests run in headless Chromium/Firefox/WebKit to validate complete re
    - Submits checkout and verifies print trigger payload received.
    - Confirms cart resets to empty state for next customer.
 
-2. **Test Suite: `stock-transfer.spec.ts`:**
+4. **Test Suite: `stock-transfer.spec.ts`:**
    - Admin creates a stock transfer order from Warehouse A to Warehouse B.
    - Verifies Warehouse A's quantity on hand decrements and "In-Transit" increments.
    - Simulates receiving in Warehouse B and verifies stock levels update across both locations.

@@ -414,7 +414,7 @@
 
     <!-- Modal 1: Multi-Tender Split Payment Modal (F9) -->
     <div
-      v-if="showPaymentModal"
+      v-show="showPaymentModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-xl rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -730,7 +730,7 @@
 
     <!-- Modal 3: Parked Carts Modal (F10) -->
     <div
-      v-if="showParkedModal"
+      v-show="showParkedModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -801,7 +801,7 @@
 
     <!-- Modal 4: Cashier Shift Session & Safe Drop & Z-Report -->
     <div
-      v-if="showShiftModal"
+      v-show="showShiftModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -901,7 +901,7 @@
 
     <!-- Modal 5: Customer Lookup Modal (F7) -->
     <div
-      v-if="showCustomerModal"
+      v-show="showCustomerModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -963,7 +963,7 @@
 
     <!-- Modal 6: Discount & Coupon Modal (F4) -->
     <div
-      v-if="showDiscountModal"
+      v-show="showDiscountModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-sm rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -1036,7 +1036,7 @@
 
     <!-- Modal 7: Keyboard Shortcuts Cheat Sheet (?) -->
     <div
-      v-if="showHelpModal"
+      v-show="showHelpModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">

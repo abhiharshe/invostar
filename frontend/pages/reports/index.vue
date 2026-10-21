@@ -49,7 +49,7 @@
 
     <!-- Global Contextual Filter Drawer (Collapsible) -->
     <BaseCard
-      v-if="showFilterDrawer"
+      v-show="showFilterDrawer"
       class="p-4 border border-primary/20 bg-neutral-50 dark:bg-neutral-900/40"
     >
       <div class="flex items-center justify-between pb-4 border-b border-neutral-200 dark:border-neutral-800">

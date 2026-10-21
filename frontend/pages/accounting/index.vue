@@ -322,7 +322,7 @@
 
     <!-- Modal 1: Post Balanced Journal Entry Modal -->
     <div
-      v-if="showNewEntryModal"
+      v-show="showNewEntryModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-2xl rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">

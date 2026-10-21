@@ -10,6 +10,14 @@ export default defineNuxtConfig({
     '@nuxtjs/color-mode',
   ],
 
+  components: [
+    {
+      path: '~/components/common',
+      pathPrefix: false,
+    },
+    '~/components',
+  ],
+
   colorMode: {
     classSuffix: '', // Applies 'dark' class directly without suffix
     preference: 'system',

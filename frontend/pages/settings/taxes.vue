@@ -346,7 +346,7 @@
 
     <!-- Modal: New Statutory Tax Rate -->
     <div
-      v-if="showRateModal"
+      v-show="showRateModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">

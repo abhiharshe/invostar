@@ -198,7 +198,7 @@
 
     <!-- Create Product Slide-Over / Drawer (No CRUD modals per guidelines) -->
     <div
-      v-if="isCreateDrawerOpen"
+      v-show="isCreateDrawerOpen"
       class="fixed inset-0 z-50 overflow-hidden"
     >
       <div class="absolute inset-0 bg-neutral-900/40 backdrop-blur-xs" @click="isCreateDrawerOpen = false" />
