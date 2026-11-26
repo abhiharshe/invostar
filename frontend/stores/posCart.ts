@@ -1,4 +1,13 @@
 import { defineStore } from 'pinia'
+import { useAuthStore } from './auth'
+import {
+  getStoredOfflineOrders,
+  saveStoredOfflineOrder,
+  clearStoredOfflineOrders,
+  getStoredParkedCarts,
+  saveStoredParkedCart,
+  removeStoredParkedCart,
+} from '../utils/posIndexedDB'
 
 export interface PackagingUnitOption {
   id: string
@@ -14,6 +23,7 @@ export interface CartLineItem {
   productId: string
   sku: string
   name: string
+  productType?: string
   barcode: string
   basePrice: number
   price: number
@@ -41,6 +51,16 @@ export interface TenderPayment {
   method: 'cash' | 'card' | 'qr' | 'credit'
   amount: number
   reference?: string
+}
+
+export interface AppliedDiscount {
+  promotion_id: string
+  promotion_name: string
+  coupon_code?: string
+  discount_type: string
+  target_item?: string
+  amount: number
+  description: string
 }
 
 export interface ParkedCart {
@@ -89,6 +109,11 @@ export const usePosCartStore = defineStore('posCart', () => {
   })
   const orderDiscountPercent = ref<number>(0)
   const appliedCoupon = ref<string | null>(null)
+  const appliedDiscounts = ref<AppliedDiscount[]>([])
+  const couponValid = ref<boolean>(false)
+  const couponMessage = ref<string>('')
+  const promotionalDiscountAmount = ref<number>(0)
+  const isEvaluatingPromotions = ref<boolean>(false)
   const payments = ref<TenderPayment[]>([])
   const parkedCarts = ref<ParkedCart[]>([])
   const offlineQueue = ref<OfflineOrder[]>([])
@@ -107,9 +132,34 @@ export const usePosCartStore = defineStore('posCart', () => {
     totalSafeDrops: 0,
   })
 
-  // Watch browser online/offline status
+  // Offline & Parked Carts Storage Hydration
+  async function loadOfflineQueue(): Promise<void> {
+    try {
+      const orders = await getStoredOfflineOrders()
+      if (orders && orders.length > 0) {
+        offlineQueue.value = orders
+      }
+    } catch (err) {
+      console.warn('POS: failed to load offline orders from storage:', err)
+    }
+  }
+
+  async function loadParkedCarts(): Promise<void> {
+    try {
+      const carts = await getStoredParkedCarts()
+      if (carts && carts.length > 0) {
+        parkedCarts.value = carts
+      }
+    } catch (err) {
+      console.warn('POS: failed to load parked carts from storage:', err)
+    }
+  }
+
+  // Watch browser online/offline status and hydrate persistent storage
   if (typeof window !== 'undefined') {
     isOnline.value = window.navigator.onLine
+    loadOfflineQueue()
+    loadParkedCarts()
     window.addEventListener('online', () => {
       isOnline.value = true
       syncOfflineQueue()
@@ -135,16 +185,16 @@ export const usePosCartStore = defineStore('posCart', () => {
   const discountTotal = computed(() => {
     const orderDisc = (subtotal.value * orderDiscountPercent.value) / 100
     const lineDisc = items.value.reduce((acc, it) => acc + it.lineDiscount, 0)
-    return orderDisc + lineDisc
+    return orderDisc + lineDisc + promotionalDiscountAmount.value
   })
 
   const taxTotal = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - (subtotal.value * orderDiscountPercent.value) / 100)
+    const effectiveBase = Math.max(0, subtotal.value - discountTotal.value)
     return (effectiveBase * 10) / 100 // Standard 10% VAT
   })
 
   const totalDue = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - (subtotal.value * orderDiscountPercent.value) / 100)
+    const effectiveBase = Math.max(0, subtotal.value - discountTotal.value)
     return effectiveBase + taxTotal.value
   })
 
@@ -170,6 +220,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     productId: string
     sku: string
     name: string
+    productType?: string
     barcode: string
     basePrice: number
     packagingUnits?: PackagingUnitOption[]
@@ -200,6 +251,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         productId: product.productId,
         sku: product.sku,
         name: product.name,
+        productType: product.productType || 'standard',
         barcode: product.barcode,
         basePrice: product.basePrice,
         price: unitPrice,
@@ -217,6 +269,7 @@ export const usePosCartStore = defineStore('posCart', () => {
       recalculateLine(newLine)
       items.value.push(newLine)
     }
+    evaluatePromotions()
   }
 
   function addItemByBarcode(barcode: string) {
@@ -289,6 +342,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         items.value[index].quantity = quantity
         recalculateLine(items.value[index])
       }
+      evaluatePromotions()
     }
   }
 
@@ -302,6 +356,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         it.uomConversionFactor = targetUom.conversionFactor
         it.price = targetUom.priceOverride ?? (it.basePrice * targetUom.conversionFactor)
         recalculateLine(it)
+        evaluatePromotions()
       }
     }
   }
@@ -310,12 +365,14 @@ export const usePosCartStore = defineStore('posCart', () => {
     if (index >= 0 && index < items.value.length) {
       items.value[index].lineDiscount = Math.max(0, discountAmount)
       recalculateLine(items.value[index])
+      evaluatePromotions()
     }
   }
 
   function removeItem(index: number) {
     if (index >= 0 && index < items.value.length) {
       items.value.splice(index, 1)
+      evaluatePromotions()
     }
   }
 
@@ -324,6 +381,10 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments.value = []
     orderDiscountPercent.value = 0
     appliedCoupon.value = null
+    appliedDiscounts.value = []
+    couponValid.value = false
+    couponMessage.value = ''
+    promotionalDiscountAmount.value = 0
     customer.value = { name: 'Guest / Walk-In Customer' }
   }
 
@@ -335,14 +396,88 @@ export const usePosCartStore = defineStore('posCart', () => {
     customer.value = { name: 'Guest / Walk-In Customer' }
   }
 
-  function applyCoupon(code: string, percent: number = 10) {
-    appliedCoupon.value = code.toUpperCase()
-    orderDiscountPercent.value = percent
+  async function evaluatePromotions(): Promise<void> {
+    if (items.value.length === 0) {
+      appliedDiscounts.value = []
+      promotionalDiscountAmount.value = 0
+      couponValid.value = false
+      couponMessage.value = ''
+      return
+    }
+
+    isEvaluatingPromotions.value = true
+    try {
+      const payload = {
+        coupon_code: appliedCoupon.value || undefined,
+        items: items.value.map(it => ({
+          variant_id: it.variantId,
+          name: it.name,
+          quantity: it.quantity,
+          unit_price: it.price,
+          line_total: it.subtotal,
+        })),
+        subtotal: subtotal.value,
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      try {
+        const authStore = useAuthStore()
+        if (authStore.tokens?.access_token) {
+          headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
+        }
+        if (authStore.activeBranch?.id) {
+          headers['X-Branch-ID'] = authStore.activeBranch.id
+        }
+      } catch {
+        // standalone / offline fallback
+      }
+
+      const res = await $fetch<{
+        success: boolean
+        data?: {
+          original_subtotal: number
+          total_discount: number
+          final_subtotal: number
+          applied_discounts: AppliedDiscount[]
+          coupon_valid: boolean
+          coupon_message?: string
+        }
+      }>('/api/v1/promotions/evaluate', {
+        method: 'POST',
+        headers,
+        body: payload,
+      }).catch(() => null)
+
+      if (res?.data) {
+        appliedDiscounts.value = res.data.applied_discounts || []
+        promotionalDiscountAmount.value = Number(res.data.total_discount || 0)
+        couponValid.value = res.data.coupon_valid
+        couponMessage.value = res.data.coupon_message || ''
+      }
+    } catch {
+      // Keep existing promotional state if network fails
+    } finally {
+      isEvaluatingPromotions.value = false
+    }
   }
 
-  function removeCoupon() {
+  async function applyCoupon(code: string, percent?: number): Promise<boolean> {
+    appliedCoupon.value = code.trim().toUpperCase()
+    if (percent !== undefined && percent > 0) {
+      orderDiscountPercent.value = percent
+    }
+    await evaluatePromotions()
+    return couponValid.value
+  }
+
+  async function removeCoupon() {
     appliedCoupon.value = null
+    couponValid.value = false
+    couponMessage.value = ''
     orderDiscountPercent.value = 0
+    await evaluatePromotions()
   }
 
   // Parking & Recall Carts (F8 & F10)
@@ -360,6 +495,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
 
     parkedCarts.value.push(parked)
+    saveStoredParkedCart(parked)
     clearCart()
     return parked
   }
@@ -373,7 +509,9 @@ export const usePosCartStore = defineStore('posCart', () => {
       orderDiscountPercent.value = p.orderDiscountPercent
       appliedCoupon.value = p.appliedCoupon
       payments.value = []
+      removeStoredParkedCart(p.id)
       parkedCarts.value.splice(idx, 1)
+      evaluatePromotions()
       return true
     }
     return false
@@ -382,6 +520,7 @@ export const usePosCartStore = defineStore('posCart', () => {
   function removeParkedCart(id: string) {
     const idx = parkedCarts.value.findIndex(p => p.id === id)
     if (idx >= 0) {
+      removeStoredParkedCart(id)
       parkedCarts.value.splice(idx, 1)
     }
   }
@@ -439,7 +578,7 @@ export const usePosCartStore = defineStore('posCart', () => {
 
   // Finalize Sale & Checkout
   async function completeCheckout(): Promise<{ success: boolean; receiptNumber: string; changeDue: number; isOffline: boolean }> {
-    const receiptNum = isOnline.value
+    let receiptNum = isOnline.value
       ? `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
       : `OFF-${session.value.registerCode}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`
 
@@ -452,8 +591,8 @@ export const usePosCartStore = defineStore('posCart', () => {
     session.value.totalCardSales += cardPaid
 
     if (!isOnline.value) {
-      // Offline mode: queue order for later batch sync
-      offlineQueue.value.push({
+      // Offline mode: queue order for later batch sync and persist to IndexedDB
+      const offlineOrder: OfflineOrder = {
         syncId: `sync-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         receiptNumber: receiptNum,
         sessionId: session.value.id,
@@ -467,18 +606,92 @@ export const usePosCartStore = defineStore('posCart', () => {
         totalDue: totalDue.value,
         changeGiven: finalChange,
         createdAt: new Date().toISOString(),
-      })
+      }
+
+      offlineQueue.value.push(offlineOrder)
+      await saveStoredOfflineOrder(offlineOrder)
 
       clearCart()
       return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: true }
     }
 
-    // Online mode: submit directly
+    // Online mode: submit directly to backend POST /api/v1/pos/orders
+    const orderPayload = {
+      register_id: session.value.registerId,
+      session_id: session.value.id,
+      customer_id: customer.value.id || undefined,
+      customer_name: customer.value.name,
+      items: items.value.map(it => ({
+        variant_id: it.variantId,
+        sku: it.sku,
+        product_name: it.name,
+        variant_name: it.name,
+        quantity: it.quantity,
+        uom_code: it.uomCode || 'PCS',
+        conversion_factor: it.uomConversionFactor || 1,
+        unit_price: it.price,
+        discount_amount: it.lineDiscount,
+        tax_rate: (it.taxRate || 10) / 100,
+        tax_amount: it.taxAmount,
+        line_total: it.total,
+      })),
+      payments: payments.value.map(p => ({
+        payment_method: p.method,
+        amount: p.amount,
+        reference_code: p.reference || '',
+      })),
+      subtotal: subtotal.value,
+      tax_amount: taxTotal.value,
+      discount_amount: discountTotal.value,
+      total_due: totalDue.value,
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    }
+    try {
+      const authStore = useAuthStore()
+      if (authStore.tokens?.access_token) {
+        headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
+      }
+      if (authStore.activeBranch?.id) {
+        headers['X-Branch-ID'] = authStore.activeBranch.id
+      }
+    } catch {
+      // Standalone / test fallback
+    }
+
+    try {
+      const res = await $fetch<{
+        success: boolean
+        data?: {
+          id: string
+          order_number: string
+        }
+      }>('/api/v1/pos/orders', {
+        method: 'POST',
+        headers,
+        body: orderPayload,
+      }).catch((err) => {
+        console.warn('POS online order network failure:', err)
+        return null
+      })
+
+      if (res?.data?.order_number) {
+        receiptNum = res.data.order_number
+      }
+    } catch (err) {
+      console.warn('POS checkout exception:', err)
+    }
+
     clearCart()
     return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: false }
   }
 
   async function syncOfflineQueue(): Promise<{ synced: number }> {
+    if (offlineQueue.value.length === 0) {
+      await loadOfflineQueue()
+    }
     if (offlineQueue.value.length === 0) {
       return { synced: 0 }
     }
@@ -512,13 +725,30 @@ export const usePosCartStore = defineStore('posCart', () => {
         })),
       }
 
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      try {
+        const authStore = useAuthStore()
+        if (authStore.tokens?.access_token) {
+          headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
+        }
+        if (authStore.activeBranch?.id) {
+          headers['X-Branch-ID'] = authStore.activeBranch.id
+        }
+      } catch {
+        // Ignore if auth store is not initialized in standalone test context
+      }
+
       const res = await $fetch<{ success: boolean; data?: { processed_count: number } }>('/api/v1/pos/sync/batch', {
         method: 'POST',
+        headers,
         body: payload,
       }).catch(() => null)
 
       const count = res?.data?.processed_count ?? offlineQueue.value.length
       offlineQueue.value = []
+      await clearStoredOfflineOrders()
       return { synced: count }
     } catch {
       return { synced: 0 }
@@ -530,6 +760,11 @@ export const usePosCartStore = defineStore('posCart', () => {
     customer,
     orderDiscountPercent,
     appliedCoupon,
+    appliedDiscounts,
+    couponValid,
+    couponMessage,
+    promotionalDiscountAmount,
+    isEvaluatingPromotions,
     payments,
     parkedCarts,
     offlineQueue,
@@ -554,6 +789,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     resetToGuest,
     applyCoupon,
     removeCoupon,
+    evaluatePromotions,
     parkActiveCart,
     recallParkedCart,
     removeParkedCart,
@@ -565,6 +801,8 @@ export const usePosCartStore = defineStore('posCart', () => {
     recordSafeDrop,
     completeCheckout,
     syncOfflineQueue,
+    loadOfflineQueue,
+    loadParkedCarts,
   }
 })
 

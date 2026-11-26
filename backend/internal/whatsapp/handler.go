@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -53,33 +54,54 @@ type MetaWebhookPayload struct {
 
 // Handler handles WhatsApp Cloud API HTTP and webhook routes.
 type Handler struct {
-	db       *pgxpool.Pool
-	service  *Service
-	mockMu   sync.RWMutex
-	messages map[string]*WhatsAppMessage
+	db             *pgxpool.Pool
+	authMiddleware func(http.Handler) http.Handler
+	service        *Service
+	mockMu         sync.RWMutex
+	messages       map[string]*WhatsAppMessage
 }
 
 // NewHandler constructs a WhatsApp HTTP handler.
-func NewHandler(db *pgxpool.Pool) *Handler {
+func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
+	var mw func(http.Handler) http.Handler
+	if len(authMiddleware) > 0 {
+		mw = authMiddleware[0]
+	}
 	svc := NewService("invostar_wa_verify_secret_2026")
 	h := &Handler{
-		db:       db,
-		service:  svc,
-		messages: make(map[string]*WhatsAppMessage),
+		db:             db,
+		authMiddleware: mw,
+		service:        svc,
+		messages:       make(map[string]*WhatsAppMessage),
 	}
 	h.seedMockMessages()
 	return h
+}
+
+func getOrganizationID(r *http.Request) uuid.UUID {
+	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
+		return id.OrganizationID
+	}
+	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
 }
 
 // Routes registers the WhatsApp API routes.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 
+	// Public Webhook endpoints for Meta Cloud API callbacks
 	r.Get("/webhook", h.VerifyWebhook)
 	r.Post("/webhook", h.HandleWebhook)
-	r.Get("/templates", h.GetTemplates)
-	r.Get("/messages", h.GetMessages)
-	r.Post("/send", h.SendMessage)
+
+	// Protected operational endpoints for authenticated staff
+	r.Group(func(protected chi.Router) {
+		if h.authMiddleware != nil {
+			protected.Use(h.authMiddleware)
+		}
+		protected.Get("/templates", h.GetTemplates)
+		protected.Get("/messages", h.GetMessages)
+		protected.Post("/send", h.SendMessage)
+	})
 
 	return r
 }
@@ -89,7 +111,7 @@ func (h *Handler) seedMockMessages() {
 	defer h.mockMu.Unlock()
 
 	now := time.Now()
-	orgID := uuid.MustParse("a1000000-0000-0000-0000-000000000001")
+	orgID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	branchID := uuid.MustParse("b1000000-0000-0000-0000-000000000001")
 
 	m1 := &WhatsAppMessage{
@@ -165,10 +187,11 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgID := getOrganizationID(r)
+	ctx := r.Context()
+
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
-
-	orgID := uuid.MustParse("a1000000-0000-0000-0000-000000000001")
 
 	// Parse incoming message events
 	for _, entry := range payload.Entry {
@@ -183,9 +206,22 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 					WAMessageID:    msg.ID,
 					MessageBody:    msg.Text.Body,
 					Status:         StatusRead,
-					CreatedAt:      time.Now(),
-					UpdatedAt:      time.Now(),
+					CreatedAt:      time.Now().UTC(),
+					UpdatedAt:      time.Now().UTC(),
 				}
+
+				if h.db != nil {
+					_, _ = h.db.Exec(ctx, `
+						INSERT INTO whatsapp_messages (
+							id, organization_id, direction, recipient_phone, sender_phone,
+							wa_message_id, message_body, status, created_at, updated_at
+						) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+						ON CONFLICT (wa_message_id) DO NOTHING
+					`, inboundMsg.ID, inboundMsg.OrganizationID, inboundMsg.Direction,
+						inboundMsg.RecipientPhone, inboundMsg.SenderPhone, inboundMsg.WAMessageID,
+						inboundMsg.MessageBody, inboundMsg.Status, inboundMsg.CreatedAt, inboundMsg.UpdatedAt)
+				}
+
 				h.messages[inboundMsg.ID.String()] = inboundMsg
 			}
 		}
@@ -204,6 +240,44 @@ func (h *Handler) GetTemplates(w http.ResponseWriter, r *http.Request) {
 
 // GetMessages lists logged messages.
 func (h *Handler) GetMessages(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT id, organization_id, branch_id, direction, recipient_phone, sender_phone,
+			       COALESCE(wa_message_id, ''), COALESCE(template_name, ''), message_body,
+			       COALESCE(media_url, ''), COALESCE(reference_type, ''), reference_id,
+			       status, COALESCE(error_message, ''), created_at, updated_at
+			FROM whatsapp_messages
+			WHERE organization_id = $1
+			ORDER BY created_at DESC
+			LIMIT 100
+		`, orgID)
+		if err == nil {
+			var list []*WhatsAppMessage
+			for rows.Next() {
+				var m WhatsAppMessage
+				var dirStr, statusStr string
+				if scanErr := rows.Scan(
+					&m.ID, &m.OrganizationID, &m.BranchID, &dirStr, &m.RecipientPhone, &m.SenderPhone,
+					&m.WAMessageID, &m.TemplateName, &m.MessageBody,
+					&m.MediaURL, &m.ReferenceType, &m.ReferenceID,
+					&statusStr, &m.ErrorMessage, &m.CreatedAt, &m.UpdatedAt,
+				); scanErr == nil {
+					m.Direction = MessageDirection(dirStr)
+					m.Status = MessageStatus(statusStr)
+					list = append(list, &m)
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -244,10 +318,9 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.mockMu.Lock()
-	defer h.mockMu.Unlock()
+	orgID := getOrganizationID(r)
+	ctx := r.Context()
 
-	orgID := uuid.MustParse("a1000000-0000-0000-0000-000000000001")
 	var refID *uuid.UUID
 	if req.ReferenceID != "" {
 		if parsed, err := uuid.Parse(req.ReferenceID); err == nil {
@@ -255,25 +328,49 @@ func (h *Handler) SendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	now := time.Now().UTC()
+	waMsgID := fmt.Sprintf("wamid.%s", uuid.New().String()[:16])
+
 	msg := &WhatsAppMessage{
 		ID:             uuid.New(),
 		OrganizationID: orgID,
 		Direction:      DirectionOutbound,
 		RecipientPhone: validatedPhone,
 		SenderPhone:    "+15559876543",
-		WAMessageID:    fmt.Sprintf("wamid.%s", uuid.New().String()[:16]),
+		WAMessageID:    waMsgID,
 		TemplateName:   req.TemplateName,
 		MessageBody:    messageBody,
 		MediaURL:       req.MediaURL,
 		ReferenceType:  req.ReferenceType,
 		ReferenceID:    refID,
 		Status:         StatusDelivered,
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 
+	if h.db != nil {
+		_, dbErr := h.db.Exec(ctx, `
+			INSERT INTO whatsapp_messages (
+				id, organization_id, direction, recipient_phone, sender_phone,
+				wa_message_id, template_name, message_body, media_url, reference_type,
+				reference_id, status, created_at, updated_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, $8, $9, $10,
+				$11, $12, $13, $14
+			)
+		`, msg.ID, msg.OrganizationID, msg.Direction, msg.RecipientPhone, msg.SenderPhone,
+			msg.WAMessageID, msg.TemplateName, msg.MessageBody, msg.MediaURL, msg.ReferenceType,
+			msg.ReferenceID, msg.Status, msg.CreatedAt, msg.UpdatedAt)
+		if dbErr != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "failed to persist message: "+dbErr.Error())
+			return
+		}
+	}
+
+	h.mockMu.Lock()
 	h.messages[msg.ID.String()] = msg
+	h.mockMu.Unlock()
 
 	response.JSON(w, http.StatusCreated, msg)
 }
-

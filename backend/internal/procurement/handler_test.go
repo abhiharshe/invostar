@@ -2,12 +2,17 @@ package procurement
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
 
@@ -149,6 +154,232 @@ func Test3WayMatchingAndVendorDisbursements(t *testing.T) {
 	}
 	if updatedBill["balance_due"].(string) != "4750" && updatedBill["balance_due"].(string) != "4750.00" {
 		t.Errorf("expected balance due 4750, got %v", updatedBill["balance_due"])
+	}
+}
+
+func TestProcurementPostgresIntegration(t *testing.T) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		dbURL = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Skipf("skipping Postgres integration test: pool error: %v", err)
+	}
+	defer pool.Close()
+
+	if err := pool.Ping(ctx); err != nil {
+		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
+	}
+
+	var orgID, vendorID, warehouseID, variantID, uomID, userID uuid.UUID
+	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
+	if err != nil {
+		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
+	}
+	_ = pool.QueryRow(ctx, "SELECT id FROM users WHERE organization_id = $1 LIMIT 1", orgID).Scan(&userID)
+	_ = pool.QueryRow(ctx, "SELECT id FROM vendors WHERE organization_id = $1 LIMIT 1", orgID).Scan(&vendorID)
+	_ = pool.QueryRow(ctx, "SELECT id FROM warehouses WHERE organization_id = $1 LIMIT 1", orgID).Scan(&warehouseID)
+	_ = pool.QueryRow(ctx, "SELECT id FROM product_variants LIMIT 1").Scan(&variantID)
+	_ = pool.QueryRow(ctx, "SELECT id FROM uoms LIMIT 1").Scan(&uomID)
+
+	if vendorID == uuid.Nil || warehouseID == uuid.Nil || variantID == uuid.Nil || uomID == uuid.Nil {
+		t.Skip("skipping Postgres integration test: missing required foreign key entities")
+	}
+
+	h := NewHandler(pool)
+	router := h.Routes()
+
+	testAuth := authctx.Identity{
+		OrganizationID: orgID,
+		UserID:         userID,
+	}
+
+	// 1. Create Purchase Order in PostgreSQL
+	poReq := CreatePORequest{
+		VendorID:             vendorID,
+		VendorName:           "RoastMasters Coffee Import Co",
+		WarehouseID:          warehouseID,
+		ExpectedDeliveryDays: 14,
+		Items: []CreatePOLineItem{
+			{
+				VariantID:           variantID,
+				SKU:                 "COF-ARA-500",
+				ProductName:         "Arabica Coffee Beans",
+				UOMID:               uomID,
+				UOMCode:             "PCS",
+				UOMConversionFactor: decimal.NewFromInt(1),
+				QuantityOrdered:     decimal.NewFromInt(20),
+				UnitCost:            decimal.NewFromFloat(50.00),
+			},
+		},
+	}
+
+	poBody, _ := json.Marshal(poReq)
+	reqPO := httptest.NewRequest(http.MethodPost, "/purchase-orders", bytes.NewReader(poBody))
+	reqPO = reqPO.WithContext(authctx.WithIdentity(reqPO.Context(), testAuth))
+	rrPO := httptest.NewRecorder()
+	router.ServeHTTP(rrPO, reqPO)
+
+	if rrPO.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created from CreatePurchaseOrder, got %d: %s", rrPO.Code, rrPO.Body.String())
+	}
+
+	var poRes map[string]interface{}
+	_ = json.Unmarshal(rrPO.Body.Bytes(), &poRes)
+	poData := poRes["data"].(map[string]interface{})
+	poID := poData["id"].(string)
+
+	defer func() {
+		// Cleanup created test records
+		_, _ = pool.Exec(context.Background(), "DELETE FROM debit_note_items WHERE debit_note_id IN (SELECT id FROM debit_notes WHERE organization_id = $1)", orgID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM debit_notes WHERE organization_id = $1", orgID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM vendor_bill_payments WHERE organization_id = $1", orgID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM vendor_bills WHERE organization_id = $1", orgID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM grn_items WHERE grn_id IN (SELECT id FROM goods_received_notes WHERE purchase_order_id = $1)", poID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM goods_received_notes WHERE purchase_order_id = $1", poID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM purchase_order_items WHERE purchase_order_id = $1", poID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM purchase_orders WHERE id = $1", poID)
+	}()
+
+	// 2. Fetch Purchase Order via GetPurchaseOrder
+	reqGetPO := httptest.NewRequest(http.MethodGet, "/purchase-orders/"+poID, nil)
+	reqGetPO = reqGetPO.WithContext(authctx.WithIdentity(reqGetPO.Context(), testAuth))
+	rrGetPO := httptest.NewRecorder()
+	router.ServeHTTP(rrGetPO, reqGetPO)
+
+	if rrGetPO.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from GetPurchaseOrder, got %d: %s", rrGetPO.Code, rrGetPO.Body.String())
+	}
+
+	// 3. Receive GRN with Landed Cost ($100 freight, $100 customs = $200 total on 20 units -> $10/unit landed cost, so $50 + $10 = $60 final unit cost)
+	grnReq := ReceiveGRNRequest{
+		LandedCostFreight: decimal.NewFromFloat(100.00),
+		LandedCostCustoms: decimal.NewFromFloat(100.00),
+		Items: []ReceiveGRNLineItem{
+			{
+				VariantID:        variantID,
+				QuantityReceived: decimal.NewFromInt(20),
+				BatchNumber:      "BATCH-INT-01",
+			},
+		},
+	}
+	grnBody, _ := json.Marshal(grnReq)
+	reqGRN := httptest.NewRequest(http.MethodPost, "/purchase-orders/"+poID+"/grn", bytes.NewReader(grnBody))
+	reqGRN = reqGRN.WithContext(authctx.WithIdentity(reqGRN.Context(), testAuth))
+	rrGRN := httptest.NewRecorder()
+	router.ServeHTTP(rrGRN, reqGRN)
+
+	if rrGRN.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created from ReceiveGRN, got %d: %s", rrGRN.Code, rrGRN.Body.String())
+	}
+
+	var grnRes map[string]interface{}
+	_ = json.Unmarshal(rrGRN.Body.Bytes(), &grnRes)
+	grnData := grnRes["data"].(map[string]interface{})
+	grnItems := grnData["items"].([]interface{})
+	firstItem := grnItems[0].(map[string]interface{})
+	finalCost := firstItem["unit_cost_final"].(string)
+	if finalCost != "60" && finalCost != "60.00" && finalCost != "60.0000" {
+		t.Errorf("expected unit cost final 60.00 with landed costs, got %v", finalCost)
+	}
+
+	// Verify purchase order status updated to 'received' in PostgreSQL
+	var poStatus string
+	_ = pool.QueryRow(context.Background(), "SELECT status FROM purchase_orders WHERE id = $1", poID).Scan(&poStatus)
+	if poStatus != "received" {
+		t.Errorf("expected PO status received, got %s", poStatus)
+	}
+
+	// 4. Create Vendor Bill with 3-way matching in PostgreSQL
+	poUUID := uuid.MustParse(poID)
+	billReq := CreateVendorBillRequest{
+		PurchaseOrderID:  &poUUID,
+		VendorID:         vendorID,
+		VendorName:       "RoastMasters Coffee Import Co",
+		BillNumber:       "BILL-INT-001",
+		PaymentTermsDays: 30,
+		TotalAmount:      decimal.NewFromFloat(1100.00),
+		BilledItems: []VendorBillBilledItem{
+			{
+				VariantID: variantID,
+				Quantity:  decimal.NewFromInt(20),
+				UnitPrice: decimal.NewFromFloat(50.00),
+			},
+		},
+	}
+	billBody, _ := json.Marshal(billReq)
+	reqBill := httptest.NewRequest(http.MethodPost, "/vendor-bills", bytes.NewReader(billBody))
+	reqBill = reqBill.WithContext(authctx.WithIdentity(reqBill.Context(), testAuth))
+	rrBill := httptest.NewRecorder()
+	router.ServeHTTP(rrBill, reqBill)
+
+	if rrBill.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created from CreateVendorBill, got %d: %s", rrBill.Code, rrBill.Body.String())
+	}
+
+	var billRes map[string]interface{}
+	_ = json.Unmarshal(rrBill.Body.Bytes(), &billRes)
+	createdBill := billRes["data"].(map[string]interface{})
+	billID := createdBill["id"].(string)
+
+	// 5. Record Disbursement Payment in PostgreSQL
+	payReq := RecordVendorPaymentRequest{
+		Amount:        decimal.NewFromFloat(500.00),
+		PaymentMethod: "bank_transfer",
+		ReferenceCode: "WIRE-INT-99",
+		Notes:         "Integration partial payment",
+	}
+	payBody, _ := json.Marshal(payReq)
+	reqPay := httptest.NewRequest(http.MethodPost, "/vendor-bills/"+billID+"/payments", bytes.NewReader(payBody))
+	reqPay = reqPay.WithContext(authctx.WithIdentity(reqPay.Context(), testAuth))
+	rrPay := httptest.NewRecorder()
+	router.ServeHTTP(rrPay, reqPay)
+
+	if rrPay.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from RecordVendorPayment, got %d: %s", rrPay.Code, rrPay.Body.String())
+	}
+
+	// Verify database record updated directly
+	var dbStatus string
+	var dbPaid decimal.Decimal
+	_ = pool.QueryRow(context.Background(), "SELECT status, paid_amount FROM vendor_bills WHERE id = $1", billID).Scan(&dbStatus, &dbPaid)
+	if dbStatus != "partially_paid" {
+		t.Errorf("expected bill status partially_paid, got %s", dbStatus)
+	}
+	if !dbPaid.Equal(decimal.NewFromFloat(500.00)) {
+		t.Errorf("expected paid_amount 500, got %s", dbPaid.String())
+	}
+
+	// 6. Create Debit Note in PostgreSQL
+	dnReq := CreateDebitNoteRequest{
+		TotalAmount:    decimal.NewFromFloat(100.00),
+		Reason:         "Packaging damage return",
+		AllocateToBill: true,
+	}
+	dnBody, _ := json.Marshal(dnReq)
+	reqDN := httptest.NewRequest(http.MethodPost, "/vendor-bills/"+billID+"/debit-notes", bytes.NewReader(dnBody))
+	reqDN = reqDN.WithContext(authctx.WithIdentity(reqDN.Context(), testAuth))
+	rrDN := httptest.NewRecorder()
+	router.ServeHTTP(rrDN, reqDN)
+
+	if rrDN.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created from CreateDebitNote, got %d: %s", rrDN.Code, rrDN.Body.String())
+	}
+
+	// 7. Verify Lists with tenant boundaries
+	for _, path := range []string{"/purchase-orders", "/grns", "/vendor-bills", "/debit-notes"} {
+		reqList := httptest.NewRequest(http.MethodGet, path, nil)
+		reqList = reqList.WithContext(authctx.WithIdentity(reqList.Context(), testAuth))
+		rrList := httptest.NewRecorder()
+		router.ServeHTTP(rrList, reqList)
+		if rrList.Code != http.StatusOK {
+			t.Errorf("expected 200 OK from %s, got %d", path, rrList.Code)
+		}
 	}
 }
 

@@ -164,7 +164,23 @@
 
         <!-- Product Grid Tiles -->
         <div class="flex-1 p-4 overflow-y-auto">
-          <div v-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
+          <!-- Loading skeleton -->
+          <div v-if="isLoadingProducts" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div
+              v-for="n in 10"
+              :key="n"
+              class="flex flex-col p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800 animate-pulse space-y-3"
+            >
+              <div class="flex justify-between items-center">
+                <div class="h-3 w-16 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+                <div class="h-3 w-12 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              </div>
+              <div class="h-4 w-3/4 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              <div class="h-6 w-20 bg-neutral-200 dark:bg-neutral-700 rounded-sm mt-2" />
+            </div>
+          </div>
+
+          <div v-else-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
             <i class="ri-search-line text-4xl mb-2 text-neutral-300 dark:text-neutral-600" />
             <p class="text-sm font-medium">No products match your search</p>
             <p class="text-xs text-neutral-500 mt-2">Scan a hardware barcode or clear the filter query.</p>
@@ -361,6 +377,18 @@
               <span>Discount {{ posCart.appliedCoupon ? `(${posCart.appliedCoupon})` : '' }}</span>
             </span>
             <span class="font-mono">-${{ posCart.discountTotal.toFixed(2) }}</span>
+          </div>
+
+          <!-- Applied Promotions Breakdown -->
+          <div v-if="posCart.appliedDiscounts.length > 0" class="pl-4 space-y-0.5 border-l-2 border-emerald-500/30">
+            <div
+              v-for="(promo, pIdx) in posCart.appliedDiscounts"
+              :key="pIdx"
+              class="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300"
+            >
+              <span class="truncate max-w-[200px]" :title="promo.description">{{ promo.promotion_name }}</span>
+              <span class="font-mono">-${{ Number(promo.amount).toFixed(2) }}</span>
+            </div>
           </div>
 
           <!-- Tax (VAT 10%) -->
@@ -923,7 +951,25 @@
             class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs focus:outline-hidden"
           />
 
-          <div class="space-y-2 max-h-60 overflow-y-auto">
+          <div v-if="isLoadingCustomers" class="space-y-2">
+            <div
+              v-for="n in 4"
+              :key="n"
+              class="w-full p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800/60 animate-pulse flex items-center justify-between"
+            >
+              <div class="space-y-2">
+                <div class="h-3 w-28 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+                <div class="h-2.5 w-20 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              </div>
+              <div class="h-3 w-12 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+            </div>
+          </div>
+
+          <div v-else-if="filteredCustomers.length === 0" class="py-8 text-center text-xs text-neutral-400">
+            No customers found matching search.
+          </div>
+
+          <div v-else class="space-y-2 max-h-60 overflow-y-auto">
             <button
               v-for="c in filteredCustomers"
               :key="c.id || 'guest'"
@@ -986,15 +1032,22 @@
                 type="text"
                 placeholder="e.g. SAVE10 or PROMO20"
                 class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 uppercase text-xs focus:outline-hidden"
+                @keyup.enter="applyCouponCode"
               />
               <button
                 type="button"
-                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                :disabled="posCart.isEvaluatingPromotions || !couponCodeInput"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors disabled:opacity-50"
                 @click="applyCouponCode"
               >
-                Apply
+                <i v-if="posCart.isEvaluatingPromotions" class="ri-loader-4-line animate-spin mr-1" />
+                <span>Apply</span>
               </button>
             </div>
+            <p v-if="posCart.couponMessage" class="mt-2 text-xs" :class="posCart.couponValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'">
+              <i :class="posCart.couponValid ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'" class="mr-1 inline-block" />
+              <span>{{ posCart.couponMessage }}</span>
+            </p>
           </div>
 
           <div class="border-t border-neutral-200 dark:border-neutral-800 pt-4">
@@ -1096,18 +1149,35 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { usePosCartStore, type CustomerInfo, type CartLineItem } from '~/stores/posCart'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
+import { useApi } from '~/composables/useApi'
+
+export interface POSProductItem {
+  variantId: string
+  productId: string
+  sku: string
+  name: string
+  productType?: string
+  category: string
+  barcode: string
+  basePrice: number
+  stock: number
+  packagingUnits?: PackagingUnitOption[]
+}
 
 definePageMeta({
   layout: false,
 })
 
+const api = useApi()
 const posCart = usePosCartStore()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const activeCategory = ref('all')
+const isLoadingProducts = ref(false)
+const isLoadingCustomers = ref(false)
 
 // Modals
 const showPaymentModal = ref(false)
@@ -1161,8 +1231,8 @@ const categories = [
   { id: 'groceries', name: 'Groceries', icon: 'ri-shopping-basket-line' },
 ]
 
-// Mock Products Catalog
-const catalogProducts = [
+// Initial / Offline Fallback Products Catalog
+const initialProducts: POSProductItem[] = [
   {
     variantId: 'v1000000-0000-0000-0000-000000000001',
     productId: 'p1000000-0000-0000-0000-000000000001',
@@ -1245,13 +1315,101 @@ const catalogProducts = [
   },
 ]
 
-// Customer Directory
-const customersList: CustomerInfo[] = [
+// Initial / Offline Fallback Customer Directory
+const initialCustomers: CustomerInfo[] = [
   { id: 'c1', name: 'Sarah Jenkins', phone: '+1 555-0182', loyaltyPoints: 340, creditBalance: 120.00 },
   { id: 'c2', name: 'Marcus Chen', phone: '+1 555-0193', loyaltyPoints: 1250, creditBalance: 50.00 },
   { id: 'c3', name: 'Elena Rostova', phone: '+1 555-0144', loyaltyPoints: 85, creditBalance: 0.00 },
   { id: 'c4', name: 'TechCorp Office Services', phone: '+1 555-0100', loyaltyPoints: 4800, creditBalance: 1500.00 },
 ]
+
+const catalogProducts = ref<POSProductItem[]>(initialProducts)
+const customersList = ref<CustomerInfo[]>(initialCustomers)
+
+function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
+  const list: POSProductItem[] = []
+  for (const p of rawProducts) {
+    if (Array.isArray(p.variants) && p.variants.length > 0) {
+      for (const v of p.variants) {
+        const barcode = (v.barcodes && v.barcodes.length > 0) ? v.barcodes[0] : (v.barcode || '')
+        const packUnits: PackagingUnitOption[] = Array.isArray(v.packaging_units)
+          ? v.packaging_units.map((u: any) => ({
+              id: u.id || u.uom_id,
+              name: u.uom_name || u.name,
+              code: u.uom_code || u.code,
+              conversionFactor: Number(u.conversion_factor || 1),
+              priceOverride: u.custom_retail_price ? Number(u.custom_retail_price) : undefined,
+            }))
+          : []
+
+        list.push({
+          variantId: v.id,
+          productId: p.id,
+          sku: v.sku || p.sku || '',
+          name: v.variant_name && v.variant_name !== 'Standard' ? `${p.name} - ${v.variant_name}` : p.name,
+          productType: p.product_type || 'standard',
+          category: (p.category_name || 'general').toLowerCase(),
+          barcode,
+          basePrice: Number(v.retail_price || 0),
+          stock: Number(v.stock_on_hand || 0),
+          packagingUnits: packUnits,
+        })
+      }
+    } else {
+      list.push({
+        variantId: p.variant_id || p.id,
+        productId: p.id,
+        sku: p.sku || '',
+        name: p.name,
+        productType: p.product_type || 'standard',
+        category: (p.category_name || 'general').toLowerCase(),
+        barcode: p.barcode || '',
+        basePrice: Number(p.retail_price || p.base_price || 0),
+        stock: Number(p.stock_on_hand || 0),
+        packagingUnits: [],
+      })
+    }
+  }
+  return list
+}
+
+function transformCustomers(rawCustomers: any[]): CustomerInfo[] {
+  return rawCustomers.map((c: any) => ({
+    id: c.id,
+    name: c.name,
+    phone: c.phone || '',
+    loyaltyPoints: c.loyalty_points ? Number(c.loyalty_points) : 0,
+    creditBalance: c.credit_limit ? Number(c.credit_limit) : (c.current_balance ? Number(c.current_balance) : 0),
+  }))
+}
+
+async function fetchCatalog() {
+  isLoadingProducts.value = true
+  try {
+    const res = await api.get<any[]>('/catalog/products?status=active')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      catalogProducts.value = transformCatalogProducts(res.data)
+    }
+  } catch (err) {
+    console.warn('POS: using offline/fallback catalog products:', err)
+  } finally {
+    isLoadingProducts.value = false
+  }
+}
+
+async function fetchCustomers() {
+  isLoadingCustomers.value = true
+  try {
+    const res = await api.get<any[]>('/crm/customers')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      customersList.value = transformCustomers(res.data)
+    }
+  } catch (err) {
+    console.warn('POS: using offline/fallback customers list:', err)
+  } finally {
+    isLoadingCustomers.value = false
+  }
+}
 
 // Tender Options definition
 const tenderOptions = [
@@ -1263,7 +1421,7 @@ const tenderOptions = [
 
 // Filtered Catalog
 const filteredProducts = computed(() => {
-  return catalogProducts.filter((p) => {
+  return catalogProducts.value.filter((p) => {
     const matchesCat = activeCategory.value === 'all' || p.category === activeCategory.value
     const q = searchQuery.value.toLowerCase().trim()
     if (!q) return matchesCat
@@ -1280,14 +1438,14 @@ const filteredProducts = computed(() => {
 // Filtered Customers
 const filteredCustomers = computed(() => {
   const q = customerSearchQuery.value.toLowerCase().trim()
-  if (!q) return customersList
-  return customersList.filter(
+  if (!q) return customersList.value
+  return customersList.value.filter(
     (c) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
   )
 })
 
 // Product & Cart Actions
-function addProductToCart(p: (typeof catalogProducts)[0]) {
+function addProductToCart(p: POSProductItem) {
   posCart.addItem(p)
 }
 
@@ -1296,7 +1454,7 @@ function handleSearchEnter() {
   if (!q) return
 
   // Check if matches barcode exactly
-  const matched = catalogProducts.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
+  const matched = catalogProducts.value.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
   if (matched) {
     posCart.addItem(matched)
     searchQuery.value = ''
@@ -1431,11 +1589,13 @@ function resetWalkInGuest() {
 }
 
 // Discount Handlers
-function applyCouponCode() {
+async function applyCouponCode() {
   if (couponCodeInput.value) {
-    posCart.applyCoupon(couponCodeInput.value, 10)
-    couponCodeInput.value = ''
-    showDiscountModal.value = false
+    const valid = await posCart.applyCoupon(couponCodeInput.value)
+    if (valid) {
+      couponCodeInput.value = ''
+      showDiscountModal.value = false
+    }
   }
 }
 
@@ -1501,6 +1661,14 @@ function handleGlobalKeys(e: KeyboardEvent) {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleGlobalKeys)
+  }
+  fetchCatalog()
+  fetchCustomers()
+})
+
+watch(showCustomerModal, (val) => {
+  if (val) {
+    fetchCustomers()
   }
 })
 

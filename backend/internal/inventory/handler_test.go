@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/auth"
+	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/shopspring/decimal"
 )
 
@@ -150,6 +153,192 @@ func TestStockTransferLifecycle(t *testing.T) {
 	receivedTransfer := receiveRes["data"].(map[string]interface{})
 	if receivedTransfer["status"] != "received" {
 		t.Errorf("expected status 'received', got %v", receivedTransfer["status"])
+	}
+}
+
+func TestStockMatrixAndLedgerFilters(t *testing.T) {
+	h := NewHandler(nil)
+	router := h.Routes()
+
+	// 1. Low-stock filter
+	lowReq := httptest.NewRequest(http.MethodGet, "/stock-matrix?low_stock=true", nil)
+	lowRr := httptest.NewRecorder()
+	router.ServeHTTP(lowRr, lowReq)
+	if lowRr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on low_stock filter, got %d", lowRr.Code)
+	}
+	var lowRes struct {
+		Data []StockLevelRecord `json:"data"`
+	}
+	_ = json.Unmarshal(lowRr.Body.Bytes(), &lowRes)
+	if len(lowRes.Data) != 1 || lowRes.Data[0].SKU != "TSHIRT-BLK-M" {
+		t.Errorf("expected 1 low-stock item (TSHIRT-BLK-M), got %+v", lowRes.Data)
+	}
+
+	// 2. Branch filter
+	branchID := "b2000000-0000-0000-0000-000000000002"
+	brReq := httptest.NewRequest(http.MethodGet, "/stock-matrix?branch_id="+branchID, nil)
+	brRr := httptest.NewRecorder()
+	router.ServeHTTP(brRr, brReq)
+	var brRes struct {
+		Data []StockLevelRecord `json:"data"`
+	}
+	_ = json.Unmarshal(brRr.Body.Bytes(), &brRes)
+	if len(brRes.Data) != 1 || brRes.Data[0].WarehouseName != "Downtown Store Warehouse" {
+		t.Errorf("expected Downtown Store Warehouse stock for branch filter, got %+v", brRes.Data)
+	}
+
+	// 3. Create adjustment and filter ledger
+	whID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	varID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	adjBody, _ := json.Marshal(CreateAdjustmentRequest{
+		WarehouseID:      whID,
+		VariantID:        varID,
+		QuantityAdjusted: decimal.NewFromInt(5),
+		ReasonCode:       "count_variance",
+	})
+	adjReq := httptest.NewRequest(http.MethodPost, "/adjustments", bytes.NewReader(adjBody))
+	adjRr := httptest.NewRecorder()
+	router.ServeHTTP(adjRr, adjReq)
+	if adjRr.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on adjustment, got %d", adjRr.Code)
+	}
+
+	ledReq := httptest.NewRequest(http.MethodGet, "/ledger?reference_type=adjustment&warehouse_id="+whID.String(), nil)
+	ledRr := httptest.NewRecorder()
+	router.ServeHTTP(ledRr, ledReq)
+	if ledRr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on ledger filter, got %d", ledRr.Code)
+	}
+	var ledRes struct {
+		Data []StockLedgerRecord `json:"data"`
+	}
+	_ = json.Unmarshal(ledRr.Body.Bytes(), &ledRes)
+	if len(ledRes.Data) != 1 || !ledRes.Data[0].QuantityChange.Equal(decimal.NewFromInt(5)) {
+		t.Errorf("expected 1 adjustment ledger entry of +5, got %+v", ledRes.Data)
+	}
+}
+
+func TestStockTransferPartialReceiveDiscrepancy(t *testing.T) {
+	h := NewHandler(nil)
+	router := h.Routes()
+
+	whSource := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	whDest := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	varID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+
+	createBody, _ := json.Marshal(CreateTransferRequest{
+		SourceWarehouseID:      whSource,
+		DestinationWarehouseID: whDest,
+		Items: []TransferItemDetail{{
+			VariantID:          varID,
+			SKU:                "TSHIRT-BLK-M",
+			VariantName:        "Black / Medium",
+			QuantityDispatched: decimal.NewFromInt(10),
+			UOMCode:            "pcs",
+		}},
+	})
+	createReq := httptest.NewRequest(http.MethodPost, "/transfers", bytes.NewReader(createBody))
+	createRr := httptest.NewRecorder()
+	router.ServeHTTP(createRr, createReq)
+	if createRr.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d", createRr.Code)
+	}
+	var createRes struct {
+		Data StockTransferRecord `json:"data"`
+	}
+	_ = json.Unmarshal(createRr.Body.Bytes(), &createRes)
+	tid := createRes.Data.ID.String()
+
+	// Dispatch
+	dispReq := httptest.NewRequest(http.MethodPost, "/transfers/"+tid+"/dispatch", nil)
+	dispRr := httptest.NewRecorder()
+	router.ServeHTTP(dispRr, dispReq)
+	if dispRr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on dispatch, got %d", dispRr.Code)
+	}
+
+	// Receive partial 7 instead of 10
+	recBody, _ := json.Marshal(ReceiveTransferRequest{
+		Notes: "3 units damaged on truck",
+		Items: []ReceiveTransferItemInput{{
+			VariantID:        varID,
+			QuantityReceived: decimal.NewFromInt(7),
+		}},
+	})
+	recReq := httptest.NewRequest(http.MethodPost, "/transfers/"+tid+"/receive", bytes.NewReader(recBody))
+	recRr := httptest.NewRecorder()
+	router.ServeHTTP(recRr, recReq)
+	if recRr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on partial receive, got %d: %s", recRr.Code, recRr.Body.String())
+	}
+	var recRes struct {
+		Data StockTransferRecord `json:"data"`
+	}
+	_ = json.Unmarshal(recRr.Body.Bytes(), &recRes)
+	if recRes.Data.Status != "discrepancy" {
+		t.Errorf("expected discrepancy status, got %s", recRes.Data.Status)
+	}
+}
+
+func TestInventoryAuthAndRBACGuards(t *testing.T) {
+	jwtMgr := jwt.New(jwt.Config{
+		Secret:    "test-secret-at-least-32-characters-long!",
+		AccessTTL: 15 * time.Minute,
+	})
+	authH := auth.NewHandler(nil, nil, jwtMgr)
+	h := NewHandler(nil, authH.AuthMiddleware)
+	router := h.Routes()
+
+	// 1. Unauthenticated blocked with 401
+	unauthReq := httptest.NewRequest(http.MethodGet, "/stock-matrix", nil)
+	unauthRr := httptest.NewRecorder()
+	router.ServeHTTP(unauthRr, unauthReq)
+	if unauthRr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated stock-matrix, got %d", unauthRr.Code)
+	}
+
+	// 2. Read-only inventory user can GET, gets 403 on POST /adjustments
+	viewerTokens, _ := jwtMgr.GenerateTokens(jwt.Claims{
+		OrganizationID: uuid.New(),
+		UserID:         uuid.New(),
+		Email:          "viewer@invostar.local",
+		Permissions:    []string{"inventory:stock:view"},
+	})
+	getReq := httptest.NewRequest(http.MethodGet, "/stock-matrix", nil)
+	getReq.Header.Set("Authorization", "Bearer "+viewerTokens.AccessToken)
+	getRr := httptest.NewRecorder()
+	router.ServeHTTP(getRr, getReq)
+	if getRr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for viewer stock-matrix, got %d", getRr.Code)
+	}
+
+	adjBody, _ := json.Marshal(CreateAdjustmentRequest{
+		WarehouseID:      uuid.MustParse("00000000-0000-0000-0000-000000000001"),
+		VariantID:        uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+		QuantityAdjusted: decimal.NewFromInt(1),
+	})
+	adjReq := httptest.NewRequest(http.MethodPost, "/adjustments", bytes.NewReader(adjBody))
+	adjReq.Header.Set("Authorization", "Bearer "+viewerTokens.AccessToken)
+	adjRr := httptest.NewRecorder()
+	router.ServeHTTP(adjRr, adjReq)
+	if adjRr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for viewer POST /adjustments, got %d", adjRr.Code)
+	}
+
+	// 3. Warehouse Supervisor with inventory:* succeeds
+	supTokens, _ := jwtMgr.GenerateTokens(jwt.Claims{
+		OrganizationID: uuid.New(),
+		UserID:         uuid.New(),
+		Email:          "supervisor@invostar.local",
+		Permissions:    []string{"inventory:*"},
+	})
+	supReq := httptest.NewRequest(http.MethodPost, "/adjustments", bytes.NewReader(adjBody))
+	supReq.Header.Set("Authorization", "Bearer "+supTokens.AccessToken)
+	supRr := httptest.NewRecorder()
+	router.ServeHTTP(supRr, supReq)
+	if supRr.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for supervisor POST /adjustments, got %d: %s", supRr.Code, supRr.Body.String())
 	}
 }
 

@@ -37,6 +37,7 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
+    apiProxyTarget: process.env.NUXT_API_PROXY_TARGET || 'http://localhost:8080',
     public: {
       apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api/v1',
       wsBase: process.env.NUXT_PUBLIC_WS_BASE || '/api/v1/collaboration/ws',

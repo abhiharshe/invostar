@@ -32,9 +32,11 @@
 ### Phase 1: Workspace Infrastructure & Container Topology (COMPLETED ✅)
 - [x] **TASK-1.1:** Initialize Git repository and author comprehensive `.gitignore` (ignoring Go build artifacts, Node modules, `.env` files, temporary SQLite/IndexedDB caches, and OS files).
 - [x] **TASK-1.2:** Create root `.env.example` containing application secrets placeholders, database credentials, Redis ports, JWT key pairs, and master encryption key (`APP_KEY`).
-- [x] **TASK-1.3:** Create `docker/docker-compose.infra.yml` orchestrating:
+- [x] **TASK-1.3:** Create simplified root `docker-compose.yml` (and infrastructure configs) orchestrating:
   - PostgreSQL 16+ Alpine with persistent named volumes and healthcheck probes.
   - Redis 7+ Alpine with persistent snapshot volume and connection password.
+  - Go Backend Gateway & Microservices with multi-arch build support.
+  - Nuxt 3 Frontend Web App & Cashier POS terminal.
 - [x] **TASK-1.4:** Create root `Makefile` with standardized cross-platform targets:
   - `make dev-infra` (launches database & redis containers).
   - `make dev-backend` (runs Go API Gateway and microservices).

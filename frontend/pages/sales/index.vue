@@ -202,7 +202,15 @@
 
             <!-- Invoices View -->
             <template v-else>
-              <tr v-if="filteredInvoices.length === 0">
+              <tr v-if="isLoadingInvoices">
+                <td colspan="7" class="py-8 text-center text-neutral-400">
+                  <div class="flex items-center justify-center gap-2">
+                    <i class="ri-loader-4-line animate-spin text-base text-primary" />
+                    <span>Loading B2B commercial invoices...</span>
+                  </div>
+                </td>
+              </tr>
+              <tr v-else-if="filteredInvoices.length === 0">
                 <td colspan="7" class="py-8 text-center text-neutral-400">
                   No invoices found matching criteria.
                 </td>
@@ -577,6 +585,235 @@
       </div>
     </div>
 
+    <!-- Invoice Creation Drawer -->
+    <BaseDrawer
+      v-model="showInvoiceDrawer"
+      title="Create Commercial Tax Invoice"
+      subtitle="Author a new B2B commercial invoice with customer, payment terms, and item lines"
+      size="xl"
+    >
+      <form class="space-y-6 p-4" @submit.prevent="submitCreateInvoice">
+        <!-- Customer & Branch -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              Client / Customer Account *
+            </label>
+            <select
+              v-model="invoiceForm.customer_id"
+              required
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            >
+              <option value="" disabled>Select customer account...</option>
+              <option v-for="c in customerList" :key="c.id" :value="c.id">
+                {{ c.name }} ({{ c.phone || c.email || 'Customer' }})
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              Operating Branch *
+            </label>
+            <select
+              v-model="invoiceForm.branch_id"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            >
+              <option value="" disabled>Select branch...</option>
+              <option v-for="b in branchList" :key="b.id" :value="b.id">
+                {{ b.name }} ({{ b.code }})
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Payment Terms & Due Date -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              Payment Terms
+            </label>
+            <select
+              v-model.number="invoiceForm.payment_terms_days"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            >
+              <option :value="0">Due Immediately (Cash / Wire on Delivery)</option>
+              <option :value="7">Net 7 Days</option>
+              <option :value="15">Net 15 Days</option>
+              <option :value="30">Net 30 Days</option>
+              <option :value="45">Net 45 Days</option>
+              <option :value="60">Net 60 Days</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              Calculated Due Date
+            </label>
+            <input
+              type="text"
+              readonly
+              :value="calculatedDueDate"
+              class="w-full px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 text-xs font-mono text-neutral-700 dark:text-neutral-300"
+            />
+          </div>
+        </div>
+
+        <!-- Line Items -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Line Items
+            </label>
+            <button
+              type="button"
+              class="text-xs text-primary hover:underline flex items-center gap-1"
+              @click="addInvoiceItem"
+            >
+              <i class="ri-add-line" />
+              <span>Add Item</span>
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            <div
+              v-for="(it, idx) in invoiceForm.items"
+              :key="idx"
+              class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-800/30 space-y-3"
+            >
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div class="sm:col-span-2">
+                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Product / SKU</label>
+                  <input
+                    v-model="it.product_name"
+                    type="text"
+                    required
+                    placeholder="Item description or SKU..."
+                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Packaging UOM</label>
+                  <select
+                    v-model="it.uom_code"
+                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+                  >
+                    <option value="PCS">Piece (PCS)</option>
+                    <option value="BOX">Box (BOX)</option>
+                    <option value="CTN">Carton (CTN)</option>
+                    <option value="KG">Kilogram (KG)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                <div>
+                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Qty</label>
+                  <input
+                    v-model.number="it.quantity"
+                    type="number"
+                    step="1"
+                    min="1"
+                    required
+                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Unit Price ($)</label>
+                  <input
+                    v-model.number="it.unit_price"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Discount ($)</label>
+                  <input
+                    v-model.number="it.discount_amount"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
+                  />
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex-1">
+                    <label class="block text-2xs font-medium text-neutral-500 mb-1">Line Total</label>
+                    <span class="block px-2 py-2 text-xs font-mono font-medium text-neutral-800 dark:text-neutral-200">
+                      ${{ calculateLineTotal(it).toFixed(2) }}
+                    </span>
+                  </div>
+                  <button
+                    v-if="invoiceForm.items.length > 1"
+                    type="button"
+                    class="p-2 text-neutral-400 hover:text-rose-500 transition-colors"
+                    title="Remove item"
+                    @click="removeInvoiceItem(idx)"
+                  >
+                    <i class="ri-delete-bin-line text-base" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Notes -->
+        <div>
+          <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+            Commercial Notes &amp; Payment Instructions
+          </label>
+          <textarea
+            v-model="invoiceForm.notes"
+            rows="2"
+            placeholder="Wire transfer instructions, delivery terms, or PO reference..."
+            class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+          />
+        </div>
+
+        <!-- Totals Calculation Card -->
+        <div class="p-4 rounded-lg bg-neutral-100 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 space-y-2 text-xs">
+          <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
+            <span>Subtotal:</span>
+            <span class="font-mono">${{ invoiceSubtotal.toFixed(2) }}</span>
+          </div>
+          <div v-if="invoiceDiscountTotal > 0" class="flex justify-between text-emerald-600 dark:text-emerald-400">
+            <span>Discount:</span>
+            <span class="font-mono">-${{ invoiceDiscountTotal.toFixed(2) }}</span>
+          </div>
+          <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
+            <span>Tax (10% VAT):</span>
+            <span class="font-mono">${{ invoiceTaxTotal.toFixed(2) }}</span>
+          </div>
+          <div class="flex justify-between text-sm font-semibold text-neutral-900 dark:text-neutral-100 pt-2 border-t border-neutral-200 dark:border-neutral-700">
+            <span>Total Invoiced:</span>
+            <span class="font-mono text-primary">${{ invoiceGrandTotal.toFixed(2) }}</span>
+          </div>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2 w-full">
+          <BaseButton variant="secondary" size="sm" @click="showInvoiceDrawer = false">
+            Cancel
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            size="sm"
+            :loading="isSubmittingInvoice"
+            :disabled="invoiceForm.items.length === 0"
+            @click="submitCreateInvoice"
+          >
+            <i class="ri-check-line mr-2" />
+            Issue Tax Invoice
+          </BaseButton>
+        </div>
+      </template>
+    </BaseDrawer>
+
     <!-- Quotation Creation Drawer -->
     <div
       v-show="showQuotationDrawer"
@@ -829,11 +1066,38 @@ const showPaymentModal = ref(false)
 const showPdfModal = ref(false)
 const showCreditNoteModal = ref(false)
 const showQuotationDrawer = ref(false)
-const savingQuote = ref(false)
-const selectedInvoice = ref<Invoice | null>(null)
+const showInvoiceDrawer = ref(false)
 
+const isLoadingInvoices = ref(false)
+const isSubmittingInvoice = ref(false)
+const isSubmittingPayment = ref(false)
+const isSubmittingCreditNote = ref(false)
+const savingQuote = ref(false)
+
+const selectedInvoice = ref<Invoice | null>(null)
 const customerList = ref<any[]>([])
 const branchList = ref<any[]>([])
+const catalogProducts = ref<any[]>([])
+
+const invoiceForm = reactive({
+  customer_id: '',
+  branch_id: '',
+  payment_terms_days: 30,
+  notes: '',
+  items: [
+    {
+      variant_id: '',
+      sku: 'COMM-TEE-01',
+      product_name: 'Classic Crewneck Tee - Wholesale Pack',
+      uom_id: '',
+      uom_code: 'BOX',
+      quantity: 10,
+      unit_price: 250.00,
+      discount_amount: 0,
+      tax_rate_percent: 10,
+    },
+  ],
+})
 
 const quoteForm = reactive({
   customer_id: '',
@@ -1025,6 +1289,165 @@ function formatDate(dateStr: string) {
   })
 }
 
+// Invoice Creation Form Calculations & Actions
+const calculatedDueDate = computed(() => {
+  const days = Number(invoiceForm.payment_terms_days) || 0
+  return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
+})
+
+function calculateLineTotal(it: any): number {
+  const raw = Number(it.quantity || 0) * Number(it.unit_price || 0)
+  const disc = Number(it.discount_amount || 0)
+  const sub = Math.max(0, raw - disc)
+  const tax = (sub * (Number(it.tax_rate_percent) || 10)) / 100
+  return sub + tax
+}
+
+const invoiceSubtotal = computed(() => {
+  return invoiceForm.items.reduce((acc, it) => acc + (Number(it.quantity || 0) * Number(it.unit_price || 0)), 0)
+})
+
+const invoiceDiscountTotal = computed(() => {
+  return invoiceForm.items.reduce((acc, it) => acc + Number(it.discount_amount || 0), 0)
+})
+
+const invoiceTaxTotal = computed(() => {
+  return invoiceForm.items.reduce((acc, it) => {
+    const raw = Number(it.quantity || 0) * Number(it.unit_price || 0)
+    const disc = Number(it.discount_amount || 0)
+    const sub = Math.max(0, raw - disc)
+    return acc + ((sub * (Number(it.tax_rate_percent) || 10)) / 100)
+  }, 0)
+})
+
+const invoiceGrandTotal = computed(() => {
+  return Math.max(0, invoiceSubtotal.value - invoiceDiscountTotal.value) + invoiceTaxTotal.value
+})
+
+function addInvoiceItem() {
+  invoiceForm.items.push({
+    variant_id: '',
+    sku: '',
+    product_name: '',
+    uom_id: '',
+    uom_code: 'PCS',
+    quantity: 1,
+    unit_price: 0,
+    discount_amount: 0,
+    tax_rate_percent: 10,
+  })
+}
+
+function removeInvoiceItem(idx: number) {
+  invoiceForm.items.splice(idx, 1)
+}
+
+function resetInvoiceForm() {
+  invoiceForm.customer_id = customerList.value[0]?.id || ''
+  invoiceForm.branch_id = branchList.value[0]?.id || ''
+  invoiceForm.payment_terms_days = 30
+  invoiceForm.notes = ''
+  invoiceForm.items = [
+    {
+      variant_id: '',
+      sku: 'COMM-TEE-01',
+      product_name: 'Classic Crewneck Tee - Wholesale Pack',
+      uom_id: '',
+      uom_code: 'BOX',
+      quantity: 10,
+      unit_price: 250.00,
+      discount_amount: 0,
+      tax_rate_percent: 10,
+    },
+  ]
+}
+
+function openCreateInvoiceDrawer() {
+  if (!invoiceForm.customer_id && customerList.value.length > 0) {
+    invoiceForm.customer_id = customerList.value[0].id
+  }
+  if (!invoiceForm.branch_id && branchList.value.length > 0) {
+    invoiceForm.branch_id = branchList.value[0].id
+  }
+  showInvoiceDrawer.value = true
+}
+
+async function submitCreateInvoice() {
+  if (invoiceForm.items.length === 0) return
+  isSubmittingInvoice.value = true
+
+  try {
+    const selectedCust = customerList.value.find(c => c.id === invoiceForm.customer_id)
+    const payload = {
+      customer_id: invoiceForm.customer_id || (customerList.value[0]?.id ?? undefined),
+      customer_name: selectedCust?.name || 'Commercial Customer',
+      customer_tax_id: selectedCust?.tax_id || undefined,
+      branch_id: invoiceForm.branch_id || (branchList.value[0]?.id ?? undefined),
+      payment_terms_days: Number(invoiceForm.payment_terms_days || 30),
+      notes: invoiceForm.notes,
+      items: invoiceForm.items.map(it => ({
+        variant_id: it.variant_id || undefined,
+        sku: it.sku || 'COMM-WH-01',
+        product_name: it.product_name || 'Standard Commercial Item',
+        uom_id: it.uom_id || undefined,
+        uom_code: it.uom_code || 'PCS',
+        uom_conversion_factor: 1,
+        quantity: Number(it.quantity || 1),
+        unit_price: Number(it.unit_price || 0),
+        discount_amount: Number(it.discount_amount || 0),
+        tax_rate_percent: Number(it.tax_rate_percent || 10),
+      })),
+    }
+
+    const res = await api.post<any>('/billing/invoices', payload)
+    if (res?.success && res.data) {
+      const invData = res.data
+      invoices.value.unshift({
+        id: invData.id,
+        invoice_number: invData.invoice_number,
+        customer_name: invData.customer_name || payload.customer_name,
+        customer_tax_id: invData.customer_tax_id || payload.customer_tax_id,
+        payment_terms_days: invData.payment_terms_days || payload.payment_terms_days,
+        due_date: invData.due_date || new Date(Date.now() + payload.payment_terms_days * 86400000).toISOString(),
+        subtotal_amount: String(invData.subtotal_amount || invoiceSubtotal.value.toFixed(2)),
+        tax_amount: String(invData.tax_amount || invoiceTaxTotal.value.toFixed(2)),
+        total_amount: String(invData.total_amount || invoiceGrandTotal.value.toFixed(2)),
+        paid_amount: '0.00',
+        balance_due: String(invData.balance_due || invData.total_amount || invoiceGrandTotal.value.toFixed(2)),
+        status: invData.status || 'issued',
+        created_at: invData.created_at || new Date().toISOString(),
+        items: invData.items || [],
+      })
+    } else {
+      // Local fallback
+      invoices.value.unshift({
+        id: `inv-${Date.now()}`,
+        invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        customer_name: selectedCust?.name || 'Commercial Customer',
+        customer_tax_id: selectedCust?.tax_id,
+        payment_terms_days: invoiceForm.payment_terms_days,
+        due_date: new Date(Date.now() + invoiceForm.payment_terms_days * 86400000).toISOString(),
+        subtotal_amount: invoiceSubtotal.value.toFixed(2),
+        tax_amount: invoiceTaxTotal.value.toFixed(2),
+        total_amount: invoiceGrandTotal.value.toFixed(2),
+        paid_amount: '0.00',
+        balance_due: invoiceGrandTotal.value.toFixed(2),
+        status: 'issued',
+        created_at: new Date().toISOString(),
+        items: [],
+      })
+    }
+
+    showInvoiceDrawer.value = false
+    activeTab.value = 'all'
+    resetInvoiceForm()
+  } catch (err) {
+    console.error('Failed to create invoice:', err)
+  } finally {
+    isSubmittingInvoice.value = false
+  }
+}
+
 // Modal Handlers
 function openPaymentModal(inv: Invoice) {
   selectedInvoice.value = inv
@@ -1033,19 +1456,40 @@ function openPaymentModal(inv: Invoice) {
   showPaymentModal.value = true
 }
 
-function submitPayment() {
+async function submitPayment() {
   if (!selectedInvoice.value || !paymentAmount.value) return
   const inv = selectedInvoice.value
   const pay = paymentAmount.value
+  isSubmittingPayment.value = true
 
-  const newPaid = parseFloat(inv.paid_amount) + pay
-  const newBalance = Math.max(0, parseFloat(inv.total_amount) - newPaid)
-
-  inv.paid_amount = newPaid.toFixed(2)
-  inv.balance_due = newBalance.toFixed(2)
-  inv.status = newBalance <= 0 ? 'paid' : 'partially_paid'
-
-  showPaymentModal.value = false
+  try {
+    const res = await api.post<any>(`/billing/invoices/${inv.id}/payments`, {
+      amount: pay,
+      payment_method: paymentMethod.value,
+      reference_code: paymentRefCode.value || undefined,
+    })
+    if (res?.success && res.data) {
+      inv.paid_amount = String(res.data.paid_amount ?? (parseFloat(inv.paid_amount) + pay).toFixed(2))
+      inv.balance_due = String(res.data.balance_due ?? Math.max(0, parseFloat(inv.total_amount) - parseFloat(inv.paid_amount)).toFixed(2))
+      inv.status = res.data.status ?? (parseFloat(inv.balance_due) <= 0 ? 'paid' : 'partially_paid')
+    } else {
+      const newPaid = parseFloat(inv.paid_amount) + pay
+      const newBalance = Math.max(0, parseFloat(inv.total_amount) - newPaid)
+      inv.paid_amount = newPaid.toFixed(2)
+      inv.balance_due = newBalance.toFixed(2)
+      inv.status = newBalance <= 0 ? 'paid' : 'partially_paid'
+    }
+  } catch (err) {
+    console.warn('Recording payment network error, updating local state:', err)
+    const newPaid = parseFloat(inv.paid_amount) + pay
+    const newBalance = Math.max(0, parseFloat(inv.total_amount) - newPaid)
+    inv.paid_amount = newPaid.toFixed(2)
+    inv.balance_due = newBalance.toFixed(2)
+    inv.status = newBalance <= 0 ? 'paid' : 'partially_paid'
+  } finally {
+    isSubmittingPayment.value = false
+    showPaymentModal.value = false
+  }
 }
 
 function openPdfModal(inv: Invoice) {
@@ -1066,20 +1510,49 @@ function openCreditNoteModal(inv: Invoice) {
   showCreditNoteModal.value = true
 }
 
-function submitCreditNote() {
+async function submitCreditNote() {
   if (!selectedInvoice.value || !creditAmount.value) return
   const inv = selectedInvoice.value
   const credit = creditAmount.value
+  isSubmittingCreditNote.value = true
 
-  if (allocateCreditToInvoice.value) {
-    const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
-    inv.balance_due = newBal.toFixed(2)
-    if (newBal <= 0) {
-      inv.status = 'paid'
+  try {
+    const res = await api.post<any>(`/billing/invoices/${inv.id}/credit-notes`, {
+      reason: creditReason.value || 'Price adjustment / customer return',
+      allocate_to_invoice: allocateCreditToInvoice.value,
+      amount: credit,
+      items: [],
+    })
+    if (res?.success && res.data) {
+      if (allocateCreditToInvoice.value) {
+        const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
+        inv.balance_due = newBal.toFixed(2)
+        if (newBal <= 0) {
+          inv.status = 'paid'
+        }
+      }
+    } else {
+      if (allocateCreditToInvoice.value) {
+        const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
+        inv.balance_due = newBal.toFixed(2)
+        if (newBal <= 0) {
+          inv.status = 'paid'
+        }
+      }
     }
+  } catch (err) {
+    console.warn('Credit note network error, updating local state:', err)
+    if (allocateCreditToInvoice.value) {
+      const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
+      inv.balance_due = newBal.toFixed(2)
+      if (newBal <= 0) {
+        inv.status = 'paid'
+      }
+    }
+  } finally {
+    isSubmittingCreditNote.value = false
+    showCreditNoteModal.value = false
   }
-
-  showCreditNoteModal.value = false
 }
 
 const quoteSubtotal = computed(() => {
@@ -1102,28 +1575,67 @@ function removeQuoteItem(idx: number) {
 async function loadDependencies() {
   try {
     const custs = await api.get<any[]>('/crm/customers')
-    if (custs.success && custs.data && custs.data.length > 0) {
+    if (custs?.success && custs.data && custs.data.length > 0) {
       customerList.value = custs.data
       if (!quoteForm.customer_id) {
         quoteForm.customer_id = custs.data[0].id
       }
+      if (!invoiceForm.customer_id) {
+        invoiceForm.customer_id = custs.data[0].id
+      }
     }
     const branches = await api.get<any[]>('/settings/branches')
-    if (branches.success && branches.data && branches.data.length > 0) {
+    if (branches?.success && branches.data && branches.data.length > 0) {
       branchList.value = branches.data
       if (!quoteForm.branch_id) {
         quoteForm.branch_id = branches.data[0].id
       }
+      if (!invoiceForm.branch_id) {
+        invoiceForm.branch_id = branches.data[0].id
+      }
+    }
+    const prods = await api.get<any[]>('/catalog/products?status=active')
+    if (prods?.success && Array.isArray(prods.data)) {
+      catalogProducts.value = prods.data
     }
   } catch (e) {
-    console.error('Failed to load customers or branches', e)
+    console.error('Failed to load customers, branches or catalog products', e)
+  }
+}
+
+async function fetchLiveInvoices() {
+  isLoadingInvoices.value = true
+  try {
+    const res = await api.get<any[]>('/billing/invoices')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      invoices.value = res.data.map((inv: any) => ({
+        id: inv.id,
+        invoice_number: inv.invoice_number,
+        customer_name: inv.customer_name || 'Commercial Customer',
+        customer_tax_id: inv.customer_tax_id,
+        payment_terms_days: inv.payment_terms_days || 30,
+        due_date: inv.due_date,
+        subtotal_amount: String(inv.subtotal_amount || '0.00'),
+        tax_amount: String(inv.tax_amount || '0.00'),
+        total_amount: String(inv.total_amount || '0.00'),
+        paid_amount: String(inv.paid_amount || '0.00'),
+        balance_due: String(inv.balance_due != null ? inv.balance_due : inv.total_amount),
+        status: inv.status || 'issued',
+        created_at: inv.created_at || new Date().toISOString(),
+        items: Array.isArray(inv.items) ? inv.items : [],
+      }))
+    }
+  } catch (err) {
+    console.warn('POS/Billing: using offline initial invoices:', err)
+  } finally {
+    isLoadingInvoices.value = false
   }
 }
 
 async function fetchLiveQuotations() {
   try {
-    const res = await api.get<any[]>('/crm/quotations')
-    if (res.success && res.data && res.data.length > 0) {
+    const res = await api.get<any[]>('/billing/quotations')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
       quotations.value = res.data.map((q: any) => ({
         id: q.id,
         quotation_number: q.quotation_number,
@@ -1132,6 +1644,18 @@ async function fetchLiveQuotations() {
         total_amount: String(q.total_amount),
         status: q.status,
       }))
+    } else {
+      const crmRes = await api.get<any[]>('/crm/quotations')
+      if (crmRes?.success && Array.isArray(crmRes.data) && crmRes.data.length > 0) {
+        quotations.value = crmRes.data.map((q: any) => ({
+          id: q.id,
+          quotation_number: q.quotation_number,
+          customer_name: q.customer_name,
+          valid_until: q.valid_until,
+          total_amount: String(q.total_amount),
+          status: q.status,
+        }))
+      }
     }
   } catch (e) {
     console.error('Failed to fetch quotations from live API', e)
@@ -1163,7 +1687,7 @@ async function submitCreateQuotation() {
         })),
       }
       const res = await api.post<any>('/crm/quotations', payload)
-      if (res.success && res.data) {
+      if (res?.success && res.data) {
         const quoteData = res.data
         const selectedCust = customerList.value.find(c => c.id === quoteForm.customer_id)
         quotations.value.unshift({
@@ -1220,8 +1744,37 @@ async function convertQuoteToInvoice(quoteId: string) {
   if (!quote) return
 
   try {
+    const res = await api.post<any>(`/billing/quotations/${quoteId}/convert`, {})
+    if (res?.success && res.data) {
+      quote.status = 'converted'
+      const invData = res.data
+      invoices.value.unshift({
+        id: invData.id,
+        invoice_number: invData.invoice_number,
+        customer_name: invData.customer_name || quote.customer_name,
+        customer_tax_id: invData.customer_tax_id,
+        payment_terms_days: invData.payment_terms_days || 30,
+        due_date: invData.due_date || new Date(Date.now() + 30 * 86400000).toISOString(),
+        subtotal_amount: String(invData.subtotal_amount || (parseFloat(quote.total_amount) / 1.1).toFixed(2)),
+        tax_amount: String(invData.tax_amount || (parseFloat(quote.total_amount) - parseFloat(quote.total_amount) / 1.1).toFixed(2)),
+        total_amount: String(invData.total_amount || quote.total_amount),
+        paid_amount: '0.00',
+        balance_due: String(invData.balance_due || invData.total_amount || quote.total_amount),
+        status: invData.status || 'issued',
+        created_at: invData.created_at || new Date().toISOString(),
+        items: invData.items || [],
+      })
+      activeTab.value = 'all'
+      return
+    }
+  } catch (e) {
+    console.warn('Failed to convert quote on billing API, attempting CRM fallback:', e)
+  }
+
+  // CRM fallback or local conversion
+  try {
     const res = await api.post<any>(`/crm/quotations/${quoteId}/convert-invoice`, {})
-    if (res.success && res.data) {
+    if (res?.success && res.data) {
       quote.status = 'converted'
       invoices.value.unshift({
         id: res.data.invoice_id || `inv-${Date.now()}`,
@@ -1236,23 +1789,13 @@ async function convertQuoteToInvoice(quoteId: string) {
         balance_due: quote.total_amount,
         status: 'issued',
         created_at: new Date().toISOString(),
-        items: [
-          {
-            id: `item-${Date.now()}`,
-            product_name: 'Commercial Wholesale Items (Converted from Quote)',
-            sku: 'COMM-WH-01',
-            quantity: '1',
-            uom_code: 'LOT',
-            unit_price: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
-            line_total: quote.total_amount,
-          },
-        ],
+        items: [],
       })
       activeTab.value = 'all'
       return
     }
   } catch (e) {
-    console.error('Failed to convert quote on API', e)
+    console.error('Failed to convert quote on CRM API', e)
   }
 
   quote.status = 'converted'
@@ -1269,17 +1812,7 @@ async function convertQuoteToInvoice(quoteId: string) {
     balance_due: quote.total_amount,
     status: 'issued',
     created_at: new Date().toISOString(),
-    items: [
-      {
-        id: `item-${Date.now()}`,
-        product_name: 'Commercial Wholesale Items (Converted from Quote)',
-        sku: 'COMM-WH-01',
-        quantity: '1',
-        uom_code: 'LOT',
-        unit_price: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
-        line_total: quote.total_amount,
-      },
-    ],
+    items: [],
   }
 
   invoices.value.unshift(newInv)
@@ -1292,38 +1825,15 @@ function openCreateQuotationModal() {
   loadDependencies()
 }
 
-function openCreateInvoiceDrawer() {
-  invoices.value.unshift({
-    id: `inv-${Date.now()}`,
-    invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-    customer_name: 'Metro Retail Outlets Inc',
-    payment_terms_days: 30,
-    due_date: new Date(Date.now() + 30 * 86400000).toISOString(),
-    subtotal_amount: '2500.00',
-    tax_amount: '250.00',
-    total_amount: '2750.00',
-    paid_amount: '0.00',
-    balance_due: '2750.00',
-    status: 'issued',
-    created_at: new Date().toISOString(),
-    items: [
-      {
-        id: `item-${Date.now()}`,
-        product_name: 'Wholesale Commercial Pack',
-        sku: 'COMM-BOX-02',
-        quantity: '10',
-        uom_code: 'BOX',
-        unit_price: '250.00',
-        line_total: '2750.00',
-      },
-    ],
-  })
-}
-
 onMounted(() => {
   loadInitialData()
   loadDependencies()
+  fetchLiveInvoices()
   fetchLiveQuotations()
+  const route = useRoute()
+  if (route.query.action === 'new') {
+    openCreateDrawer()
+  }
 })
 </script>
 

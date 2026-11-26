@@ -21,7 +21,8 @@ import (
 
 // Handler manages cashier sessions, checkout processing, and offline sync.
 type Handler struct {
-	db *pgxpool.Pool
+	db             *pgxpool.Pool
+	authMiddleware func(http.Handler) http.Handler
 
 	// In-memory mock storage for standalone execution
 	mockMu       sync.RWMutex
@@ -31,12 +32,17 @@ type Handler struct {
 }
 
 // NewHandler creates a new POS Handler.
-func NewHandler(db *pgxpool.Pool) *Handler {
+func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
+	var mw func(http.Handler) http.Handler
+	if len(authMiddleware) > 0 {
+		mw = authMiddleware[0]
+	}
 	h := &Handler{
-		db:           db,
-		mockSessions: make(map[string]*CashierSessionDetail),
-		mockOrders:   make(map[string]*POSOrderDetail),
-		mockSynced:   make(map[string]bool),
+		db:             db,
+		authMiddleware: mw,
+		mockSessions:   make(map[string]*CashierSessionDetail),
+		mockOrders:     make(map[string]*POSOrderDetail),
+		mockSynced:     make(map[string]bool),
 	}
 	h.seedMockSession()
 	return h
@@ -45,6 +51,10 @@ func NewHandler(db *pgxpool.Pool) *Handler {
 // Routes mounts POS endpoints on Chi.
 func (h *Handler) Routes() http.Handler {
 	r := chi.NewRouter()
+
+	if h.authMiddleware != nil {
+		r.Use(h.authMiddleware)
+	}
 
 	r.Post("/sessions/open", h.OpenSession)
 	r.Post("/sessions/close", h.CloseSession)
@@ -344,12 +354,107 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 					return fmt.Errorf("inserting order item: %w", err)
 				}
 
-				// Deduct stock levels in Base Stocking UOM
-				_, _ = tx.Exec(ctx, `
-					UPDATE stock_levels
-					SET quantity_on_hand = quantity_on_hand - $1, updated_at = NOW()
-					WHERE variant_id = $2
-				`, baseQty, item.VariantID)
+				// Check if the variant belongs to a composite product group with auto-explode enabled
+				var groupID uuid.UUID
+				var autoExplode bool
+				err = tx.QueryRow(ctx, `
+					SELECT pg.id, pg.auto_explode_in_pos
+					FROM product_groups pg
+					JOIN product_variants pv ON pv.product_id = pg.product_id
+					WHERE pv.id = $1 AND pg.organization_id = $2 AND pg.is_active = TRUE
+					LIMIT 1
+				`, item.VariantID, orgID).Scan(&groupID, &autoExplode)
+
+				if err == nil && autoExplode {
+					// Explode composite item and deduct stock for each constituent component
+					compRows, cErr := tx.Query(ctx, `
+						SELECT component_variant_id, quantity
+						FROM product_group_items
+						WHERE product_group_id = $1 AND organization_id = $2
+					`, groupID, orgID)
+					if cErr == nil {
+						for compRows.Next() {
+							var compVarID uuid.UUID
+							var compQty decimal.Decimal
+							if scanErr := compRows.Scan(&compVarID, &compQty); scanErr == nil {
+								totalCompQty := baseQty.Mul(compQty)
+								_, _ = tx.Exec(ctx, `
+									UPDATE stock_levels
+									SET quantity_on_hand = quantity_on_hand - $1, updated_at = NOW()
+									WHERE variant_id = $2 AND organization_id = $3
+								`, totalCompQty, compVarID, orgID)
+							}
+						}
+						compRows.Close()
+					}
+				} else {
+					// Check if item is a service (non-inventory)
+					var prodType string
+					_ = tx.QueryRow(ctx, `
+						SELECT p.product_type
+						FROM products p
+						JOIN product_variants pv ON pv.product_id = p.id
+						WHERE pv.id = $1 LIMIT 1
+					`, item.VariantID).Scan(&prodType)
+
+					if prodType != "service" {
+						_, _ = tx.Exec(ctx, `
+							UPDATE stock_levels
+							SET quantity_on_hand = quantity_on_hand - $1, updated_at = NOW()
+							WHERE variant_id = $2 AND organization_id = $3
+						`, baseQty, item.VariantID, orgID)
+					}
+				}
+			}
+
+			// Automatic Double-Entry Journal Posting for POS Sale
+			var cashAccID, revAccID, taxAccID uuid.UUID
+			_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '1010' LIMIT 1`, orgID).Scan(&cashAccID)
+			_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '4010' LIMIT 1`, orgID).Scan(&revAccID)
+			if req.TaxAmount.GreaterThan(decimal.Zero) {
+				_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '2110' LIMIT 1`, orgID).Scan(&taxAccID)
+			}
+
+			if cashAccID != uuid.Nil && revAccID != uuid.Nil {
+				netRevenue := req.Subtotal.Sub(req.DiscountAmount)
+				if req.TaxAmount.IsZero() || taxAccID == uuid.Nil {
+					netRevenue = req.TotalDue
+				}
+
+				entryID := uuid.New()
+				var jCount int
+				_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&jCount)
+				jEntryNumber := fmt.Sprintf("JRN-%s-%04d", time.Now().Format("20060102"), jCount+1)
+				jNarration := fmt.Sprintf("POS Checkout Sale Order #%s", orderNumber)
+
+				_, jErr := tx.Exec(ctx, `
+					INSERT INTO journal_entries (
+						id, organization_id, entry_number, entry_date, reference_type, reference_id, narration, created_at
+					) VALUES (
+						$1, $2, $3, CURRENT_DATE, 'pos_order', $4, $5, NOW()
+					)
+				`, entryID, orgID, jEntryNumber, orderID, jNarration)
+				if jErr == nil {
+					// 1. Debit Cash on Hand
+					_, _ = tx.Exec(ctx, `
+						INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
+						VALUES (gen_random_uuid(), $1, $2, $3, 0.00, NOW())
+					`, entryID, cashAccID, req.TotalDue)
+
+					// 2. Credit Sales Revenue
+					_, _ = tx.Exec(ctx, `
+						INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
+						VALUES (gen_random_uuid(), $1, $2, 0.00, $3, NOW())
+					`, entryID, revAccID, netRevenue)
+
+					// 3. Credit Tax Output Payable (if tax > 0)
+					if req.TaxAmount.GreaterThan(decimal.Zero) && taxAccID != uuid.Nil {
+						_, _ = tx.Exec(ctx, `
+							INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
+							VALUES (gen_random_uuid(), $1, $2, 0.00, $3, NOW())
+						`, entryID, taxAccID, req.TaxAmount)
+					}
+				}
 			}
 
 			return nil

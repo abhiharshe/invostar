@@ -90,8 +90,8 @@
       </div>
     </div>
 
-    <!-- Modal Drawer -->
-    <BaseModal
+    <!-- Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       title="Create Unit of Measure"
       size="md"
@@ -183,7 +183,7 @@
           </BaseButton>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -193,10 +193,10 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
 
 definePageMeta({
-  layout: 'settings',
+  layout: 'default',
 })
 
 const api = useApi()

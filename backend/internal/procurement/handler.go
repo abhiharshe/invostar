@@ -4,15 +4,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
+
+func getOrganizationID(r *http.Request) uuid.UUID {
+	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
+		return id.OrganizationID
+	}
+	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+}
 
 // PurchaseOrder represents a commercial purchase agreement with a supplier.
 type PurchaseOrder struct {
@@ -54,6 +63,7 @@ type GoodsReceivedNote struct {
 	PurchaseOrderID    uuid.UUID       `json:"purchase_order_id"`
 	WarehouseID        uuid.UUID       `json:"warehouse_id"`
 	GRNNumber          string          `json:"grn_number"`
+	VendorName         string          `json:"vendor_name,omitempty"`
 	LandedCostFreight  decimal.Decimal `json:"landed_cost_freight"`
 	LandedCostCustoms  decimal.Decimal `json:"landed_cost_customs"`
 	Status             string          `json:"status"` // verified
@@ -190,6 +200,7 @@ type CreateDebitNoteRequest struct {
 // Handler manages procurement operations.
 type Handler struct {
 	db              *pgxpool.Pool
+	authMiddleware  func(http.Handler) http.Handler
 	mockMu          sync.RWMutex
 	mockPOs         map[string]*PurchaseOrder
 	mockGRNs        map[string]*GoodsReceivedNote
@@ -198,9 +209,14 @@ type Handler struct {
 }
 
 // NewHandler constructs the procurement handler.
-func NewHandler(db *pgxpool.Pool) *Handler {
+func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
+	var mw func(http.Handler) http.Handler
+	if len(authMiddleware) > 0 {
+		mw = authMiddleware[0]
+	}
 	h := &Handler{
 		db:              db,
+		authMiddleware:  mw,
 		mockPOs:         make(map[string]*PurchaseOrder),
 		mockGRNs:        make(map[string]*GoodsReceivedNote),
 		mockVendorBills: make(map[string]*VendorBill),
@@ -272,6 +288,10 @@ func (h *Handler) seedSampleData() {
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 
+	if h.authMiddleware != nil {
+		r.Use(h.authMiddleware)
+	}
+
 	r.Get("/purchase-orders", h.ListPurchaseOrders)
 	r.Post("/purchase-orders", h.CreatePurchaseOrder)
 	r.Get("/purchase-orders/{id}", h.GetPurchaseOrder)
@@ -285,12 +305,128 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/vendor-bills/{id}/debit-notes", h.CreateDebitNote)
 
 	r.Get("/debit-notes", h.ListDebitNotes)
+	r.Get("/vendors", h.ListVendors)
 
 	return r
 }
 
+// Vendor represents a supplier record for dropdowns and purchasing.
+type Vendor struct {
+	ID               uuid.UUID `json:"id"`
+	OrganizationID   uuid.UUID `json:"organization_id"`
+	Name             string    `json:"name"`
+	ContactPerson    string    `json:"contact_person,omitempty"`
+	Phone            string    `json:"phone,omitempty"`
+	Email            string    `json:"email,omitempty"`
+	TaxID            string    `json:"tax_id,omitempty"`
+	PaymentTermsDays int       `json:"payment_terms_days"`
+}
+
+// ListVendors returns suppliers registered for the organization.
+func (h *Handler) ListVendors(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		rows, err := h.db.Query(r.Context(), `
+			SELECT id, organization_id, name, COALESCE(contact_person, ''), COALESCE(phone, ''),
+			       COALESCE(email, ''), COALESCE(tax_id, ''), payment_terms_days
+			FROM vendors
+			WHERE organization_id = $1
+			ORDER BY name ASC
+		`, orgID)
+		if err == nil {
+			defer rows.Close()
+			var list []Vendor
+			for rows.Next() {
+				var v Vendor
+				if err := rows.Scan(&v.ID, &v.OrganizationID, &v.Name, &v.ContactPerson, &v.Phone, &v.Email, &v.TaxID, &v.PaymentTermsDays); err == nil {
+					list = append(list, v)
+				}
+			}
+			if list == nil {
+				list = []Vendor{}
+			}
+			response.JSON(w, http.StatusOK, list)
+			return
+		}
+	}
+
+	list := []Vendor{
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001"), Name: "Highland Fabrics & Apparel Mills", PaymentTermsDays: 30},
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000002"), Name: "Artisan Gourmet Supply Co.", PaymentTermsDays: 15},
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000003"), Name: "Pacific Freight Logistix", PaymentTermsDays: 30},
+	}
+	response.JSON(w, http.StatusOK, list)
+}
+
 // ListPurchaseOrders returns all purchase orders.
 func (h *Handler) ListPurchaseOrders(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		statusFilter := r.URL.Query().Get("status")
+		vendorFilter := r.URL.Query().Get("vendor_id")
+		warehouseFilter := r.URL.Query().Get("warehouse_id")
+
+		query := `
+			SELECT po.id, po.organization_id, po.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
+			       po.warehouse_id, po.po_number, po.expected_delivery_date, po.subtotal_amount,
+			       po.tax_amount, po.total_amount, po.status, po.created_at
+			FROM purchase_orders po
+			LEFT JOIN vendors v ON v.id = po.vendor_id
+			WHERE po.organization_id = $1
+		`
+		args := []interface{}{orgID}
+		argIdx := 2
+
+		if statusFilter != "" {
+			query += fmt.Sprintf(" AND po.status = $%d", argIdx)
+			args = append(args, statusFilter)
+			argIdx++
+		}
+		if vendorFilter != "" {
+			if vUUID, err := uuid.Parse(vendorFilter); err == nil {
+				query += fmt.Sprintf(" AND po.vendor_id = $%d", argIdx)
+				args = append(args, vUUID)
+				argIdx++
+			}
+		}
+		if warehouseFilter != "" {
+			if whUUID, err := uuid.Parse(warehouseFilter); err == nil {
+				query += fmt.Sprintf(" AND po.warehouse_id = $%d", argIdx)
+				args = append(args, whUUID)
+				argIdx++
+			}
+		}
+
+		query += " ORDER BY po.created_at DESC"
+
+		rows, err := h.db.Query(r.Context(), query, args...)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query purchase orders")
+			return
+		}
+		defer rows.Close()
+
+		orders := make([]*PurchaseOrder, 0)
+		for rows.Next() {
+			var po PurchaseOrder
+			var expectedDelivery *time.Time
+			err := rows.Scan(
+				&po.ID, &po.OrganizationID, &po.VendorID, &po.VendorName,
+				&po.WarehouseID, &po.PONumber, &expectedDelivery, &po.SubtotalAmount,
+				&po.TaxAmount, &po.TotalAmount, &po.Status, &po.CreatedAt,
+			)
+			if err != nil {
+				response.Error(w, http.StatusInternalServerError, "SCAN_ERROR", "Failed to scan purchase order")
+				return
+			}
+			po.ExpectedDeliveryDate = expectedDelivery
+			po.Items = []PurchaseOrderItem{}
+			orders = append(orders, &po)
+		}
+		response.JSON(w, http.StatusOK, orders)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -312,6 +448,143 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 
 	if len(req.Items) == 0 {
 		response.Error(w, http.StatusBadRequest, "EMPTY_ITEMS", "PO must have at least one line item")
+		return
+	}
+
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		if req.VendorID == uuid.Nil {
+			_ = tx.QueryRow(ctx, `SELECT id FROM vendors WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&req.VendorID)
+			if req.VendorID == uuid.Nil {
+				_ = tx.QueryRow(ctx, `SELECT id FROM vendors LIMIT 1`).Scan(&req.VendorID)
+			}
+		}
+		if req.WarehouseID == uuid.Nil {
+			_ = tx.QueryRow(ctx, `SELECT id FROM warehouses WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&req.WarehouseID)
+			if req.WarehouseID == uuid.Nil {
+				_ = tx.QueryRow(ctx, `SELECT id FROM warehouses LIMIT 1`).Scan(&req.WarehouseID)
+			}
+		}
+
+		var count int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM purchase_orders WHERE organization_id = $1`, orgID).Scan(&count)
+		poNumber := fmt.Sprintf("PO-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+
+		poID := uuid.New()
+		subtotal := decimal.Zero
+		items := make([]PurchaseOrderItem, len(req.Items))
+
+		for i, it := range req.Items {
+			if it.VariantID == uuid.Nil {
+				_ = tx.QueryRow(ctx, `SELECT id FROM product_variants LIMIT 1`).Scan(&it.VariantID)
+			}
+			if it.UOMID == uuid.Nil {
+				_ = tx.QueryRow(ctx, `SELECT id FROM uoms LIMIT 1`).Scan(&it.UOMID)
+			}
+			lineTotal := it.UnitCost.Mul(it.QuantityOrdered)
+			subtotal = subtotal.Add(lineTotal)
+
+			convFactor := it.UOMConversionFactor
+			if convFactor.LessThanOrEqual(decimal.Zero) {
+				convFactor = decimal.NewFromInt(1)
+			}
+
+			items[i] = PurchaseOrderItem{
+				ID:                  uuid.New(),
+				PurchaseOrderID:     poID,
+				VariantID:           it.VariantID,
+				SKU:                 it.SKU,
+				ProductName:         it.ProductName,
+				UOMID:               it.UOMID,
+				UOMCode:             it.UOMCode,
+				UOMConversionFactor: convFactor,
+				QuantityOrdered:     it.QuantityOrdered,
+				QuantityReceived:    decimal.Zero,
+				UnitCost:            it.UnitCost,
+				LineTotal:           lineTotal,
+			}
+		}
+
+		tax := subtotal.Mul(decimal.NewFromFloat(0.10)) // standard 10%
+		total := subtotal.Add(tax)
+
+		var deliveryDate *time.Time
+		if req.ExpectedDeliveryDays > 0 {
+			d := time.Now().AddDate(0, 0, req.ExpectedDeliveryDays)
+			deliveryDate = &d
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO purchase_orders (
+				id, organization_id, vendor_id, warehouse_id, po_number,
+				expected_delivery_date, subtotal_amount, tax_amount, total_amount,
+				status, created_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, $8, $9,
+				'approved', NOW()
+			)
+		`, poID, orgID, req.VendorID, req.WarehouseID, poNumber,
+		   deliveryDate, subtotal, tax, total)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert purchase order: %v", err))
+			return
+		}
+
+		for _, it := range items {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO purchase_order_items (
+					id, purchase_order_id, variant_id, uom_id, uom_conversion_factor,
+					quantity_ordered, quantity_received, unit_cost, line_total, created_at
+				) VALUES (
+					$1, $2, $3, $4, $5,
+					$6, $7, $8, $9, NOW()
+				)
+			`, it.ID, poID, it.VariantID, it.UOMID, it.UOMConversionFactor,
+			   it.QuantityOrdered, decimal.Zero, it.UnitCost, it.LineTotal)
+			if err != nil {
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert PO line item: %v", err))
+				return
+			}
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit PO transaction")
+			return
+		}
+
+		var vendorName string
+		_ = h.db.QueryRow(ctx, `SELECT name FROM vendors WHERE id = $1`, req.VendorID).Scan(&vendorName)
+		if vendorName == "" {
+			vendorName = req.VendorName
+		}
+
+		po := &PurchaseOrder{
+			ID:                   poID,
+			OrganizationID:       orgID,
+			VendorID:             req.VendorID,
+			VendorName:           vendorName,
+			WarehouseID:          req.WarehouseID,
+			PONumber:             poNumber,
+			ExpectedDeliveryDate: deliveryDate,
+			SubtotalAmount:       subtotal,
+			TaxAmount:            tax,
+			TotalAmount:          total,
+			Status:               "approved",
+			Items:                items,
+			CreatedAt:            time.Now().UTC(),
+		}
+
+		response.JSON(w, http.StatusCreated, po)
 		return
 	}
 
@@ -375,6 +648,73 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) GetPurchaseOrder(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 
+	if h.db != nil {
+		poID, err := uuid.Parse(idStr)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid PO ID format")
+			return
+		}
+
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var po PurchaseOrder
+		var expectedDelivery *time.Time
+		err = h.db.QueryRow(ctx, `
+			SELECT po.id, po.organization_id, po.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
+			       po.warehouse_id, po.po_number, po.expected_delivery_date, po.subtotal_amount,
+			       po.tax_amount, po.total_amount, po.status, po.created_at
+			FROM purchase_orders po
+			LEFT JOIN vendors v ON v.id = po.vendor_id
+			WHERE po.id = $1 AND po.organization_id = $2
+		`, poID, orgID).Scan(
+			&po.ID, &po.OrganizationID, &po.VendorID, &po.VendorName,
+			&po.WarehouseID, &po.PONumber, &expectedDelivery, &po.SubtotalAmount,
+			&po.TaxAmount, &po.TotalAmount, &po.Status, &po.CreatedAt,
+		)
+		if err != nil {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Purchase order not found")
+			return
+		}
+		po.ExpectedDeliveryDate = expectedDelivery
+
+		// Query items
+		rows, err := h.db.Query(ctx, `
+			SELECT poi.id, poi.purchase_order_id, poi.variant_id, COALESCE(pv.sku, '') as sku,
+			       COALESCE(p.name, '') as product_name, poi.uom_id, COALESCE(u.code, 'PCS') as uom_code,
+			       poi.uom_conversion_factor, poi.quantity_ordered, poi.quantity_received,
+			       poi.unit_cost, poi.line_total
+			FROM purchase_order_items poi
+			LEFT JOIN product_variants pv ON pv.id = poi.variant_id
+			LEFT JOIN products p ON p.id = pv.product_id
+			LEFT JOIN uoms u ON u.id = poi.uom_id
+			WHERE poi.purchase_order_id = $1
+			ORDER BY poi.created_at ASC
+		`, poID)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query PO items")
+			return
+		}
+		defer rows.Close()
+
+		items := make([]PurchaseOrderItem, 0)
+		for rows.Next() {
+			var it PurchaseOrderItem
+			if err := rows.Scan(
+				&it.ID, &it.PurchaseOrderID, &it.VariantID, &it.SKU,
+				&it.ProductName, &it.UOMID, &it.UOMCode,
+				&it.UOMConversionFactor, &it.QuantityOrdered, &it.QuantityReceived,
+				&it.UnitCost, &it.LineTotal,
+			); err == nil {
+				items = append(items, it)
+			}
+		}
+		po.Items = items
+
+		response.JSON(w, http.StatusOK, po)
+		return
+	}
+
 	h.mockMu.RLock()
 	po, found := h.mockPOs[idStr]
 	h.mockMu.RUnlock()
@@ -394,6 +734,250 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 	var req ReceiveGRNRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
+		return
+	}
+
+	if h.db != nil {
+		poID, err := uuid.Parse(idStr)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid PO ID format")
+			return
+		}
+
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		var (
+			subtotalAmount decimal.Decimal
+			warehouseID    uuid.UUID
+			currentStatus  string
+		)
+		err = tx.QueryRow(ctx, `
+			SELECT subtotal_amount, warehouse_id, status
+			FROM purchase_orders
+			WHERE id = $1 AND organization_id = $2
+			FOR UPDATE
+		`, poID, orgID).Scan(&subtotalAmount, &warehouseID, &currentStatus)
+		if err != nil {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Purchase order not found")
+			return
+		}
+
+		// Retrieve PO items
+		rows, err := tx.Query(ctx, `
+			SELECT poi.id, poi.variant_id, COALESCE(pv.sku, '') as sku,
+			       COALESCE(p.name, '') as product_name, poi.uom_id, COALESCE(u.code, 'PCS') as uom_code,
+			       poi.uom_conversion_factor, poi.quantity_ordered, poi.quantity_received,
+			       poi.unit_cost, poi.line_total
+			FROM purchase_order_items poi
+			LEFT JOIN product_variants pv ON pv.id = poi.variant_id
+			LEFT JOIN products p ON p.id = pv.product_id
+			LEFT JOIN uoms u ON u.id = poi.uom_id
+			WHERE poi.purchase_order_id = $1
+		`, poID)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query PO items")
+			return
+		}
+		defer rows.Close()
+
+		type poItemInfo struct {
+			id               uuid.UUID
+			variantID        uuid.UUID
+			sku              string
+			productName      string
+			uomID            uuid.UUID
+			uomCode          string
+			convFactor       decimal.Decimal
+			quantityOrdered  decimal.Decimal
+			quantityReceived decimal.Decimal
+			unitCost         decimal.Decimal
+		}
+		poItems := make(map[uuid.UUID]*poItemInfo)
+		for rows.Next() {
+			var it poItemInfo
+			var dummyLineTotal decimal.Decimal
+			if err := rows.Scan(
+				&it.id, &it.variantID, &it.sku, &it.productName, &it.uomID, &it.uomCode,
+				&it.convFactor, &it.quantityOrdered, &it.quantityReceived, &it.unitCost, &dummyLineTotal,
+			); err == nil {
+				poItems[it.variantID] = &it
+			}
+		}
+		rows.Close()
+
+		if len(req.Items) == 0 && len(poItems) > 0 {
+			for _, poi := range poItems {
+				remQty := poi.quantityOrdered.Sub(poi.quantityReceived)
+				if remQty.LessThanOrEqual(decimal.Zero) {
+					remQty = poi.quantityOrdered
+				}
+				req.Items = append(req.Items, ReceiveGRNLineItem{
+					VariantID:        poi.variantID,
+					QuantityReceived: remQty,
+					BatchNumber:      "LOT-" + time.Now().Format("20060102"),
+				})
+			}
+		}
+
+		grnID := uuid.New()
+		totalLandedCost := req.LandedCostFreight.Add(req.LandedCostCustoms)
+		grnItems := make([]GRNItem, len(req.Items))
+
+		for i, it := range req.Items {
+			if it.VariantID == uuid.Nil && len(poItems) > 0 {
+				for vid := range poItems {
+					it.VariantID = vid
+					break
+				}
+			}
+			poItem, exists := poItems[it.VariantID]
+			baseUnitCost := decimal.Zero
+			sku := ""
+			productName := ""
+			uomID := uuid.Nil
+			uomCode := "PCS"
+			convFactor := decimal.NewFromInt(1)
+
+			if exists {
+				baseUnitCost = poItem.unitCost
+				sku = poItem.sku
+				productName = poItem.productName
+				uomID = poItem.uomID
+				uomCode = poItem.uomCode
+				convFactor = poItem.convFactor
+
+				// Update PO item received quantity
+				newRec := poItem.quantityReceived.Add(it.QuantityReceived)
+				_, _ = tx.Exec(ctx, `UPDATE purchase_order_items SET quantity_received = $1 WHERE id = $2`, newRec, poItem.id)
+			} else {
+				// Query variant directly
+				_ = tx.QueryRow(ctx, `SELECT pv.sku, p.name FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id = $1`, it.VariantID).Scan(&sku, &productName)
+				_ = tx.QueryRow(ctx, `SELECT id, code FROM uoms LIMIT 1`).Scan(&uomID, &uomCode)
+			}
+
+			lineSubtotal := baseUnitCost.Mul(it.QuantityReceived)
+			allocatedLanded := decimal.Zero
+			if subtotalAmount.GreaterThan(decimal.Zero) {
+				allocatedLanded = lineSubtotal.Div(subtotalAmount).Mul(totalLandedCost)
+			}
+
+			unitLandedCost := decimal.Zero
+			if it.QuantityReceived.GreaterThan(decimal.Zero) {
+				unitLandedCost = allocatedLanded.Div(it.QuantityReceived)
+			}
+
+			unitCostFinal := baseUnitCost.Add(unitLandedCost)
+			baseQty := it.QuantityReceived.Mul(convFactor)
+
+			grnItems[i] = GRNItem{
+				ID:                   uuid.New(),
+				GRNID:                grnID,
+				VariantID:            it.VariantID,
+				SKU:                  sku,
+				ProductName:          productName,
+				UOMID:                uomID,
+				UOMCode:              uomCode,
+				UOMConversionFactor:  convFactor,
+				QuantityReceived:     it.QuantityReceived,
+				BaseQuantityReceived: baseQty,
+				BatchNumber:          it.BatchNumber,
+				ExpiryDate:           it.ExpiryDate,
+				BaseUnitCost:         baseUnitCost,
+				AllocatedLandedCost:  allocatedLanded,
+				UnitCostFinal:        unitCostFinal,
+			}
+		}
+
+		// Update purchase order status
+		_, _ = tx.Exec(ctx, `UPDATE purchase_orders SET status = 'received' WHERE id = $1`, poID)
+
+		// Determine user ID
+		var userID uuid.UUID
+		if id, ok := authctx.FromContext(ctx); ok && id.UserID != uuid.Nil {
+			var exists bool
+			_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND organization_id = $2)`, id.UserID, orgID).Scan(&exists)
+			if exists {
+				userID = id.UserID
+			}
+		}
+		if userID == uuid.Nil {
+			_ = tx.QueryRow(ctx, `SELECT id FROM users WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&userID)
+		}
+
+		var grnCount int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM goods_received_notes WHERE organization_id = $1`, orgID).Scan(&grnCount)
+		grnNumber := fmt.Sprintf("GRN-%s-%04d-%s", time.Now().Format("20060102"), grnCount+1, strings.ToUpper(uuid.New().String()[:4]))
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO goods_received_notes (
+				id, organization_id, purchase_order_id, warehouse_id, grn_number,
+				received_by_user_id, landed_cost_freight, landed_cost_customs, status, received_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, $8, 'verified', NOW()
+			)
+		`, grnID, orgID, poID, warehouseID, grnNumber,
+		   userID, req.LandedCostFreight, req.LandedCostCustoms)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert GRN: %v", err))
+			return
+		}
+
+		for _, it := range grnItems {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO grn_items (
+					id, grn_id, variant_id, uom_id, uom_conversion_factor,
+					quantity_received, base_quantity_received, batch_number, expiry_date,
+					unit_cost_final, created_at
+				) VALUES (
+					$1, $2, $3, $4, $5,
+					$6, $7, $8, $9,
+					$10, NOW()
+				)
+			`, it.ID, grnID, it.VariantID, it.UOMID, it.UOMConversionFactor,
+			   it.QuantityReceived, it.BaseQuantityReceived, it.BatchNumber, it.ExpiryDate,
+			   it.UnitCostFinal)
+			if err != nil {
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert GRN item: %v", err))
+				return
+			}
+
+			// Update stock level for warehouse
+			_, _ = tx.Exec(ctx, `
+				INSERT INTO stock_levels (id, organization_id, warehouse_id, variant_id, quantity_on_hand, quantity_reserved, updated_at)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, 0, NOW())
+				ON CONFLICT (warehouse_id, variant_id)
+				DO UPDATE SET quantity_on_hand = stock_levels.quantity_on_hand + EXCLUDED.quantity_on_hand, updated_at = NOW()
+			`, orgID, warehouseID, it.VariantID, it.BaseQuantityReceived)
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit GRN intake")
+			return
+		}
+
+		grn := &GoodsReceivedNote{
+			ID:                grnID,
+			OrganizationID:    orgID,
+			PurchaseOrderID:   poID,
+			WarehouseID:       warehouseID,
+			GRNNumber:         grnNumber,
+			LandedCostFreight: req.LandedCostFreight,
+			LandedCostCustoms: req.LandedCostCustoms,
+			Status:            "verified",
+			ReceivedAt:        time.Now().UTC(),
+			Items:             grnItems,
+		}
+
+		response.JSON(w, http.StatusCreated, grn)
 		return
 	}
 
@@ -485,6 +1069,52 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 
 // ListGRNs returns all goods received notes.
 func (h *Handler) ListGRNs(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		poFilter := r.URL.Query().Get("purchase_order_id")
+
+		query := `
+			SELECT grn.id, grn.organization_id, grn.purchase_order_id, grn.warehouse_id,
+			       grn.grn_number, COALESCE(v.name, 'Supplier') as vendor_name,
+			       grn.landed_cost_freight, grn.landed_cost_customs,
+			       grn.status, grn.received_at
+			FROM goods_received_notes grn
+			LEFT JOIN purchase_orders po ON po.id = grn.purchase_order_id
+			LEFT JOIN vendors v ON v.id = po.vendor_id
+			WHERE grn.organization_id = $1
+		`
+		args := []interface{}{orgID}
+		if poFilter != "" {
+			if pUUID, err := uuid.Parse(poFilter); err == nil {
+				query += " AND grn.purchase_order_id = $2"
+				args = append(args, pUUID)
+			}
+		}
+		query += " ORDER BY grn.received_at DESC"
+
+		rows, err := h.db.Query(r.Context(), query, args...)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query GRNs")
+			return
+		}
+		defer rows.Close()
+
+		list := make([]*GoodsReceivedNote, 0)
+		for rows.Next() {
+			var g GoodsReceivedNote
+			if err := rows.Scan(
+				&g.ID, &g.OrganizationID, &g.PurchaseOrderID, &g.WarehouseID,
+				&g.GRNNumber, &g.VendorName, &g.LandedCostFreight, &g.LandedCostCustoms,
+				&g.Status, &g.ReceivedAt,
+			); err == nil {
+				g.Items = []GRNItem{}
+				list = append(list, &g)
+			}
+		}
+		response.JSON(w, http.StatusOK, list)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -501,6 +1131,110 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 	var req CreateVendorBillRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
+		return
+	}
+
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		isFlagged := false
+		varianceNotes := ""
+
+		if req.PurchaseOrderID != nil {
+			// Query PO items for 3-way matching
+			pRows, err := h.db.Query(ctx, `
+				SELECT variant_id, unit_cost, quantity_received
+				FROM purchase_order_items
+				WHERE purchase_order_id = $1
+			`, *req.PurchaseOrderID)
+			if err == nil {
+				defer pRows.Close()
+				type poCostQty struct {
+					unitCost decimal.Decimal
+					qtyRec   decimal.Decimal
+				}
+				poMap := make(map[uuid.UUID]poCostQty)
+				for pRows.Next() {
+					var vID uuid.UUID
+					var uCost, qRec decimal.Decimal
+					if err := pRows.Scan(&vID, &uCost, &qRec); err == nil {
+						poMap[vID] = poCostQty{unitCost: uCost, qtyRec: qRec}
+					}
+				}
+
+				for _, billedItem := range req.BilledItems {
+					if poItem, found := poMap[billedItem.VariantID]; found {
+						priceDiff := billedItem.UnitPrice.Sub(poItem.unitCost)
+						if priceDiff.GreaterThan(poItem.unitCost.Mul(decimal.NewFromFloat(0.01))) {
+							isFlagged = true
+							varianceNotes = fmt.Sprintf("Price variance detected: Billed %s exceeds PO cost %s (> 1%% threshold)", billedItem.UnitPrice, poItem.unitCost)
+						}
+						if billedItem.Quantity.GreaterThan(poItem.qtyRec) && poItem.qtyRec.GreaterThan(decimal.Zero) {
+							isFlagged = true
+							varianceNotes += fmt.Sprintf(" Quantity variance: Billed %s exceeds Received %s.", billedItem.Quantity, poItem.qtyRec)
+						}
+					}
+				}
+			}
+		}
+
+		billNumber := req.BillNumber
+		if billNumber == "" {
+			var bCount int
+			_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM vendor_bills WHERE organization_id = $1`, orgID).Scan(&bCount)
+			billNumber = fmt.Sprintf("BILL-%s-%04d", time.Now().Format("20060102"), bCount+1)
+		}
+
+		days := req.PaymentTermsDays
+		if days <= 0 {
+			days = 30
+		}
+		dueDate := time.Now().AddDate(0, 0, days)
+
+		billID := uuid.New()
+		_, err := h.db.Exec(ctx, `
+			INSERT INTO vendor_bills (
+				id, organization_id, vendor_id, purchase_order_id, bill_number,
+				due_date, total_amount, paid_amount, status, is_flagged,
+				variance_notes, created_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, 0.00, 'unpaid', $8,
+				$9, NOW()
+			)
+		`, billID, orgID, req.VendorID, req.PurchaseOrderID, billNumber,
+		   dueDate, req.TotalAmount, isFlagged, varianceNotes)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to create vendor bill: %v", err))
+			return
+		}
+
+		var vendorName string
+		_ = h.db.QueryRow(ctx, `SELECT name FROM vendors WHERE id = $1`, req.VendorID).Scan(&vendorName)
+		if vendorName == "" {
+			vendorName = req.VendorName
+		}
+
+		bill := &VendorBill{
+			ID:              billID,
+			OrganizationID:  orgID,
+			VendorID:        req.VendorID,
+			VendorName:      vendorName,
+			PurchaseOrderID: req.PurchaseOrderID,
+			BillNumber:      billNumber,
+			DueDate:         dueDate,
+			TotalAmount:     req.TotalAmount,
+			PaidAmount:      decimal.Zero,
+			BalanceDue:      req.TotalAmount,
+			Status:          "unpaid",
+			IsFlagged:       isFlagged,
+			VarianceNotes:   varianceNotes,
+			Payments:        []VendorBillPayment{},
+			CreatedAt:       time.Now().UTC(),
+		}
+
+		response.JSON(w, http.StatusCreated, bill)
 		return
 	}
 
@@ -565,6 +1299,61 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 
 // ListVendorBills returns all vendor bills.
 func (h *Handler) ListVendorBills(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		statusFilter := r.URL.Query().Get("status")
+		vendorFilter := r.URL.Query().Get("vendor_id")
+
+		query := `
+			SELECT vb.id, vb.organization_id, vb.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
+			       vb.purchase_order_id, vb.bill_number, vb.due_date, vb.total_amount,
+			       vb.paid_amount, vb.status, vb.is_flagged, COALESCE(vb.variance_notes, ''),
+			       vb.created_at
+			FROM vendor_bills vb
+			LEFT JOIN vendors v ON v.id = vb.vendor_id
+			WHERE vb.organization_id = $1
+		`
+		args := []interface{}{orgID}
+		argIdx := 2
+		if statusFilter != "" {
+			query += fmt.Sprintf(" AND vb.status = $%d", argIdx)
+			args = append(args, statusFilter)
+			argIdx++
+		}
+		if vendorFilter != "" {
+			if vUUID, err := uuid.Parse(vendorFilter); err == nil {
+				query += fmt.Sprintf(" AND vb.vendor_id = $%d", argIdx)
+				args = append(args, vUUID)
+				argIdx++
+			}
+		}
+		query += " ORDER BY vb.created_at DESC"
+
+		rows, err := h.db.Query(r.Context(), query, args...)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query vendor bills")
+			return
+		}
+		defer rows.Close()
+
+		list := make([]*VendorBill, 0)
+		for rows.Next() {
+			var vb VendorBill
+			if err := rows.Scan(
+				&vb.ID, &vb.OrganizationID, &vb.VendorID, &vb.VendorName,
+				&vb.PurchaseOrderID, &vb.BillNumber, &vb.DueDate, &vb.TotalAmount,
+				&vb.PaidAmount, &vb.Status, &vb.IsFlagged, &vb.VarianceNotes,
+				&vb.CreatedAt,
+			); err == nil {
+				vb.BalanceDue = vb.TotalAmount.Sub(vb.PaidAmount)
+				vb.Payments = []VendorBillPayment{}
+				list = append(list, &vb)
+			}
+		}
+		response.JSON(w, http.StatusOK, list)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -583,6 +1372,140 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 	var req RecordVendorPaymentRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
+		return
+	}
+
+	if h.db != nil {
+		billID, err := uuid.Parse(idStr)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid bill ID format")
+			return
+		}
+
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		var (
+			vendorID        uuid.UUID
+			purchaseOrderID *uuid.UUID
+			billNumber      string
+			dueDate         time.Time
+			totalAmount     decimal.Decimal
+			paidAmount      decimal.Decimal
+			status          string
+			isFlagged       bool
+			varianceNotes   *string
+			createdAt       time.Time
+		)
+		err = tx.QueryRow(ctx, `
+			SELECT vendor_id, purchase_order_id, bill_number, due_date, total_amount,
+			       paid_amount, status, is_flagged, variance_notes, created_at
+			FROM vendor_bills
+			WHERE id = $1 AND organization_id = $2
+			FOR UPDATE
+		`, billID, orgID).Scan(
+			&vendorID, &purchaseOrderID, &billNumber, &dueDate, &totalAmount,
+			&paidAmount, &status, &isFlagged, &varianceNotes, &createdAt,
+		)
+		if err != nil {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Vendor bill not found")
+			return
+		}
+
+		balanceDue := totalAmount.Sub(paidAmount)
+		if req.Amount.GreaterThan(balanceDue) {
+			response.Error(w, http.StatusBadRequest, "EXCEEDS_BALANCE", fmt.Sprintf("Payment %s exceeds balance due %s", req.Amount, balanceDue))
+			return
+		}
+
+		var pCount int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM vendor_bill_payments WHERE organization_id = $1`, orgID).Scan(&pCount)
+		paymentNumber := fmt.Sprintf("DISB-%s-%04d-%s", time.Now().Format("20060102"), pCount+1, strings.ToUpper(uuid.New().String()[:4]))
+
+		paymentID := uuid.New()
+		paymentDate := time.Now().UTC()
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO vendor_bill_payments (
+				id, organization_id, vendor_bill_id, payment_number, payment_date,
+				amount, payment_method, reference_code, notes, created_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, $8, $9, NOW()
+			)
+		`, paymentID, orgID, billID, paymentNumber, paymentDate,
+		   req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert vendor payment: %v", err))
+			return
+		}
+
+		newPaid := paidAmount.Add(req.Amount)
+		newBalance := totalAmount.Sub(newPaid)
+		newStatus := "partially_paid"
+		if newBalance.LessThanOrEqual(decimal.Zero) {
+			newStatus = "paid"
+			newBalance = decimal.Zero
+		}
+
+		_, err = tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3`, newPaid, newStatus, billID)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update vendor bill status")
+			return
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit payment transaction")
+			return
+		}
+
+		var vendorName string
+		_ = h.db.QueryRow(ctx, `SELECT name FROM vendors WHERE id = $1`, vendorID).Scan(&vendorName)
+
+		vNotes := ""
+		if varianceNotes != nil {
+			vNotes = *varianceNotes
+		}
+
+		bill := &VendorBill{
+			ID:              billID,
+			OrganizationID:  orgID,
+			VendorID:        vendorID,
+			VendorName:      vendorName,
+			PurchaseOrderID: purchaseOrderID,
+			BillNumber:      billNumber,
+			DueDate:         dueDate,
+			TotalAmount:     totalAmount,
+			PaidAmount:      newPaid,
+			BalanceDue:      newBalance,
+			Status:          newStatus,
+			IsFlagged:       isFlagged,
+			VarianceNotes:   vNotes,
+			CreatedAt:       createdAt,
+		}
+
+		payment := VendorBillPayment{
+			ID:            paymentID,
+			VendorBillID:  billID,
+			PaymentNumber: paymentNumber,
+			PaymentDate:   paymentDate,
+			Amount:        req.Amount,
+			PaymentMethod: req.PaymentMethod,
+			ReferenceCode: req.ReferenceCode,
+			Notes:         req.Notes,
+		}
+
+		response.JSON(w, http.StatusOK, map[string]interface{}{
+			"bill":    bill,
+			"payment": payment,
+		})
 		return
 	}
 
@@ -638,6 +1561,99 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.db != nil {
+		billID, err := uuid.Parse(idStr)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid bill ID format")
+			return
+		}
+
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		var (
+			vendorID    uuid.UUID
+			totalAmount decimal.Decimal
+			paidAmount  decimal.Decimal
+			status      string
+		)
+		err = tx.QueryRow(ctx, `
+			SELECT vendor_id, total_amount, paid_amount, status
+			FROM vendor_bills
+			WHERE id = $1 AND organization_id = $2
+			FOR UPDATE
+		`, billID, orgID).Scan(&vendorID, &totalAmount, &paidAmount, &status)
+		if err != nil {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Vendor bill not found")
+			return
+		}
+
+		var dnCount int
+		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM debit_notes WHERE organization_id = $1`, orgID).Scan(&dnCount)
+		debitNoteNumber := fmt.Sprintf("DBN-%s-%04d", time.Now().Format("20060102"), dnCount+1)
+
+		dnID := uuid.New()
+		dnStatus := "issued"
+
+		if req.AllocateToBill {
+			newPaid := paidAmount.Add(req.TotalAmount)
+			newBalance := totalAmount.Sub(newPaid)
+			newBillStatus := status
+			if newBalance.LessThanOrEqual(decimal.Zero) {
+				newBalance = decimal.Zero
+				newBillStatus = "paid"
+			}
+			_, _ = tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3`, newPaid, newBillStatus, billID)
+			dnStatus = "applied_to_bill"
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO debit_notes (
+				id, organization_id, vendor_bill_id, vendor_id, debit_note_number,
+				total_amount, reason, status, created_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				$6, $7, $8, NOW()
+			)
+		`, dnID, orgID, billID, vendorID, debitNoteNumber,
+		   req.TotalAmount, req.Reason, dnStatus)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert debit note: %v", err))
+			return
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit debit note transaction")
+			return
+		}
+
+		var vendorName string
+		_ = h.db.QueryRow(ctx, `SELECT name FROM vendors WHERE id = $1`, vendorID).Scan(&vendorName)
+
+		dn := &DebitNote{
+			ID:              dnID,
+			OrganizationID:  orgID,
+			VendorBillID:    billID,
+			VendorID:        vendorID,
+			VendorName:      vendorName,
+			DebitNoteNumber: debitNoteNumber,
+			TotalAmount:     req.TotalAmount,
+			Reason:          req.Reason,
+			Status:          dnStatus,
+			CreatedAt:       time.Now().UTC(),
+		}
+
+		response.JSON(w, http.StatusCreated, dn)
+		return
+	}
+
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
@@ -676,6 +1692,38 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 
 // ListDebitNotes returns all debit notes.
 func (h *Handler) ListDebitNotes(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		rows, err := h.db.Query(r.Context(), `
+			SELECT dn.id, dn.organization_id, dn.vendor_bill_id, dn.vendor_id,
+			       COALESCE(v.name, 'Vendor') as vendor_name, dn.debit_note_number,
+			       dn.total_amount, COALESCE(dn.reason, '') as reason, dn.status, dn.created_at
+			FROM debit_notes dn
+			LEFT JOIN vendors v ON v.id = dn.vendor_id
+			WHERE dn.organization_id = $1
+			ORDER BY dn.created_at DESC
+		`, orgID)
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query debit notes")
+			return
+		}
+		defer rows.Close()
+
+		list := make([]*DebitNote, 0)
+		for rows.Next() {
+			var dn DebitNote
+			if err := rows.Scan(
+				&dn.ID, &dn.OrganizationID, &dn.VendorBillID, &dn.VendorID,
+				&dn.VendorName, &dn.DebitNoteNumber, &dn.TotalAmount,
+				&dn.Reason, &dn.Status, &dn.CreatedAt,
+			); err == nil {
+				list = append(list, &dn)
+			}
+		}
+		response.JSON(w, http.StatusOK, list)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 

@@ -53,7 +53,7 @@ import { ref, computed } from 'vue'
 import BaseInput from '~/components/common/BaseInput.vue'
 
 definePageMeta({
-  layout: 'settings',
+  layout: 'default',
 })
 
 const searchQuery = ref('')

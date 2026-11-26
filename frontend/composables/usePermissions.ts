@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 
 export function usePermissions() {
@@ -7,7 +8,11 @@ export function usePermissions() {
    * Evaluates if the current user possesses the given permission code.
    * Supports exact match, domain wildcards (`pos:*`), and global wildcard (`*` or `*:*:*`).
    */
-  function can(permission: string | string[]): boolean {
+  function can(permission?: string | string[]): boolean {
+    if (!permission || (Array.isArray(permission) && permission.length === 0)) {
+      return true
+    }
+
     if (authStore.isSuperadmin) {
       return true
     }
@@ -18,6 +23,7 @@ export function usePermissions() {
     }
 
     const checkSingle = (req: string): boolean => {
+      if (!req) return true
       const reqParts = req.split(':')
       for (const p of held) {
         if (p === '*' || p === '*:*:*' || p === req) {
@@ -43,10 +49,23 @@ export function usePermissions() {
     }
 
     if (Array.isArray(permission)) {
-      return permission.every(p => checkSingle(p))
+      return permission.every((p) => checkSingle(p))
     }
 
     return checkSingle(permission)
+  }
+
+  /**
+   * Evaluates whether the current user possesses at least one permission from the list.
+   */
+  function canAny(permissions?: string[]): boolean {
+    if (!permissions || permissions.length === 0) {
+      return true
+    }
+    if (authStore.isSuperadmin) {
+      return true
+    }
+    return permissions.some((p) => can(p))
   }
 
   function hasRole(roleName: string): boolean {
@@ -56,10 +75,10 @@ export function usePermissions() {
 
   return {
     can,
+    canAny,
     hasRole,
     isSuperadmin: computed(() => authStore.isSuperadmin),
     permissions: computed(() => authStore.permissions),
     roles: computed(() => authStore.roles),
   }
 }
-

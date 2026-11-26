@@ -1,10 +1,13 @@
 package accounting
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
 
@@ -185,4 +188,72 @@ func (s *Service) CalculateStraightLineDepreciation(asset FixedAsset) decimal.De
 
 	return monthlyDepr
 }
+
+// GetAccountID retrieves an account's UUID by account number for the organization.
+func (s *Service) GetAccountID(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, accountNumber string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = $2 LIMIT 1`, orgID, accountNumber).Scan(&id)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("account %s not found for organization: %w", accountNumber, err)
+	}
+	return id, nil
+}
+
+// PostJournalEntryTx writes a balanced journal entry and its lines inside an existing database transaction.
+func (s *Service) PostJournalEntryTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID, narration string, branchID *uuid.UUID, lines []JournalLine) (*JournalEntry, error) {
+	totalDebit, totalCredit, err := s.ValidateBalanced(lines)
+	if err != nil {
+		return nil, err
+	}
+
+	entryID := uuid.New()
+	var count int
+	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&count)
+	entryNumber := fmt.Sprintf("JRN-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO journal_entries (
+			id, organization_id, entry_number, entry_date, reference_type,
+			reference_id, narration, created_at
+		) VALUES (
+			$1, $2, $3, CURRENT_DATE, $4,
+			$5, $6, NOW()
+		)
+	`, entryID, orgID, entryNumber, refType, refID, narration)
+	if err != nil {
+		return nil, fmt.Errorf("inserting journal entry: %w", err)
+	}
+
+	for i := range lines {
+		lineID := uuid.New()
+		lines[i].ID = lineID
+		lines[i].EntryID = entryID
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO journal_lines (
+				id, journal_entry_id, account_id, branch_id, debit, credit, created_at
+			) VALUES (
+				$1, $2, $3, $4, $5, $6, NOW()
+			)
+		`, lineID, entryID, lines[i].AccountID, branchID, lines[i].Debit, lines[i].Credit)
+		if err != nil {
+			return nil, fmt.Errorf("inserting journal line: %w", err)
+		}
+	}
+
+	return &JournalEntry{
+		ID:             entryID,
+		OrganizationID: orgID,
+		EntryNumber:    entryNumber,
+		EntryDate:      time.Now().UTC(),
+		ReferenceType:  refType,
+		ReferenceID:    refID,
+		Narration:      narration,
+		TotalDebit:     totalDebit,
+		TotalCredit:    totalCredit,
+		Lines:          lines,
+		CreatedAt:      time.Now().UTC(),
+	}, nil
+}
+
 

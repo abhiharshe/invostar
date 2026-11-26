@@ -2,15 +2,20 @@
   <div class="min-h-screen bg-neutral-100/50 dark:bg-neutral-950 text-neutral-800 dark:text-neutral-200">
     <!-- Collapsible Mobile Sidebar -->
     <AppSidebar
-      :is-open="isMobileSidebarOpen"
-      @close="isMobileSidebarOpen = false"
+      :is-open="isMobileOpen"
+      @close="closeMobile"
     />
 
     <!-- Main Content Container with dynamic left margin -->
-    <div class="transition-all duration-300 ease-in-out lg:pl-64 flex flex-col min-h-screen">
+    <div
+      :class="[
+        'transition-all duration-300 ease-in-out flex flex-col min-h-screen',
+        isCollapsed ? 'lg:pl-20' : 'lg:pl-64',
+      ]"
+    >
       <!-- Top Sticky Header -->
       <AppHeader
-        @toggle-sidebar="isMobileSidebarOpen = !isMobileSidebarOpen"
+        @toggle-sidebar="toggleMobile"
       />
 
       <!-- Settings Hub Container: 2-Column (Sidebar + Main Settings Canvas) -->
@@ -69,11 +74,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { useSidebar } from '~/composables/useSidebar'
 import AppSidebar from '~/components/layout/AppSidebar.vue'
 import AppHeader from '~/components/layout/AppHeader.vue'
 
-const isMobileSidebarOpen = ref(false)
+const { isCollapsed, isMobileOpen, toggleMobile, closeMobile } = useSidebar()
 const route = useRoute()
 
 const navItems = [

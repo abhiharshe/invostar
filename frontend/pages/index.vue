@@ -27,11 +27,12 @@
     </BasePageHeader>
 
     <!-- KPI Metric Cards Grid -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <BaseCard
         v-for="kpi in kpis"
         :key="kpi.label"
         class="transition-all hover:border-neutral-300 dark:hover:border-neutral-700"
+        padding="true"
       >
         <div class="flex items-center justify-between">
           <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">
@@ -42,7 +43,7 @@
           </div>
         </div>
 
-        <div class="mt-4 flex items-baseline justify-between">
+        <div class="mt-4 flex flex-col items-baseline justify-between">
           <h3 class="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
             {{ kpi.value }}
           </h3>
@@ -191,13 +192,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseCard from '~/components/common/BaseCard.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
+
+const api = useApi()
 
 interface KPI {
   label: string
@@ -260,7 +263,7 @@ const kpis = ref<KPI[]>([
 
 const recentTransactions = ref([
   {
-    id: 1,
+    id: '1',
     number: 'POS-2026-0891',
     customer: 'Walk-in Guest',
     channel: 'Web POS Register 1',
@@ -270,7 +273,7 @@ const recentTransactions = ref([
     statusVariant: 'success' as const,
   },
   {
-    id: 2,
+    id: '2',
     number: 'INV-2026-0042',
     customer: 'Apex Logistics LLC',
     channel: 'B2B Sales Portal',
@@ -280,7 +283,7 @@ const recentTransactions = ref([
     statusVariant: 'warning' as const,
   },
   {
-    id: 3,
+    id: '3',
     number: 'POS-2026-0890',
     customer: 'Marcus Brody',
     channel: 'Web POS Register 2',
@@ -290,7 +293,7 @@ const recentTransactions = ref([
     statusVariant: 'success' as const,
   },
   {
-    id: 4,
+    id: '4',
     number: 'POS-2026-0889',
     customer: 'Walk-in Guest',
     channel: 'Web POS Register 1',
@@ -310,12 +313,12 @@ const txActions: DropdownItem[] = [
   {
     label: 'View Journal Entry',
     icon: 'ri-booklet-line',
-    action: () => alert('Navigating to General Ledger entry...'),
+    action: () => navigateTo('/accounting'),
   },
   {
     label: 'Issue Credit Note',
     icon: 'ri-refund-2-line',
-    action: () => alert('Opening Credit Note creation form...'),
+    action: () => navigateTo('/sales'),
   },
 ]
 
@@ -323,19 +326,19 @@ const quickActions = [
   {
     title: 'New B2B Tax Invoice',
     description: 'Commercial invoice with payment terms',
-    to: '/sales/invoices/new',
+    to: '/sales?action=new',
     icon: 'ri-file-add-line',
   },
   {
     title: 'Create Purchase Order',
     description: 'Procure stock from approved vendors',
-    to: '/procurement/orders/new',
+    to: '/procurement?action=new',
     icon: 'ri-truck-line',
   },
   {
     title: 'Inter-Branch Stock Transfer',
     description: 'Transfer items between warehouses',
-    to: '/inventory/transfers/new',
+    to: '/inventory/transfers?action=new',
     icon: 'ri-exchange-line',
   },
   {
@@ -373,20 +376,102 @@ const peripherals = [
   },
 ]
 
+async function fetchDashboardData() {
+  try {
+    const res = await api.get<any>('/reports/dashboard')
+    if (res?.success && res.data) {
+      const d = res.data
+      const summary = d.summary || {}
+      if (summary.gross_sales !== undefined) {
+        kpis.value[0].value = `$${parseFloat(summary.gross_sales).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      }
+      if (summary.transaction_count !== undefined) {
+        kpis.value[1].value = `${summary.transaction_count} Checkouts`
+        if (summary.average_order_value) {
+          kpis.value[1].context = `Avg basket: $${parseFloat(summary.average_order_value).toFixed(2)}`
+        }
+      }
+      if (d.low_stock_skus !== undefined) {
+        kpis.value[2].value = `${d.low_stock_skus} Items`
+      }
+      if (d.uncollected_ar !== undefined) {
+        kpis.value[3].value = `$${parseFloat(d.uncollected_ar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      }
+    }
+  } catch (err) {
+    console.warn('Dashboard metrics fetch error, keeping offline fallbacks:', err)
+  }
+}
+
+async function fetchRecentTransactions() {
+  try {
+    const [posRes, invRes] = await Promise.allSettled([
+      api.get<any[]>('/pos/orders'),
+      api.get<any[]>('/billing/invoices'),
+    ])
+    const list: any[] = []
+    if (posRes.status === 'fulfilled' && posRes.value?.success && Array.isArray(posRes.value.data)) {
+      posRes.value.data.slice(0, 4).forEach((po: any) => {
+        list.push({
+          id: po.id,
+          number: po.order_number,
+          customer: po.customer_name || 'Walk-in Guest',
+          channel: 'Web POS Register',
+          channelIcon: 'ri-computer-line',
+          amount: `$${parseFloat(po.total_amount).toFixed(2)}`,
+          status: po.status === 'completed' ? 'Completed' : po.status,
+          statusVariant: po.status === 'completed' ? ('success' as const) : ('neutral' as const),
+        })
+      })
+    }
+    if (invRes.status === 'fulfilled' && invRes.value?.success && Array.isArray(invRes.value.data)) {
+      invRes.value.data.slice(0, 4).forEach((inv: any) => {
+        list.push({
+          id: inv.id,
+          number: inv.invoice_number,
+          customer: inv.customer_name || 'Commercial Client',
+          channel: 'B2B Sales Portal',
+          channelIcon: 'ri-building-line',
+          amount: `$${parseFloat(inv.total_amount).toFixed(2)}`,
+          status: inv.status === 'paid' ? 'Paid' : inv.status === 'partially_paid' ? 'Partially Paid' : 'Awaiting Payment',
+          statusVariant: inv.status === 'paid' ? ('success' as const) : ('warning' as const),
+        })
+      })
+    }
+    if (list.length > 0) {
+      recentTransactions.value = list.slice(0, 6)
+    }
+  } catch (err) {
+    console.warn('Recent transactions fetch error, keeping offline fallbacks:', err)
+  }
+}
+
 function exportMetrics() {
-  alert('Exporting metrics to CSV / Excel...')
+  const apiBase = useRuntimeConfig().public.apiBase || '/api/v1'
+  window.open(`${apiBase}/reports/export?type=sales-summary&format=csv`, '_blank')
 }
 
 function handleViewTx(tx: any) {
-  alert(`Viewing transaction details: ${tx.number}`)
+  if (tx.channel?.includes('POS')) {
+    navigateTo('/reports')
+  } else {
+    navigateTo('/sales')
+  }
 }
 
 function handlePrintReceipt(tx: any) {
-  alert(`Printing thermal receipt for: ${tx.number}`)
+  if (typeof window !== 'undefined') {
+    window.print()
+  }
 }
 
 function handleVoidTx(tx: any) {
-  alert(`Voiding transaction: ${tx.number}`)
+  alert(`Void transaction request initiated for ${tx.number}`)
 }
+
+onMounted(() => {
+  fetchDashboardData()
+  fetchRecentTransactions()
+})
 </script>
 

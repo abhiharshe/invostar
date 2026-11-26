@@ -1030,7 +1030,9 @@ Voids (3 items):                  $45.00
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+
+const api = useApi()
 
 interface FilterState {
   datePreset: string
@@ -1352,8 +1354,134 @@ const printSlip = () => {
 }
 
 const triggerExport = (type: string) => {
-  const url = `http://localhost:8080/api/v1/reports/export?type=${type}&format=csv`
+  const apiBase = useRuntimeConfig().public.apiBase || '/api/v1'
+  const url = `${apiBase}/reports/export?type=${type}&format=csv`
   window.open(url, '_blank')
 }
+
+const isReportLoading = ref(false)
+
+async function fetchActiveReportData() {
+  isReportLoading.value = true
+  try {
+    if (activeTab.value === 'sales') {
+      const [dashRes, zRes, heatRes] = await Promise.allSettled([
+        api.get<any>('/reports/dashboard'),
+        api.get<any>('/reports/sales/cashier-z'),
+        api.get<any>('/reports/sales/hourly-heatmap'),
+      ])
+      if (dashRes.status === 'fulfilled' && dashRes.value?.success && dashRes.value.data) {
+        const d = dashRes.value.data
+        if (d.summary) {
+          salesMetrics.value = {
+            gross_sales: parseFloat(d.summary.gross_sales || '0'),
+            discount_amount: parseFloat(d.summary.discounts || '0'),
+            net_sales: parseFloat(d.summary.net_sales || '0'),
+            tax_amount: parseFloat(d.summary.taxes || '0'),
+            cogs_amount: parseFloat(d.summary.cogs || '0'),
+            gross_profit: parseFloat(d.summary.gross_profit || '0'),
+            gross_margin_pct: parseFloat(d.summary.gross_profit_margin || '0'),
+            transaction_count: d.summary.transaction_count || 0,
+            average_transaction_value: parseFloat(d.summary.average_order_value || '0'),
+            units_per_transaction: parseFloat(d.summary.units_per_transaction || '4.4'),
+          }
+        }
+        if (Array.isArray(d.sparkline_sales) && d.sparkline_sales.length > 0) {
+          weeklyChartData.value = d.sparkline_sales.map((s: any) => ({
+            day: s.date,
+            sales: s.sales,
+            tx: s.tx,
+          }))
+        }
+      }
+      if (zRes.status === 'fulfilled' && zRes.value?.success && zRes.value.data) {
+        if (zRes.value.data.tender_totals) {
+          cashierZ.value = { tender_totals: zRes.value.data.tender_totals }
+        }
+      }
+      if (heatRes.status === 'fulfilled' && heatRes.value?.success && Array.isArray(heatRes.value.data)) {
+        hourlyTraffic.value = heatRes.value.data
+      }
+    } else if (activeTab.value === 'ar') {
+      const [agingRes, funnelRes] = await Promise.allSettled([
+        api.get<any[]>('/reports/ar/aging'),
+        api.get<any[]>('/reports/ar/funnel'),
+      ])
+      if (agingRes.status === 'fulfilled' && agingRes.value?.success && Array.isArray(agingRes.value.data) && agingRes.value.data.length > 0) {
+        arRows.value = agingRes.value.data
+      }
+      if (funnelRes.status === 'fulfilled' && funnelRes.value?.success && Array.isArray(funnelRes.value.data) && funnelRes.value.data.length > 0) {
+        salesFunnel.value = funnelRes.value.data
+      }
+    } else if (activeTab.value === 'ap') {
+      const [matchRes, agingRes] = await Promise.allSettled([
+        api.get<any[]>('/reports/ap/3-way-match'),
+        api.get<any[]>('/reports/ap/aging'),
+      ])
+      if (matchRes.status === 'fulfilled' && matchRes.value?.success && Array.isArray(matchRes.value.data) && matchRes.value.data.length > 0) {
+        threeWayRows.value = matchRes.value.data
+      }
+      if (agingRes.status === 'fulfilled' && agingRes.value?.success && Array.isArray(agingRes.value.data) && agingRes.value.data.length > 0) {
+        apRows.value = agingRes.value.data
+      }
+    } else if (activeTab.value === 'inventory') {
+      const [valRes, lowRes, abcRes, batchRes] = await Promise.allSettled([
+        api.get<any[]>('/reports/inventory/valuation'),
+        api.get<any[]>('/reports/inventory/low-stock'),
+        api.get<any[]>('/reports/inventory/abc'),
+        api.get<any[]>('/reports/inventory/batch-expiry'),
+      ])
+      if (valRes.status === 'fulfilled' && valRes.value?.success && Array.isArray(valRes.value.data) && valRes.value.data.length > 0) {
+        valuationRows.value = valRes.value.data
+      }
+      if (lowRes.status === 'fulfilled' && lowRes.value?.success && Array.isArray(lowRes.value.data) && lowRes.value.data.length > 0) {
+        lowStockItems.value = lowRes.value.data
+      }
+      if (abcRes.status === 'fulfilled' && abcRes.value?.success && Array.isArray(abcRes.value.data) && abcRes.value.data.length > 0) {
+        abcRows.value = abcRes.value.data
+      }
+      if (batchRes.status === 'fulfilled' && batchRes.value?.success && Array.isArray(batchRes.value.data) && batchRes.value.data.length > 0) {
+        batchRows.value = batchRes.value.data
+      }
+    } else if (activeTab.value === 'tax') {
+      const taxRes = await api.get<any>('/reports/tax/net-liability')
+      if (taxRes?.success && taxRes.data) {
+        taxLiability.value = taxRes.data
+      }
+    } else if (activeTab.value === 'financial') {
+      const [pnlRes, bsRes] = await Promise.allSettled([
+        api.get<any>('/reports/financial/pnl'),
+        api.get<any>('/reports/financial/balance-sheet'),
+      ])
+      if (pnlRes.status === 'fulfilled' && pnlRes.value?.success && pnlRes.value.data) {
+        pnlData.value = pnlRes.value.data
+      }
+      if (bsRes.status === 'fulfilled' && bsRes.value?.success && bsRes.value.data) {
+        balanceSheetData.value = bsRes.value.data
+      }
+    } else if (activeTab.value === 'audit') {
+      const auditRes = await api.get<any[]>('/reports/audit/overrides')
+      if (auditRes?.success && Array.isArray(auditRes.data) && auditRes.data.length > 0) {
+        overrideLogs.value = auditRes.data
+      }
+    }
+  } catch (err) {
+    console.warn(`Reports fetch error for domain ${activeTab.value}, preserving fallback data:`, err)
+  } finally {
+    isReportLoading.value = false
+  }
+}
+
+watch(activeTab, () => {
+  fetchActiveReportData()
+})
+
+watch(filters, () => {
+  fetchActiveReportData()
+}, { deep: true })
+
+onMounted(() => {
+  fetchActiveReportData()
+})
 </script>
 

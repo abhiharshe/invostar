@@ -1,38 +1,98 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { mount } from '@vue/test-utils'
+import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 
-describe('Barcode Scanner Hardware Wedge Listener Tests', () => {
-  it('distinguishes fast scanner bursts (<40ms) from human typing', () => {
-    const scannerThresholdMs = 40
-    const timestamps = [1000, 1015, 1030, 1045, 1060] // Arrives at 15ms intervals
+describe('useBarcodeScanner Composable', () => {
+  let wrapper: any = null
 
-    const intervals: number[] = []
-    for (let i = 1; i < timestamps.length; i++) {
-      intervals.push(timestamps[i] - timestamps[i - 1])
-    }
-
-    const isHardwareScanner = intervals.every((delta) => delta <= scannerThresholdMs)
-    expect(isHardwareScanner).toBe(true)
+  beforeEach(() => {
+    vi.clearAllMocks()
   })
 
-  it('rejects human typing (>100ms interval)', () => {
-    const scannerThresholdMs = 40
-    const humanTypingTimestamps = [1000, 1150, 1320, 1500] // 150ms-180ms intervals
-
-    const intervals: number[] = []
-    for (let i = 1; i < humanTypingTimestamps.length; i++) {
-      intervals.push(humanTypingTimestamps[i] - humanTypingTimestamps[i - 1])
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
     }
-
-    const isHardwareScanner = intervals.every((delta) => delta <= scannerThresholdMs)
-    expect(isHardwareScanner).toBe(false)
   })
 
-  it('cleanses prefix/suffix characters (Enter, carriage returns)', () => {
-    const rawScannedBuffer = '890103000001\r\n'
-    const cleanBarcode = rawScannedBuffer.replace(/[\r\n]+/g, '').trim()
+  it('dispatches barcode upon receiving rapid keystrokes followed by Enter', () => {
+    const onScan = vi.fn()
 
-    expect(cleanBarcode).toBe('890103000001')
-    expect(cleanBarcode.length).toBe(12)
+    const TestComponent = defineComponent({
+      setup() {
+        useBarcodeScanner(onScan, { burstThresholdMs: 40, minBarcodeLength: 4, soundFeedback: false })
+        return () => h('div', 'scanner test')
+      },
+    })
+
+    wrapper = mount(TestComponent)
+
+    // Simulate hardware barcode scanner sending '890123' in rapid succession
+    const barcodeKeys = ['8', '9', '0', '1', '2', '3']
+    for (const char of barcodeKeys) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: char }))
+    }
+
+    // Terminating Enter key
+    const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    window.dispatchEvent(enterEvent)
+
+    expect(onScan).toHaveBeenCalledTimes(1)
+    expect(onScan).toHaveBeenCalledWith('890123')
+  })
+
+  it('discards buffer if keystroke delay exceeds hardware burst threshold', () => {
+    const onScan = vi.fn()
+
+    const TestComponent = defineComponent({
+      setup() {
+        useBarcodeScanner(onScan, { burstThresholdMs: 40, minBarcodeLength: 4, soundFeedback: false })
+        return () => h('div', 'scanner test')
+      },
+    })
+
+    wrapper = mount(TestComponent)
+
+    // First key at time 1000
+    vi.spyOn(Date, 'now').mockReturnValue(1000)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '8' }))
+
+    // Second key arrives 100ms later (>40ms burst threshold) -> resets buffer
+    vi.spyOn(Date, 'now').mockReturnValue(1100)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '9' }))
+
+    // Enter key arrives
+    vi.spyOn(Date, 'now').mockReturnValue(1110)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+
+    // Buffer only had '9' which is < minBarcodeLength of 4 -> discarded
+    expect(onScan).not.toHaveBeenCalled()
+  })
+
+  it('ignores modifier keys like Shift, Control, Alt', () => {
+    const onScan = vi.fn()
+
+    const TestComponent = defineComponent({
+      setup() {
+        useBarcodeScanner(onScan, { burstThresholdMs: 40, minBarcodeLength: 4, soundFeedback: false })
+        return () => h('div', 'scanner test')
+      },
+    })
+
+    wrapper = mount(TestComponent)
+
+    vi.spyOn(Date, 'now').mockReturnValue(1000)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'A' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'B' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'D' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+
+    expect(onScan).toHaveBeenCalledWith('ABCD')
   })
 })
-

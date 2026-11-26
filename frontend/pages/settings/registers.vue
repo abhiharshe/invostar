@@ -82,7 +82,7 @@
                   {{ reg.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-right">
+              <td class="px-4 py-3 text-right space-x-2">
                 <button
                   type="button"
                   class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
@@ -91,6 +91,14 @@
                 >
                   <i class="ri-edit-line text-sm" />
                 </button>
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Deactivate POS Terminal"
+                  @click="confirmDelete(reg)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -98,8 +106,8 @@
       </div>
     </div>
 
-    <!-- Modal Drawer -->
-    <BaseModal
+    <!-- Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       :title="isEditing ? 'Edit POS Terminal' : 'Add New POS Terminal'"
       size="md"
@@ -212,7 +220,17 @@
           </BaseButton>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
+    <!-- Confirm Deletion Dialog -->
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Deactivate POS Terminal"
+      :message="`Are you sure you want to deactivate ${itemToDelete?.name} (${itemToDelete?.code})? Open shifts should be closed first.`"
+      confirm-text="Deactivate Terminal"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -222,10 +240,11 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
-  layout: 'settings',
+  layout: 'default',
 })
 
 const api = useApi()
@@ -238,6 +257,33 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedRegId = ref('')
 const feedbackMsg = ref('')
+
+const showDeleteDialog = ref(false)
+const itemToDelete = ref<any>(null)
+const isDeleting = ref(false)
+
+function confirmDelete(reg: any) {
+  itemToDelete.value = reg
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!itemToDelete.value) return
+  isDeleting.value = true
+  try {
+    const res = await api.delete(`/settings/registers/${itemToDelete.value.id}`)
+    if (res.success) {
+      feedbackMsg.value = `Terminal ${itemToDelete.value.name} deactivated successfully`
+      showDeleteDialog.value = false
+      itemToDelete.value = null
+      await fetchRegisters()
+    }
+  } catch (err: any) {
+    console.error('Failed to deactivate register', err)
+  } finally {
+    isDeleting.value = false
+  }
+}
 
 const modalForm = reactive({
   name: '',

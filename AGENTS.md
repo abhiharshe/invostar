@@ -134,7 +134,7 @@ Detailed documentation is maintained in the `docs/` directory:
 - [docs/19_INTERNAL_CHAT_AND_TICKETS.md](docs/19_INTERNAL_CHAT_AND_TICKETS.md): Real-time team messaging, transaction threads, and support ticketing.
 - [docs/20_TESTING.md](docs/20_TESTING.md): Testing strategy, coverage standards, and CI pipelines.
 - [docs/21_DEVELOPMENT_AND_DEPLOYMENT.md](docs/21_DEVELOPMENT_AND_DEPLOYMENT.md): Local development runbook, Docker Compose environment, production deployment, and Makefile.
-
+- [PROJECT_STATE.md]: The current project state & status, bugs, missing features, new requrirements, in-complete and complete tasks etc
 ---
 
 ## 7. AI Skills Available in this Project

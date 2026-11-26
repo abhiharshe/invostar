@@ -134,6 +134,7 @@
             <select
               v-model="statusFilter"
               class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-hidden"
+              @change="fetchTickets"
             >
               <option value="all">All Statuses</option>
               <option value="new">New</option>
@@ -142,6 +143,10 @@
               <option value="resolved">Resolved</option>
               <option value="closed">Closed</option>
             </select>
+            <BaseButton variant="secondary" size="sm" :loading="isLoadingTickets" @click="fetchTickets">
+              <i class="ri-refresh-line mr-1" />
+              Refresh
+            </BaseButton>
           </div>
         </div>
 
@@ -310,7 +315,7 @@
             class="flex-1"
             @keyup.enter="sendChatMessage"
           />
-          <BaseButton variant="primary" size="sm" @click="sendChatMessage">
+          <BaseButton variant="primary" size="sm" :loading="isSendingMessage" @click="sendChatMessage">
             <i class="ri-send-plane-fill mr-2" />
             Send
           </BaseButton>
@@ -353,6 +358,7 @@
           <span class="text-xs font-medium text-neutral-600 dark:text-neutral-400">Update Status:</span>
           <select
             v-model="activeTicket.status"
+            :disabled="isUpdatingStatus"
             class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:border-primary focus:outline-hidden"
             @change="updateStatus"
           >
@@ -428,7 +434,7 @@
             />
 
             <div class="flex justify-end">
-              <BaseButton variant="primary" size="sm" @click="postTicketComment">
+              <BaseButton variant="primary" size="sm" :loading="isPostingComment" @click="postTicketComment">
                 <i class="ri-chat-forward-line mr-2" />
                 Post {{ commentIsInternal ? 'Internal Note' : 'Reply' }}
               </BaseButton>
@@ -512,7 +518,7 @@
           <BaseButton variant="secondary" size="sm" @click="showCreateModal = false">
             Cancel
           </BaseButton>
-          <BaseButton variant="primary" size="sm" @click="submitNewTicket">
+          <BaseButton variant="primary" size="sm" :loading="isSubmittingTicket" @click="submitNewTicket">
             Create Ticket
           </BaseButton>
         </div>
@@ -522,7 +528,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+
+const api = useApi()
 
 const activeView = ref<'tickets' | 'chat'>('tickets')
 const statusFilter = ref('all')
@@ -532,6 +540,15 @@ const showCreateModal = ref(false)
 const commentIsInternal = ref(false)
 const newCommentText = ref('')
 const chatInput = ref('')
+
+const isLoadingTickets = ref(false)
+const isLoadingTicketDetails = ref(false)
+const isUpdatingStatus = ref(false)
+const isPostingComment = ref(false)
+const isSubmittingTicket = ref(false)
+const isLoadingChannels = ref(false)
+const isLoadingMessages = ref(false)
+const isSendingMessage = ref(false)
 
 interface Ticket {
   id: string
@@ -546,6 +563,7 @@ interface Ticket {
   assigned_to: string
   sla_due_at: string
   created_at: string
+  comments_count?: number
 }
 
 interface Comment {
@@ -587,6 +605,7 @@ const tickets = ref<Ticket[]>([
     assigned_to: 'Alex Rivera (Store IT)',
     sla_due_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
     created_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    comments_count: 2,
   },
   {
     id: '81000000-0000-0000-0000-000000000002',
@@ -601,6 +620,7 @@ const tickets = ref<Ticket[]>([
     assigned_to: 'Elena Rostova (Accountant)',
     sla_due_at: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
     created_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    comments_count: 1,
   },
 ])
 
@@ -689,9 +709,48 @@ const newTicketForm = ref({
   priority: 'urgent',
 })
 
-const openTicketDrawer = (t: Ticket) => {
-  activeTicket.value = t
+const fetchTickets = async () => {
+  isLoadingTickets.value = true
+  try {
+    const query = statusFilter.value !== 'all' ? `?status=${statusFilter.value}` : ''
+    const res = await api.get<Ticket[]>(`/support/tickets${query}`)
+    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+      tickets.value = res.data
+    }
+  } catch (err) {
+    console.error('Failed to fetch support tickets', err)
+  } finally {
+    isLoadingTickets.value = false
+  }
+}
+
+watch(statusFilter, () => {
+  fetchTickets()
+})
+
+const openTicketDrawer = async (t: Ticket) => {
+  activeTicket.value = { ...t }
   showTicketDrawer.value = true
+  isLoadingTicketDetails.value = true
+  try {
+    const res = await api.get<{ ticket: Ticket; comments: Comment[] }>(`/support/tickets/${t.id}`)
+    if (res.success && res.data) {
+      if (res.data.ticket) {
+        activeTicket.value = res.data.ticket
+        const idx = tickets.value.findIndex(item => item.id === t.id)
+        if (idx !== -1) {
+          tickets.value[idx] = res.data.ticket
+        }
+      }
+      if (Array.isArray(res.data.comments)) {
+        commentsMap.value[t.id] = res.data.comments
+      }
+    }
+  } catch (err) {
+    console.error('Failed to fetch ticket details', err)
+  } finally {
+    isLoadingTicketDetails.value = false
+  }
 }
 
 const openNewTicketModal = () => {
@@ -704,68 +763,188 @@ const openNewTicketModal = () => {
   showCreateModal.value = true
 }
 
-const submitNewTicket = () => {
-  if (!newTicketForm.value.title) return
-  const created: Ticket = {
-    id: Math.random().toString(),
-    ticket_number: `TCK-20261018-00${tickets.value.length + 1}`,
-    title: newTicketForm.value.title,
-    description: newTicketForm.value.description,
-    category: newTicketForm.value.category,
-    source: 'internal_staff',
-    priority: newTicketForm.value.priority,
-    status: 'new',
-    reporter_name: 'Current User',
-    assigned_to: 'Unassigned',
-    sla_due_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-    created_at: new Date().toISOString(),
+const submitNewTicket = async () => {
+  if (!newTicketForm.value.title.trim()) return
+  isSubmittingTicket.value = true
+  try {
+    const payload = {
+      title: newTicketForm.value.title.trim(),
+      description: newTicketForm.value.description.trim(),
+      category: newTicketForm.value.category,
+      priority: newTicketForm.value.priority,
+      source: 'internal_staff',
+      reporter_name: 'Store Staff',
+    }
+    const res = await api.post<Ticket>('/support/tickets', payload)
+    if (res.success && res.data) {
+      tickets.value.unshift(res.data)
+      showCreateModal.value = false
+    } else {
+      const created: Ticket = {
+        id: Math.random().toString(),
+        ticket_number: `TCK-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-00${tickets.value.length + 1}`,
+        title: newTicketForm.value.title,
+        description: newTicketForm.value.description,
+        category: newTicketForm.value.category,
+        source: 'internal_staff',
+        priority: newTicketForm.value.priority,
+        status: 'new',
+        reporter_name: 'Store Staff',
+        assigned_to: 'Unassigned',
+        sla_due_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        created_at: new Date().toISOString(),
+        comments_count: 0,
+      }
+      tickets.value.unshift(created)
+      showCreateModal.value = false
+    }
+  } catch (err) {
+    console.error('Failed to submit new ticket', err)
+  } finally {
+    isSubmittingTicket.value = false
   }
-  tickets.value.unshift(created)
-  showCreateModal.value = false
 }
 
-const updateStatus = () => {
-  // Triggers status update
+const updateStatus = async () => {
+  if (!activeTicket.value) return
+  isUpdatingStatus.value = true
+  try {
+    const res = await api.patch<any>(`/support/tickets/${activeTicket.value.id}/status`, {
+      status: activeTicket.value.status,
+    })
+    if (res.success) {
+      const idx = tickets.value.findIndex(item => item.id === activeTicket.value!.id)
+      if (idx !== -1) {
+        tickets.value[idx].status = activeTicket.value.status
+      }
+    }
+  } catch (err) {
+    console.error('Failed to update ticket status', err)
+  } finally {
+    isUpdatingStatus.value = false
+  }
 }
 
-const postTicketComment = () => {
-  if (!newCommentText.value || !activeTicket.value) return
-  const comment: Comment = {
-    id: Math.random().toString(),
-    ticket_id: activeTicket.value.id,
-    author_name: 'Current User',
-    comment_text: newCommentText.value,
-    is_internal_note: commentIsInternal.value,
-    created_at: new Date().toISOString(),
+const postTicketComment = async () => {
+  if (!newCommentText.value.trim() || !activeTicket.value) return
+  isPostingComment.value = true
+  const text = newCommentText.value.trim()
+  const isInternal = commentIsInternal.value
+  try {
+    const payload = {
+      author_name: 'Store Staff',
+      comment_text: text,
+      is_internal_note: isInternal,
+    }
+    const res = await api.post<Comment>(`/support/tickets/${activeTicket.value.id}/comments`, payload)
+    if (res.success && res.data) {
+      if (!commentsMap.value[activeTicket.value.id]) {
+        commentsMap.value[activeTicket.value.id] = []
+      }
+      commentsMap.value[activeTicket.value.id].push(res.data)
+      newCommentText.value = ''
+      commentIsInternal.value = false
+      const idx = tickets.value.findIndex(item => item.id === activeTicket.value!.id)
+      if (idx !== -1 && tickets.value[idx].comments_count !== undefined) {
+        tickets.value[idx].comments_count!++
+      }
+    } else {
+      const comment: Comment = {
+        id: Math.random().toString(),
+        ticket_id: activeTicket.value.id,
+        author_name: 'Store Staff',
+        comment_text: text,
+        is_internal_note: isInternal,
+        created_at: new Date().toISOString(),
+      }
+      if (!commentsMap.value[activeTicket.value.id]) {
+        commentsMap.value[activeTicket.value.id] = []
+      }
+      commentsMap.value[activeTicket.value.id].push(comment)
+      newCommentText.value = ''
+      commentIsInternal.value = false
+    }
+  } catch (err) {
+    console.error('Failed to post comment', err)
+  } finally {
+    isPostingComment.value = false
   }
-  if (!commentsMap.value[activeTicket.value.id]) {
-    commentsMap.value[activeTicket.value.id] = []
+}
+
+const fetchChannels = async () => {
+  isLoadingChannels.value = true
+  try {
+    const res = await api.get<Channel[]>('/support/channels')
+    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+      channels.value = res.data
+      if (!selectedChannel.value || !channels.value.find(c => c.id === selectedChannel.value?.id)) {
+        selectedChannel.value = channels.value[0]
+      }
+    }
+  } catch (err) {
+    console.error('Failed to fetch channels', err)
+  } finally {
+    isLoadingChannels.value = false
   }
-  commentsMap.value[activeTicket.value.id].push(comment)
-  newCommentText.value = ''
-  commentIsInternal.value = false
+}
+
+const fetchChannelMessages = async (channelId: string) => {
+  isLoadingMessages.value = true
+  try {
+    const res = await api.get<Message[]>(`/support/channels/${channelId}/messages`)
+    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+      messagesMap.value[channelId] = res.data
+    }
+  } catch (err) {
+    console.error('Failed to fetch channel messages', err)
+  } finally {
+    isLoadingMessages.value = false
+  }
 }
 
 const selectChannel = (c: Channel) => {
   selectedChannel.value = c
   c.unread_count = 0
+  fetchChannelMessages(c.id)
 }
 
-const sendChatMessage = () => {
-  if (!chatInput.value || !selectedChannel.value) return
-  const msg: Message = {
-    id: Math.random().toString(),
-    channel_id: selectedChannel.value.id,
-    sender_name: 'Current User',
-    sender_role: 'Cashier / Staff',
-    message_text: chatInput.value,
-    created_at: new Date().toISOString(),
+const sendChatMessage = async () => {
+  if (!chatInput.value.trim() || !selectedChannel.value) return
+  isSendingMessage.value = true
+  const text = chatInput.value.trim()
+  try {
+    const payload = {
+      message_text: text,
+      sender_name: 'Store Staff',
+      sender_role: 'Cashier / Staff',
+    }
+    const res = await api.post<Message>(`/support/channels/${selectedChannel.value.id}/messages`, payload)
+    if (res.success && res.data) {
+      if (!messagesMap.value[selectedChannel.value.id]) {
+        messagesMap.value[selectedChannel.value.id] = []
+      }
+      messagesMap.value[selectedChannel.value.id].push(res.data)
+      chatInput.value = ''
+    } else {
+      const msg: Message = {
+        id: Math.random().toString(),
+        channel_id: selectedChannel.value.id,
+        sender_name: 'Store Staff',
+        sender_role: 'Cashier / Staff',
+        message_text: text,
+        created_at: new Date().toISOString(),
+      }
+      if (!messagesMap.value[selectedChannel.value.id]) {
+        messagesMap.value[selectedChannel.value.id] = []
+      }
+      messagesMap.value[selectedChannel.value.id].push(msg)
+      chatInput.value = ''
+    }
+  } catch (err) {
+    console.error('Failed to send chat message', err)
+  } finally {
+    isSendingMessage.value = false
   }
-  if (!messagesMap.value[selectedChannel.value.id]) {
-    messagesMap.value[selectedChannel.value.id] = []
-  }
-  messagesMap.value[selectedChannel.value.id].push(msg)
-  chatInput.value = ''
 }
 
 const isOverdue = (dueIso: string) => {
@@ -776,5 +955,14 @@ const formatTime = (iso: string) => {
   const d = new Date(iso)
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
+
+onMounted(() => {
+  fetchTickets()
+  fetchChannels().then(() => {
+    if (selectedChannel.value) {
+      fetchChannelMessages(selectedChannel.value.id)
+    }
+  })
+})
 </script>
 

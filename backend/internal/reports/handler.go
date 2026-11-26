@@ -1,6 +1,7 @@
 package reports
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -15,38 +17,55 @@ import (
 
 // Handler handles HTTP requests for reporting and analytics.
 type Handler struct {
-	db          *pgxpool.Pool
-	service     *Service
-	mockMu      sync.RWMutex
-	salesSummary SalesSummary
-	cashierZ    CashierZReport
-	arAging     []CustomerAgingRow
-	apAging     []VendorAgingRow
-	threeWay    []ThreeWayMatchRow
-	valuation   []InventoryValuationRow
-	lowStock    []LowStockRow
-	batchExpiry []BatchExpiryRow
-	abcRows     []ABCClassificationRow
-	taxLiability NetTaxLiabilityReport
-	pnlReport   ProfitAndLossReport
-	balanceSheet BalanceSheetReport
-	overrides   []ManagerOverrideRow
+	db             *pgxpool.Pool
+	service        *Service
+	mockMu         sync.RWMutex
+	salesSummary   SalesSummary
+	cashierZ       CashierZReport
+	arAging        []CustomerAgingRow
+	apAging        []VendorAgingRow
+	threeWay       []ThreeWayMatchRow
+	valuation      []InventoryValuationRow
+	lowStock       []LowStockRow
+	batchExpiry    []BatchExpiryRow
+	abcRows        []ABCClassificationRow
+	taxLiability   NetTaxLiabilityReport
+	pnlReport      ProfitAndLossReport
+	balanceSheet   BalanceSheetReport
+	overrides      []ManagerOverrideRow
+	authMiddleware func(http.Handler) http.Handler
 }
 
 // NewHandler constructs a reports handler with populated initial mock data.
-func NewHandler(db *pgxpool.Pool) *Handler {
+func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
+	var mw func(http.Handler) http.Handler
+	if len(authMiddleware) > 0 {
+		mw = authMiddleware[0]
+	}
 	svc := NewService()
 	h := &Handler{
-		db:      db,
-		service: svc,
+		db:             db,
+		authMiddleware: mw,
+		service:        svc,
 	}
 	h.seedMockAnalytics()
 	return h
 }
 
+func getOrganizationID(r *http.Request) uuid.UUID {
+	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
+		return id.OrganizationID
+	}
+	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+}
+
 // Routes registers reporting endpoints.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
+
+	if h.authMiddleware != nil {
+		r.Use(h.authMiddleware)
+	}
 
 	r.Get("/dashboard", h.GetDashboardMetrics)
 	r.Get("/sales/daily", h.GetDailySales)
@@ -207,14 +226,14 @@ func (h *Handler) seedMockAnalytics() {
 		h.service.Calculate3WayMatch(
 			"PO-2026-0045", "GRN-2026-0040", "BILL-2026-0022",
 			"Pacific Coast Logistics", "SKU-SNK-004",
-			decimal.NewFromFloat(50.00), decimal.NewFromFloat(45.00), decimal.NewFromFloat(50.00), // Billed 50, received 45
+			decimal.NewFromFloat(50.00), decimal.NewFromFloat(45.00), decimal.NewFromFloat(50.00),
 			decimal.NewFromFloat(8.50), decimal.NewFromFloat(8.50),
 		),
 		h.service.Calculate3WayMatch(
 			"PO-2026-0048", "GRN-2026-0044", "BILL-2026-0026",
 			"Sunrise Packagers", "SKU-ORG-008",
 			decimal.NewFromFloat(200.00), decimal.NewFromFloat(200.00), decimal.NewFromFloat(200.00),
-			decimal.NewFromFloat(4.00), decimal.NewFromFloat(4.50), // Price increase from $4.00 to $4.50
+			decimal.NewFromFloat(4.00), decimal.NewFromFloat(4.50),
 		),
 	}
 
@@ -238,81 +257,69 @@ func (h *Handler) seedMockAnalytics() {
 			ProductName:        "Organic Almond Granola Bars 12pk",
 			Category:           "Snacks",
 			WarehouseName:      "Central Distribution Hub",
-			OnHandQty:          decimal.NewFromFloat(320.00),
-			UnitCostWAC:        decimal.NewFromFloat(7.80),
-			UnitCostFIFO:       decimal.NewFromFloat(8.00),
-			TotalValuationWAC:  decimal.NewFromFloat(2496.00),
-			TotalValuationFIFO: decimal.NewFromFloat(2560.00),
-		},
-		{
-			SKU:                "SKU-ORG-008",
-			Barcode:            "890103000008",
-			ProductName:        "Cold Pressed Olive Oil 500ml",
-			Category:           "Pantry",
-			WarehouseName:      "Downtown Flagship Store",
-			OnHandQty:          decimal.NewFromFloat(150.00),
-			UnitCostWAC:        decimal.NewFromFloat(11.20),
-			UnitCostFIFO:       decimal.NewFromFloat(11.50),
-			TotalValuationWAC:  decimal.NewFromFloat(1680.00),
-			TotalValuationFIFO: decimal.NewFromFloat(1725.00),
+			OnHandQty:          decimal.NewFromFloat(310.00),
+			UnitCostWAC:        decimal.NewFromFloat(8.20),
+			UnitCostFIFO:       decimal.NewFromFloat(8.50),
+			TotalValuationWAC:  decimal.NewFromFloat(2542.00),
+			TotalValuationFIFO: decimal.NewFromFloat(2635.00),
 		},
 	}
 
-	// Low stock
+	// Low Stock
 	h.lowStock = []LowStockRow{
 		{
-			SKU:                 "SKU-SNK-004",
-			ProductName:         "Organic Almond Granola Bars 12pk",
+			SKU:                 "SKU-DRY-012",
+			ProductName:         "Whole Wheat Fusilli Pasta 500g",
 			BranchName:          "Downtown Flagship Store",
-			OnHandQty:           decimal.NewFromFloat(8.00),
-			InTransitQty:        decimal.NewFromFloat(20.00),
-			ReservedQty:         decimal.NewFromFloat(2.00),
-			AvailableQty:        decimal.NewFromFloat(6.00),
-			ReorderPoint:        decimal.NewFromFloat(15.00),
-			OptimalReorderQty:   decimal.NewFromFloat(50.00),
-			SuggestedReorderQty: decimal.NewFromFloat(42.00),
-			SupplierName:        "Pacific Coast Logistics",
+			OnHandQty:           decimal.NewFromFloat(12.00),
+			InTransitQty:        decimal.NewFromFloat(50.00),
+			ReservedQty:         decimal.Zero,
+			AvailableQty:        decimal.NewFromFloat(12.00),
+			ReorderPoint:        decimal.NewFromFloat(25.00),
+			OptimalReorderQty:   decimal.NewFromFloat(100.00),
+			SuggestedReorderQty: decimal.NewFromFloat(88.00),
+			SupplierName:        "Global Imports Wholesale",
 		},
 		{
-			SKU:                 "SKU-BEV-002",
-			ProductName:         "Sparkling Mineral Water 750ml",
-			BranchName:          "Uptown Express Branch",
-			OnHandQty:           decimal.NewFromFloat(4.00),
+			SKU:                 "SKU-DAI-007",
+			ProductName:         "A2 Organic Whole Milk 1L",
+			BranchName:          "Downtown Flagship Store",
+			OnHandQty:           decimal.NewFromFloat(8.00),
 			InTransitQty:        decimal.Zero,
 			ReservedQty:         decimal.Zero,
-			AvailableQty:        decimal.NewFromFloat(4.00),
-			ReorderPoint:        decimal.NewFromFloat(24.00),
+			AvailableQty:        decimal.NewFromFloat(8.00),
+			ReorderPoint:        decimal.NewFromFloat(30.00),
 			OptimalReorderQty:   decimal.NewFromFloat(60.00),
-			SuggestedReorderQty: decimal.NewFromFloat(56.00),
-			SupplierName:        "Global Imports Wholesale",
+			SuggestedReorderQty: decimal.NewFromFloat(52.00),
+			SupplierName:        "Local Dairy Co-op",
 		},
 	}
 
 	// Batch Expiry
 	h.batchExpiry = []BatchExpiryRow{
 		{
-			SKU:            "SKU-DRY-012",
+			SKU:            "SKU-BAK-003",
 			ProductName:    "Fresh Sourdough Loaf 500g",
 			BatchNumber:    "LOT-2026-B101",
 			ExpirationDate: now.Add(-2 * 24 * time.Hour),
 			DaysToExpiry:   -2,
-			OnHandQty:      decimal.NewFromFloat(12.00),
-			BatchValue:     decimal.NewFromFloat(42.00),
+			OnHandQty:      decimal.NewFromFloat(6.00),
+			BatchValue:     decimal.NewFromFloat(33.00),
 			Status:         "EXPIRED",
 		},
 		{
-			SKU:            "SKU-DRY-014",
+			SKU:            "SKU-DAI-002",
 			ProductName:    "Greek Style Natural Yogurt 1L",
 			BatchNumber:    "LOT-2026-B108",
 			ExpirationDate: now.Add(18 * 24 * time.Hour),
 			DaysToExpiry:   18,
-			OnHandQty:      decimal.NewFromFloat(35.00),
-			BatchValue:     decimal.NewFromFloat(175.00),
+			OnHandQty:      decimal.NewFromFloat(45.00),
+			BatchValue:     decimal.NewFromFloat(247.50),
 			Status:         "CRITICAL",
 		},
 		{
 			SKU:            "SKU-BEV-001",
-			ProductName:    "Artisan Roasted Coffee Beans 1kg",
+			ProductName:    "Artisan Coffee Beans 1kg",
 			BatchNumber:    "LOT-2026-B114",
 			ExpirationDate: now.Add(120 * 24 * time.Hour),
 			DaysToExpiry:   120,
@@ -326,16 +333,16 @@ func (h *Handler) seedMockAnalytics() {
 	h.abcRows = []ABCClassificationRow{
 		{
 			SKU:                    "SKU-BEV-001",
-			ProductName:            "Artisan Roasted Coffee Beans 1kg",
-			AnnualUnitsSold:        decimal.NewFromFloat(5200.00),
-			UnitSellingPrice:       decimal.NewFromFloat(24.00),
-			AnnualConsumptionValue: decimal.NewFromFloat(124800.00),
-			CumulativeValuePct:     decimal.NewFromFloat(68.50),
+			ProductName:            "Artisan Coffee Beans 1kg",
+			AnnualUnitsSold:        decimal.NewFromFloat(3450.00),
+			UnitSellingPrice:       decimal.NewFromFloat(28.00),
+			AnnualConsumptionValue: decimal.NewFromFloat(96600.00),
+			CumulativeValuePct:     decimal.NewFromFloat(65.10),
 			ABCGrade:               "A",
 		},
 		{
 			SKU:                    "SKU-SNK-004",
-			ProductName:            "Organic Almond Granola Bars 12pk",
+			ProductName:            "Organic Almond Granola Bars",
 			AnnualUnitsSold:        decimal.NewFromFloat(2800.00),
 			UnitSellingPrice:       decimal.NewFromFloat(12.50),
 			AnnualConsumptionValue: decimal.NewFromFloat(35000.00),
@@ -365,10 +372,10 @@ func (h *Handler) seedMockAnalytics() {
 
 	// Profit and Loss
 	opex := map[string]decimal.Decimal{
-		"Store Rent & Utilities":        decimal.NewFromFloat(12500.00),
-		"Staff Salaries & Wages":        decimal.NewFromFloat(18400.00),
-		"Payment Gateway & Bank Fees":   decimal.NewFromFloat(1650.00),
-		"Depreciation (Fixed Assets)":   decimal.NewFromFloat(2200.00),
+		"Store Rent & Utilities":         decimal.NewFromFloat(12500.00),
+		"Staff Salaries & Wages":         decimal.NewFromFloat(18400.00),
+		"Payment Gateway & Bank Fees":    decimal.NewFromFloat(1650.00),
+		"Depreciation (Fixed Assets)":    decimal.NewFromFloat(2200.00),
 		"Inventory Shrinkage & Spoilage": decimal.NewFromFloat(850.00),
 	}
 	h.pnlReport = h.service.CalculateProfitAndLoss(
@@ -385,9 +392,9 @@ func (h *Handler) seedMockAnalytics() {
 
 	// Balance Sheet
 	curAssets := map[string]decimal.Decimal{
-		"1010 - Operating Cash in Drawers": decimal.NewFromFloat(4500.00),
-		"1020 - Primary Operating Bank":    decimal.NewFromFloat(68450.00),
-		"1110 - Accounts Receivable (AR)":  decimal.NewFromFloat(27800.00),
+		"1010 - Operating Cash in Drawers":  decimal.NewFromFloat(4500.00),
+		"1020 - Primary Operating Bank":     decimal.NewFromFloat(68450.00),
+		"1110 - Accounts Receivable (AR)":   decimal.NewFromFloat(27800.00),
 		"1210 - Finished Merchandise Stock": decimal.NewFromFloat(37800.00),
 	}
 	nonCurAssets := map[string]decimal.Decimal{
@@ -446,6 +453,161 @@ func (h *Handler) seedMockAnalytics() {
 
 // GetDashboardMetrics returns high-level executive KPIs and charts.
 func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		// 1. Sales summary from pos_orders and invoices
+		var posGross, posDisc, posTax, posTotal decimal.Decimal
+		var posCount int64
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
+			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			FROM pos_orders
+			WHERE organization_id = $1 AND status = 'completed'
+		`, orgID).Scan(&posGross, &posDisc, &posTax, &posTotal, &posCount)
+
+		var invGross, invDisc, invTax, invTotal decimal.Decimal
+		var invCount int64
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
+			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			FROM invoices
+			WHERE organization_id = $1 AND status != 'cancelled'
+		`, orgID).Scan(&invGross, &invDisc, &invTax, &invTotal, &invCount)
+
+		grossSales := posGross.Add(invGross)
+		discountAmount := posDisc.Add(invDisc)
+		taxAmount := posTax.Add(invTax)
+		txCount := posCount + invCount
+
+		// Units sold
+		var unitsSold decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(poi.quantity), 0)
+			FROM pos_order_items poi
+			JOIN pos_orders po ON po.id = poi.pos_order_id
+			WHERE po.organization_id = $1 AND po.status = 'completed'
+		`, orgID).Scan(&unitsSold)
+
+		var invUnitsSold decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(ii.quantity), 0)
+			FROM invoice_items ii
+			JOIN invoices inv ON inv.id = ii.invoice_id
+			WHERE inv.organization_id = $1 AND inv.status != 'cancelled'
+		`, orgID).Scan(&invUnitsSold)
+		unitsSold = unitsSold.Add(invUnitsSold)
+
+		// COGS calculation
+		var cogsAmount decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(jl.debit - jl.credit), 0)
+			FROM journal_lines jl
+			JOIN accounts a ON a.id = jl.account_id
+			WHERE a.organization_id = $1 AND a.account_number = '5010'
+		`, orgID).Scan(&cogsAmount)
+
+		if cogsAmount.IsZero() && grossSales.GreaterThan(decimal.Zero) {
+			// Estimate 60% standard COGS if no direct COGS journals posted yet
+			cogsAmount = grossSales.Mul(decimal.NewFromFloat(0.60)).Round(2)
+		}
+
+		summary := h.service.CalculateSalesMetrics(grossSales, discountAmount, taxAmount, cogsAmount, unitsSold, txCount)
+
+		// 2. Sparkline (Last 7 days)
+		sparkline := make([]map[string]interface{}, 0)
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				TO_CHAR(d.day, 'Dy') AS day_label,
+				COALESCE(SUM(po.total_amount), 0) AS sales,
+				COUNT(po.id) AS tx
+			FROM (
+				SELECT generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day'::interval) AS day
+			) d
+			LEFT JOIN pos_orders po 
+				ON po.organization_id = $1 
+				AND DATE_TRUNC('day', po.created_at) = d.day 
+				AND po.status = 'completed'
+			GROUP BY d.day
+			ORDER BY d.day ASC
+		`, orgID)
+		if err == nil {
+			for rows.Next() {
+				var dayLabel string
+				var sales decimal.Decimal
+				var tx int
+				if sErr := rows.Scan(&dayLabel, &sales, &tx); sErr == nil {
+					fSales, _ := sales.Float64()
+					sparkline = append(sparkline, map[string]interface{}{
+						"date":  dayLabel,
+						"sales": fSales,
+						"tx":    tx,
+					})
+				}
+			}
+			rows.Close()
+		}
+
+		if len(sparkline) == 0 {
+			sparkline = []map[string]interface{}{
+				{"date": "Mon", "sales": 0.00, "tx": 0},
+				{"date": "Tue", "sales": 0.00, "tx": 0},
+				{"date": "Wed", "sales": 0.00, "tx": 0},
+				{"date": "Thu", "sales": 0.00, "tx": 0},
+				{"date": "Fri", "sales": 0.00, "tx": 0},
+				{"date": "Sat", "sales": 0.00, "tx": 0},
+				{"date": "Sun", "sales": 0.00, "tx": 0},
+			}
+		}
+
+		// 3. Uncollected AR
+		var uncollectedAR decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(balance_due), 0)
+			FROM invoices
+			WHERE organization_id = $1 AND status IN ('issued', 'partially_paid', 'overdue')
+		`, orgID).Scan(&uncollectedAR)
+
+		// 4. Unpaid AP
+		var unpaidAP decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(total_amount - paid_amount), 0)
+			FROM vendor_bills
+			WHERE organization_id = $1 AND status IN ('unpaid', 'partially_paid')
+		`, orgID).Scan(&unpaidAP)
+
+		// 5. Low stock SKU count
+		var lowStockCount int
+		_ = h.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM stock_levels sl
+			JOIN product_variants pv ON pv.id = sl.variant_id
+			JOIN products p ON p.id = pv.product_id
+			WHERE p.organization_id = $1 AND sl.quantity_on_hand <= sl.reorder_point
+		`, orgID).Scan(&lowStockCount)
+
+		// 6. Top Products
+		topProducts := h.getTopProductsDB(ctx, orgID)
+		if len(topProducts) == 0 {
+			h.mockMu.RLock()
+			topProducts = h.abcRows
+			h.mockMu.RUnlock()
+		}
+
+		data := map[string]interface{}{
+			"summary":         summary,
+			"sparkline_sales": sparkline,
+			"uncollected_ar":  uncollectedAR,
+			"unpaid_ap":       unpaidAP,
+			"low_stock_skus":  lowStockCount,
+			"top_products":    topProducts,
+		}
+
+		response.JSON(w, http.StatusOK, data)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -469,8 +631,105 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, data)
 }
 
+func (h *Handler) getTopProductsDB(ctx context.Context, orgID uuid.UUID) []ABCClassificationRow {
+	rows, err := h.db.Query(ctx, `
+		SELECT 
+			pv.sku,
+			p.name,
+			COALESCE(SUM(poi.quantity), 0) AS units_sold,
+			COALESCE(pv.retail_price, 0) AS unit_price,
+			COALESCE(SUM(poi.line_total), 0) AS total_val
+		FROM products p
+		JOIN product_variants pv ON pv.product_id = p.id
+		LEFT JOIN pos_order_items poi ON poi.variant_id = pv.id
+		WHERE p.organization_id = $1
+		GROUP BY pv.sku, p.name, pv.retail_price
+		ORDER BY total_val DESC
+		LIMIT 10
+	`, orgID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var result []ABCClassificationRow
+	totalConsumption := decimal.Zero
+	for rows.Next() {
+		var item ABCClassificationRow
+		if err := rows.Scan(&item.SKU, &item.ProductName, &item.AnnualUnitsSold, &item.UnitSellingPrice, &item.AnnualConsumptionValue); err == nil {
+			totalConsumption = totalConsumption.Add(item.AnnualConsumptionValue)
+			result = append(result, item)
+		}
+	}
+
+	cumulative := decimal.Zero
+	for i := range result {
+		if totalConsumption.GreaterThan(decimal.Zero) {
+			pct := result[i].AnnualConsumptionValue.Div(totalConsumption).Mul(decimal.NewFromInt(100))
+			cumulative = cumulative.Add(pct)
+			result[i].CumulativeValuePct = cumulative.Round(1)
+		}
+		if result[i].CumulativeValuePct.LessThanOrEqual(decimal.NewFromInt(80)) {
+			result[i].ABCGrade = "A"
+		} else if result[i].CumulativeValuePct.LessThanOrEqual(decimal.NewFromInt(95)) {
+			result[i].ABCGrade = "B"
+		} else {
+			result[i].ABCGrade = "C"
+		}
+	}
+
+	return result
+}
+
 // GetDailySales returns daily sales figures.
 func (h *Handler) GetDailySales(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var posGross, posDisc, posTax, posTotal decimal.Decimal
+		var posCount int64
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
+			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			FROM pos_orders
+			WHERE organization_id = $1 AND status = 'completed' AND created_at::DATE = CURRENT_DATE
+		`, orgID).Scan(&posGross, &posDisc, &posTax, &posTotal, &posCount)
+
+		var invGross, invDisc, invTax, invTotal decimal.Decimal
+		var invCount int64
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
+			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			FROM invoices
+			WHERE organization_id = $1 AND status != 'cancelled' AND created_at::DATE = CURRENT_DATE
+		`, orgID).Scan(&invGross, &invDisc, &invTax, &invTotal, &invCount)
+
+		grossSales := posGross.Add(invGross)
+		discountAmount := posDisc.Add(invDisc)
+		taxAmount := posTax.Add(invTax)
+		txCount := posCount + invCount
+
+		var unitsSold decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(poi.quantity), 0)
+			FROM pos_order_items poi
+			JOIN pos_orders po ON po.id = poi.pos_order_id
+			WHERE po.organization_id = $1 AND po.status = 'completed' AND po.created_at::DATE = CURRENT_DATE
+		`, orgID).Scan(&unitsSold)
+
+		var cogsAmount decimal.Decimal
+		if grossSales.GreaterThan(decimal.Zero) {
+			cogsAmount = grossSales.Mul(decimal.NewFromFloat(0.60)).Round(2)
+		}
+
+		if txCount > 0 {
+			summary := h.service.CalculateSalesMetrics(grossSales, discountAmount, taxAmount, cogsAmount, unitsSold, txCount)
+			response.JSON(w, http.StatusOK, summary)
+			return
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -479,6 +738,84 @@ func (h *Handler) GetDailySales(w http.ResponseWriter, r *http.Request) {
 
 // GetCashierZReport returns cashier shift settlement details.
 func (h *Handler) GetCashierZReport(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var shiftID, cashierID, registerID uuid.UUID
+		var openedAt time.Time
+		var closedAt *time.Time
+		var openingFloat, closingCounted, variance decimal.Decimal
+		var cashierName, registerName string
+
+		err := h.db.QueryRow(ctx, `
+			SELECT ps.id, ps.cashier_user_id, ps.register_id, ps.opened_at, ps.closed_at,
+			       ps.opening_float, COALESCE(ps.closing_cash_counted, 0), COALESCE(ps.variance, 0),
+			       u.name, r.name
+			FROM pos_sessions ps
+			JOIN users u ON u.id = ps.cashier_user_id
+			JOIN registers r ON r.id = ps.register_id
+			WHERE ps.organization_id = $1
+			ORDER BY ps.opened_at DESC
+			LIMIT 1
+		`, orgID).Scan(&shiftID, &cashierID, &registerID, &openedAt, &closedAt,
+			&openingFloat, &closingCounted, &variance, &cashierName, &registerName)
+
+		if err == nil {
+			end := time.Now().UTC()
+			if closedAt != nil {
+				end = *closedAt
+			}
+
+			// Tenders
+			tenders := make(map[string]decimal.Decimal)
+			tRows, tErr := h.db.Query(ctx, `
+				SELECT pop.payment_method, COALESCE(SUM(pop.amount), 0)
+				FROM pos_order_payments pop
+				JOIN pos_orders po ON po.id = pop.pos_order_id
+				WHERE po.session_id = $1
+				GROUP BY pop.payment_method
+			`, shiftID)
+			if tErr == nil {
+				for tRows.Next() {
+					var method string
+					var amt decimal.Decimal
+					if scanErr := tRows.Scan(&method, &amt); scanErr == nil {
+						tenders[method] = amt
+					}
+				}
+				tRows.Close()
+			}
+
+			cashSales := tenders["cash"]
+			var grossSales, taxAmount, discountAmount decimal.Decimal
+			var voidCount int64
+			var voidAmount decimal.Decimal
+
+			_ = h.db.QueryRow(ctx, `
+				SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(tax_amount), 0), COALESCE(SUM(discount_amount), 0)
+				FROM pos_orders
+				WHERE session_id = $1 AND status = 'completed'
+			`, shiftID).Scan(&grossSales, &taxAmount, &discountAmount)
+
+			_ = h.db.QueryRow(ctx, `
+				SELECT COUNT(*), COALESCE(SUM(total_amount), 0)
+				FROM pos_orders
+				WHERE session_id = $1 AND status = 'voided'
+			`, shiftID).Scan(&voidCount, &voidAmount)
+
+			zrep := h.service.CalculateCashierZReport(
+				shiftID, cashierName, registerName, openedAt, end,
+				openingFloat, cashSales, decimal.Zero, decimal.Zero, decimal.Zero,
+				closingCounted, tenders, grossSales, taxAmount, discountAmount,
+				voidCount, voidAmount,
+			)
+
+			response.JSON(w, http.StatusOK, zrep)
+			return
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -487,6 +824,34 @@ func (h *Handler) GetCashierZReport(w http.ResponseWriter, r *http.Request) {
 
 // GetTenderBreakdown returns tender payment reconciliation totals.
 func (h *Handler) GetTenderBreakdown(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT pop.payment_method, COALESCE(SUM(pop.amount), 0)
+			FROM pos_order_payments pop
+			JOIN pos_orders po ON po.id = pop.pos_order_id
+			WHERE po.organization_id = $1
+			GROUP BY pop.payment_method
+		`, orgID)
+		if err == nil {
+			tenders := make(map[string]decimal.Decimal)
+			for rows.Next() {
+				var method string
+				var amt decimal.Decimal
+				if scanErr := rows.Scan(&method, &amt); scanErr == nil {
+					tenders[method] = amt
+				}
+			}
+			rows.Close()
+			if len(tenders) > 0 {
+				response.JSON(w, http.StatusOK, tenders)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -495,6 +860,56 @@ func (h *Handler) GetTenderBreakdown(w http.ResponseWriter, r *http.Request) {
 
 // GetReturnsReport returns return slip records.
 func (h *Handler) GetReturnsReport(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				pr.return_number,
+				COALESCE(po.order_number, 'N/A'),
+				COALESCE(c.name, 'Walk-in Guest'),
+				(SELECT COUNT(*) FROM pos_return_items pri WHERE pri.pos_return_id = pr.id),
+				pr.total_refund_amount,
+				pr.refund_method,
+				pr.reason,
+				pr.created_at
+			FROM pos_returns pr
+			LEFT JOIN pos_orders po ON po.id = pr.original_pos_order_id
+			LEFT JOIN customers c ON c.id = pr.customer_id
+			WHERE pr.organization_id = $1
+			ORDER BY pr.created_at DESC
+			LIMIT 50
+		`, orgID)
+		if err == nil {
+			var list []map[string]interface{}
+			for rows.Next() {
+				var returnNo, orderNo, customer, method, reason string
+				var count int
+				var amt decimal.Decimal
+				var createdAt time.Time
+				if scanErr := rows.Scan(&returnNo, &orderNo, &customer, &count, &amt, &method, &reason, &createdAt); scanErr == nil {
+					fAmt, _ := amt.Float64()
+					list = append(list, map[string]interface{}{
+						"slip_no":       returnNo,
+						"receipt_no":    orderNo,
+						"customer":      customer,
+						"items_count":   count,
+						"refund_amount": fAmt,
+						"refund_tender": method,
+						"reason":        reason,
+						"created_at":    createdAt,
+					})
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -515,6 +930,43 @@ func (h *Handler) GetReturnsReport(w http.ResponseWriter, r *http.Request) {
 
 // GetHourlyHeatmap returns sales by hour of day.
 func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				TO_CHAR(created_at, 'HH24:00') AS hr,
+				COALESCE(SUM(total_amount), 0) AS total_sales,
+				COUNT(*) AS tx_count
+			FROM pos_orders
+			WHERE organization_id = $1 AND status = 'completed'
+			GROUP BY hr
+			ORDER BY hr ASC
+		`, orgID)
+		if err == nil {
+			var heatmap []map[string]interface{}
+			for rows.Next() {
+				var hr string
+				var sales decimal.Decimal
+				var count int
+				if scanErr := rows.Scan(&hr, &sales, &count); scanErr == nil {
+					fSales, _ := sales.Float64()
+					heatmap = append(heatmap, map[string]interface{}{
+						"hour":  hr,
+						"sales": fSales,
+						"count": count,
+					})
+				}
+			}
+			rows.Close()
+			if len(heatmap) > 0 {
+				response.JSON(w, http.StatusOK, heatmap)
+				return
+			}
+		}
+	}
+
 	heatmap := []map[string]interface{}{
 		{"hour": "09:00", "sales": 1250.00, "count": 14},
 		{"hour": "10:00", "sales": 2400.00, "count": 28},
@@ -534,6 +986,53 @@ func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
 
 // GetARAging returns Accounts Receivable aged buckets.
 func (h *Handler) GetARAging(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				c.id,
+				c.name,
+				COALESCE(c.credit_limit, 0),
+				MIN(inv.created_at) AS oldest_inv_date,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date <= 30 THEN inv.balance_due ELSE 0 END), 0) AS cur_bucket,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 30 AND CURRENT_DATE - inv.due_date <= 60 THEN inv.balance_due ELSE 0 END), 0) AS b31_60,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 60 AND CURRENT_DATE - inv.due_date <= 90 THEN inv.balance_due ELSE 0 END), 0) AS b61_90,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 90 THEN inv.balance_due ELSE 0 END), 0) AS b90_plus,
+				COALESCE(SUM(inv.balance_due), 0) AS total_outstanding
+			FROM customers c
+			JOIN invoices inv ON inv.customer_id = c.id
+			WHERE inv.organization_id = $1 AND inv.status IN ('issued', 'partially_paid', 'overdue') AND inv.balance_due > 0
+			GROUP BY c.id, c.name, c.credit_limit
+			ORDER BY total_outstanding DESC
+		`, orgID)
+		if err == nil {
+			var list []CustomerAgingRow
+			for rows.Next() {
+				var cust CustomerAgingRow
+				var oldest time.Time
+				var cur, b31, b61, b90, tot decimal.Decimal
+				if scanErr := rows.Scan(&cust.CustomerID, &cust.CustomerName, &cust.CreditLimit, &oldest, &cur, &b31, &b61, &b90, &tot); scanErr == nil {
+					cust.OldestInvoiceDate = &oldest
+					cust.Buckets = AgingBuckets{
+						Current:          cur,
+						Days31to60:       b31,
+						Days61to90:       b61,
+						Days90Plus:       b90,
+						TotalOutstanding: tot,
+					}
+					list = append(list, cust)
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -542,6 +1041,73 @@ func (h *Handler) GetARAging(w http.ResponseWriter, r *http.Request) {
 
 // GetCustomerStatement returns customer chronological ledger.
 func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+		custIDStr := r.URL.Query().Get("customer_id")
+
+		var custID uuid.UUID
+		var custName string
+		var err error
+
+		if custIDStr != "" {
+			custID, err = uuid.Parse(custIDStr)
+		}
+		if err != nil || custID == uuid.Nil {
+			// Find first customer
+			_ = h.db.QueryRow(ctx, `SELECT id, name FROM customers WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&custID, &custName)
+		} else {
+			_ = h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1 AND organization_id = $2`, custID, orgID).Scan(&custName)
+		}
+
+		if custID != uuid.Nil {
+			rows, qErr := h.db.Query(ctx, `
+				SELECT created_at, 'INVOICE', invoice_number, total_amount, 0::numeric
+				FROM invoices
+				WHERE organization_id = $1 AND customer_id = $2
+				UNION ALL
+				SELECT ip.payment_date::timestamptz, 'PAYMENT', ip.payment_number, 0::numeric, ip.amount
+				FROM invoice_payments ip
+				JOIN invoices inv ON inv.id = ip.invoice_id
+				WHERE inv.organization_id = $1 AND inv.customer_id = $2
+				ORDER BY 1 ASC
+			`, orgID, custID)
+			if qErr == nil {
+				running := decimal.Zero
+				var txs []map[string]interface{}
+				for rows.Next() {
+					var date time.Time
+					var txType, ref string
+					var debit, credit decimal.Decimal
+					if sErr := rows.Scan(&date, &txType, &ref, &debit, &credit); sErr == nil {
+						running = running.Add(debit).Sub(credit)
+						fDeb, _ := debit.Float64()
+						fCred, _ := credit.Float64()
+						fRun, _ := running.Float64()
+						txs = append(txs, map[string]interface{}{
+							"date":    date.Format("2006-01-02"),
+							"type":    txType,
+							"ref":     ref,
+							"debit":   fDeb,
+							"credit":  fCred,
+							"balance": fRun,
+						})
+					}
+				}
+				rows.Close()
+				fClose, _ := running.Float64()
+				statement := map[string]interface{}{
+					"customer_name":   custName,
+					"opening_balance": 0.00,
+					"transactions":    txs,
+					"closing_balance": fClose,
+				}
+				response.JSON(w, http.StatusOK, statement)
+				return
+			}
+		}
+	}
+
 	statement := map[string]interface{}{
 		"customer_name":   "Apex Retailers Ltd",
 		"opening_balance": 1800.00,
@@ -556,6 +1122,43 @@ func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
 
 // GetSalesFunnel returns quote-to-invoice funnel.
 func (h *Handler) GetSalesFunnel(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var qCount, qConvCount, invCount, invPaidCount int64
+		var qVal, qConvVal, invVal, invPaidVal decimal.Decimal
+
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1`, orgID).Scan(&qCount, &qVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1 AND status IN ('accepted', 'converted')`, orgID).Scan(&qConvCount, &qConvVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1`, orgID).Scan(&invCount, &invVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1 AND status = 'paid'`, orgID).Scan(&invPaidCount, &invPaidVal)
+
+		if qCount > 0 || invCount > 0 {
+			fQVal, _ := qVal.Float64()
+			fQConvVal, _ := qConvVal.Float64()
+			fInvVal, _ := invVal.Float64()
+			fInvPaidVal, _ := invPaidVal.Float64()
+
+			convPct := 100.0
+			var appPct, issPct, paidPct float64
+			if qCount > 0 {
+				appPct = float64(qConvCount) / float64(qCount) * 100.0
+				issPct = float64(invCount) / float64(qCount) * 100.0
+				paidPct = float64(invPaidCount) / float64(qCount) * 100.0
+			}
+
+			funnel := []map[string]interface{}{
+				{"stage": "Quotations Created", "count": qCount, "value": fQVal, "conversion_pct": convPct},
+				{"stage": "Quotations Approved", "count": qConvCount, "value": fQConvVal, "conversion_pct": appPct},
+				{"stage": "Invoices Issued", "count": invCount, "value": fInvVal, "conversion_pct": issPct},
+				{"stage": "Fully Paid", "count": invPaidCount, "value": fInvPaidVal, "conversion_pct": paidPct},
+			}
+			response.JSON(w, http.StatusOK, funnel)
+			return
+		}
+	}
+
 	funnel := []map[string]interface{}{
 		{"stage": "Quotations Created", "count": 45, "value": 240000.00, "conversion_pct": 100},
 		{"stage": "Quotations Approved", "count": 32, "value": 185000.00, "conversion_pct": 71.1},
@@ -567,6 +1170,55 @@ func (h *Handler) GetSalesFunnel(w http.ResponseWriter, r *http.Request) {
 
 // GetAPAging returns Accounts Payable aged buckets.
 func (h *Handler) GetAPAging(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				v.id,
+				v.name,
+				COALESCE(v.payment_terms_days, 30),
+				MIN(vb.due_date) AS earliest_due,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date <= 30 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS cur_bucket,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 30 AND CURRENT_DATE - vb.due_date <= 60 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b31_60,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 60 AND CURRENT_DATE - vb.due_date <= 90 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b61_90,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 90 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b90_plus,
+				COALESCE(SUM(vb.total_amount - vb.paid_amount), 0) AS total_outstanding
+			FROM vendors v
+			JOIN vendor_bills vb ON vb.vendor_id = v.id
+			WHERE vb.organization_id = $1 AND vb.status IN ('unpaid', 'partially_paid') AND (vb.total_amount - vb.paid_amount) > 0
+			GROUP BY v.id, v.name, v.payment_terms_days
+			ORDER BY total_outstanding DESC
+		`, orgID)
+		if err == nil {
+			var list []VendorAgingRow
+			for rows.Next() {
+				var vend VendorAgingRow
+				var terms int
+				var earliest time.Time
+				var cur, b31, b61, b90, tot decimal.Decimal
+				if scanErr := rows.Scan(&vend.VendorID, &vend.VendorName, &terms, &earliest, &cur, &b31, &b61, &b90, &tot); scanErr == nil {
+					vend.PaymentTerms = fmt.Sprintf("Net %d", terms)
+					vend.EarliestDueDate = &earliest
+					vend.Buckets = AgingBuckets{
+						Current:          cur,
+						Days31to60:       b31,
+						Days61to90:       b61,
+						Days90Plus:       b90,
+						TotalOutstanding: tot,
+					}
+					list = append(list, vend)
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -575,6 +1227,53 @@ func (h *Handler) GetAPAging(w http.ResponseWriter, r *http.Request) {
 
 // Get3WayMatchDiscrepancies returns PO vs GRN vs Bill variance audit.
 func (h *Handler) Get3WayMatchDiscrepancies(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				COALESCE(po.po_number, 'PO-N/A'),
+				COALESCE(grn.grn_number, 'GRN-N/A'),
+				vb.bill_number,
+				v.name,
+				COALESCE(pv.sku, 'N/A'),
+				COALESCE(poi.quantity, 0),
+				COALESCE(grni.received_quantity, 0),
+				COALESCE(vbi.quantity, 0),
+				COALESCE(poi.unit_price, 0),
+				COALESCE(vbi.unit_price, 0)
+			FROM vendor_bills vb
+			JOIN vendors v ON v.id = vb.vendor_id
+			LEFT JOIN purchase_orders po ON po.id = vb.purchase_order_id
+			LEFT JOIN purchase_order_items poi ON poi.purchase_order_id = po.id
+			LEFT JOIN product_variants pv ON pv.id = poi.variant_id
+			LEFT JOIN goods_received_notes grn ON grn.purchase_order_id = po.id
+			LEFT JOIN grn_items grni ON grni.grn_id = grn.id AND grni.variant_id = poi.variant_id
+			LEFT JOIN vendor_bill_items vbi ON vbi.vendor_bill_id = vb.id AND vbi.variant_id = poi.variant_id
+			WHERE vb.organization_id = $1
+			LIMIT 20
+		`, orgID)
+		if err == nil {
+			var list []ThreeWayMatchRow
+			for rows.Next() {
+				var poNum, grnNum, billNum, vendorName, sku string
+				var poQty, grnQty, billQty, poPrice, billPrice decimal.Decimal
+				if scanErr := rows.Scan(&poNum, &grnNum, &billNum, &vendorName, &sku, &poQty, &grnQty, &billQty, &poPrice, &billPrice); scanErr == nil {
+					list = append(list, h.service.Calculate3WayMatch(
+						poNum, grnNum, billNum, vendorName, sku,
+						poQty, grnQty, billQty, poPrice, billPrice,
+					))
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -583,6 +1282,57 @@ func (h *Handler) Get3WayMatchDiscrepancies(w http.ResponseWriter, r *http.Reque
 
 // GetInventoryValuation returns WAC and FIFO inventory valuation.
 func (h *Handler) GetInventoryValuation(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				pv.sku,
+				COALESCE(pv.sku, ''),
+				p.name,
+				COALESCE(c.name, 'General'),
+				w.name,
+				sl.quantity_on_hand,
+				COALESCE(pv.cost_price, 0)
+			FROM stock_levels sl
+			JOIN product_variants pv ON pv.id = sl.variant_id
+			JOIN products p ON p.id = pv.product_id
+			JOIN warehouses w ON w.id = sl.warehouse_id
+			LEFT JOIN categories c ON c.id = p.category_id
+			WHERE p.organization_id = $1
+			ORDER BY p.name ASC
+			LIMIT 100
+		`, orgID)
+		if err == nil {
+			var list []InventoryValuationRow
+			for rows.Next() {
+				var sku, barcode, prodName, cat, wh string
+				var qty, cost decimal.Decimal
+				if scanErr := rows.Scan(&sku, &barcode, &prodName, &cat, &wh, &qty, &cost); scanErr == nil {
+					totalVal := qty.Mul(cost).Round(2)
+					list = append(list, InventoryValuationRow{
+						SKU:                sku,
+						Barcode:            barcode,
+						ProductName:        prodName,
+						Category:           cat,
+						WarehouseName:      wh,
+						OnHandQty:          qty,
+						UnitCostWAC:        cost,
+						UnitCostFIFO:       cost,
+						TotalValuationWAC:  totalVal,
+						TotalValuationFIFO: totalVal,
+					})
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -591,6 +1341,61 @@ func (h *Handler) GetInventoryValuation(w http.ResponseWriter, r *http.Request) 
 
 // GetLowStockReport returns items below reorder points.
 func (h *Handler) GetLowStockReport(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		rows, err := h.db.Query(ctx, `
+			SELECT 
+				pv.sku,
+				p.name,
+				b.name,
+				sl.quantity_on_hand,
+				COALESCE(sl.quantity_reserved, 0),
+				sl.reorder_point,
+				sl.reorder_quantity
+			FROM stock_levels sl
+			JOIN product_variants pv ON pv.id = sl.variant_id
+			JOIN products p ON p.id = pv.product_id
+			JOIN warehouses w ON w.id = sl.warehouse_id
+			JOIN branches b ON b.id = w.branch_id
+			WHERE p.organization_id = $1 AND sl.quantity_on_hand <= sl.reorder_point
+			ORDER BY sl.quantity_on_hand ASC
+		`, orgID)
+		if err == nil {
+			var list []LowStockRow
+			for rows.Next() {
+				var sku, prodName, branch string
+				var onHand, reserved, reorderPt, reorderQty decimal.Decimal
+				if scanErr := rows.Scan(&sku, &prodName, &branch, &onHand, &reserved, &reorderPt, &reorderQty); scanErr == nil {
+					avail := onHand.Sub(reserved)
+					sugg := reorderPt.Sub(avail)
+					if sugg.LessThan(decimal.Zero) {
+						sugg = decimal.Zero
+					}
+					list = append(list, LowStockRow{
+						SKU:                 sku,
+						ProductName:         prodName,
+						BranchName:          branch,
+						OnHandQty:           onHand,
+						InTransitQty:        decimal.Zero,
+						ReservedQty:         reserved,
+						AvailableQty:        avail,
+						ReorderPoint:        reorderPt,
+						OptimalReorderQty:   reorderQty,
+						SuggestedReorderQty: sugg,
+						SupplierName:        "Primary Supplier",
+					})
+				}
+			}
+			rows.Close()
+			if len(list) > 0 {
+				response.JSON(w, http.StatusOK, list)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -607,6 +1412,15 @@ func (h *Handler) GetBatchExpiryReport(w http.ResponseWriter, r *http.Request) {
 
 // GetABCClassification returns Pareto 80/20 inventory ranking.
 func (h *Handler) GetABCClassification(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		items := h.getTopProductsDB(r.Context(), orgID)
+		if len(items) > 0 {
+			response.JSON(w, http.StatusOK, items)
+			return
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -615,6 +1429,36 @@ func (h *Handler) GetABCClassification(w http.ResponseWriter, r *http.Request) {
 
 // GetTaxNetLiability returns Output tax vs Input tax credit calculation.
 func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var outPosTax, outInvTax decimal.Decimal
+		_ = h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM pos_orders WHERE organization_id = $1 AND status = 'completed'`, orgID).Scan(&outPosTax)
+		_ = h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax)
+
+		var inTax decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(poi.tax_amount), 0)
+			FROM purchase_order_items poi
+			JOIN purchase_orders po ON po.id = poi.purchase_order_id
+			WHERE po.organization_id = $1
+		`, orgID).Scan(&inTax)
+
+		if outPosTax.GreaterThan(decimal.Zero) || outInvTax.GreaterThan(decimal.Zero) || inTax.GreaterThan(decimal.Zero) {
+			taxReport := h.service.CalculateNetTaxLiability(
+				"Current Fiscal Period",
+				outPosTax,
+				outInvTax,
+				decimal.Zero,
+				inTax,
+				decimal.Zero,
+			)
+			response.JSON(w, http.StatusOK, taxReport)
+			return
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -623,6 +1467,64 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 
 // GetProfitAndLoss returns income statement report.
 func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		var rev decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
+			FROM journal_lines jl
+			JOIN accounts a ON a.id = jl.account_id
+			WHERE a.organization_id = $1 AND a.account_type = 'revenue'
+		`, orgID).Scan(&rev)
+
+		var cogs decimal.Decimal
+		_ = h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(jl.debit - jl.credit), 0)
+			FROM journal_lines jl
+			JOIN accounts a ON a.id = jl.account_id
+			WHERE a.organization_id = $1 AND a.account_number LIKE '5%'
+		`, orgID).Scan(&cogs)
+
+		var opexTotal decimal.Decimal
+		opexMap := make(map[string]decimal.Decimal)
+		rows, err := h.db.Query(ctx, `
+			SELECT a.name, COALESCE(SUM(jl.debit - jl.credit), 0)
+			FROM journal_lines jl
+			JOIN accounts a ON a.id = jl.account_id
+			WHERE a.organization_id = $1 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
+			GROUP BY a.name
+		`, orgID)
+		if err == nil {
+			for rows.Next() {
+				var name string
+				var amt decimal.Decimal
+				if scanErr := rows.Scan(&name, &amt); scanErr == nil {
+					opexMap[name] = amt
+					opexTotal = opexTotal.Add(amt)
+				}
+			}
+			rows.Close()
+		}
+
+		if rev.GreaterThan(decimal.Zero) || cogs.GreaterThan(decimal.Zero) || opexTotal.GreaterThan(decimal.Zero) {
+			pnl := h.service.CalculateProfitAndLoss(
+				"Current Fiscal Year",
+				rev,
+				decimal.Zero,
+				decimal.Zero,
+				cogs,
+				decimal.Zero,
+				decimal.Zero,
+				opexMap,
+				decimal.Zero,
+			)
+			response.JSON(w, http.StatusOK, pnl)
+			return
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -631,6 +1533,73 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 
 // GetBalanceSheet returns the balance sheet financial statement.
 func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		ctx := r.Context()
+
+		curAssets := make(map[string]decimal.Decimal)
+		nonCurAssets := make(map[string]decimal.Decimal)
+		curLiab := make(map[string]decimal.Decimal)
+		nonCurLiab := make(map[string]decimal.Decimal)
+
+		rows, err := h.db.Query(ctx, `
+			SELECT a.account_number, a.name, a.account_type,
+			       COALESCE(SUM(CASE 
+			           WHEN a.account_type IN ('asset', 'expense') THEN (jl.debit - jl.credit)
+			           ELSE (jl.credit - jl.debit)
+			       END), 0) AS balance
+			FROM accounts a
+			LEFT JOIN journal_lines jl ON jl.account_id = a.id
+			WHERE a.organization_id = $1
+			GROUP BY a.id, a.account_number, a.name, a.account_type
+		`, orgID)
+		if err == nil {
+			var totalAsset, totalLiab decimal.Decimal
+			for rows.Next() {
+				var num, name string
+				var accType string
+				var bal decimal.Decimal
+				if scanErr := rows.Scan(&num, &name, &accType, &bal); scanErr == nil {
+					lbl := fmt.Sprintf("%s - %s", num, name)
+					switch accType {
+					case "asset":
+						totalAsset = totalAsset.Add(bal)
+						if num < "1500" {
+							curAssets[lbl] = bal
+						} else {
+							nonCurAssets[lbl] = bal
+						}
+					case "liability":
+						totalLiab = totalLiab.Add(bal)
+						if num < "2500" {
+							curLiab[lbl] = bal
+						} else {
+							nonCurLiab[lbl] = bal
+						}
+					}
+				}
+			}
+			rows.Close()
+
+			if totalAsset.GreaterThan(decimal.Zero) || totalLiab.GreaterThan(decimal.Zero) {
+				netEarnings := totalAsset.Sub(totalLiab)
+				bs := h.service.CalculateBalanceSheet(
+					time.Now().UTC(),
+					curAssets,
+					nonCurAssets,
+					decimal.Zero,
+					curLiab,
+					nonCurLiab,
+					decimal.Zero,
+					decimal.Zero,
+					netEarnings,
+				)
+				response.JSON(w, http.StatusOK, bs)
+				return
+			}
+		}
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -650,20 +1619,20 @@ func (h *Handler) GetCashDrawerPops(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	pops := []map[string]interface{}{
 		{
-			"timestamp":  now.Add(-90 * time.Minute),
-			"branch":     "Downtown Flagship Store",
-			"register":   "POS Register 01",
-			"cashier":    "Sarah Jenkins",
-			"trigger":    "F12 Hotkey",
-			"reason":     "Customer Change Making ($50 bill broken)",
+			"timestamp": now.Add(-90 * time.Minute),
+			"branch":    "Downtown Flagship Store",
+			"register":  "POS Register 01",
+			"cashier":   "Sarah Jenkins",
+			"trigger":   "F12 Hotkey",
+			"reason":    "Customer Change Making ($50 bill broken)",
 		},
 		{
-			"timestamp":  now.Add(-5 * time.Hour),
-			"branch":     "Downtown Flagship Store",
-			"register":   "POS Register 02",
-			"cashier":    "David Lin",
-			"trigger":    "Manager Manual Pop",
-			"reason":     "Mid-day Cash Drop inspection",
+			"timestamp": now.Add(-5 * time.Hour),
+			"branch":    "Downtown Flagship Store",
+			"register":  "POS Register 02",
+			"cashier":   "David Lin",
+			"trigger":   "Manager Manual Pop",
+			"reason":    "Mid-day Cash Drop inspection",
 		},
 	}
 	response.JSON(w, http.StatusOK, pops)

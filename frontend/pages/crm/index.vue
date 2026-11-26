@@ -248,6 +248,14 @@
                   >
                     <i class="ri-edit-line text-sm" />
                   </button>
+                  <button
+                    type="button"
+                    class="p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                    title="Deactivate Customer Account"
+                    @click="confirmDelete(cust)"
+                  >
+                    <i class="ri-delete-bin-line text-sm" />
+                  </button>
                 </div>
               </td>
             </tr>
@@ -630,23 +638,47 @@
             <i class="ri-file-list-3-line" />
             Go to Sales & Quotations
           </NuxtLink>
-          <BaseButton
-            variant="primary"
-            size="sm"
-            @click="openEditDrawer(selectedCustomer)"
-          >
-            <i class="ri-edit-line mr-2" />
-            Edit Profile
-          </BaseButton>
+          <div class="flex items-center gap-2">
+            <BaseButton
+              v-if="selectedCustomer"
+              variant="outline"
+              size="sm"
+              class="text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+              @click="confirmDelete(selectedCustomer)"
+            >
+              <i class="ri-delete-bin-line mr-1" />
+              Deactivate
+            </BaseButton>
+            <BaseButton
+              variant="primary"
+              size="sm"
+              @click="openEditDrawer(selectedCustomer)"
+            >
+              <i class="ri-edit-line mr-2" />
+              Edit Profile
+            </BaseButton>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- Confirm Deletion Dialog -->
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Deactivate Customer Account"
+      :message="`Are you sure you want to deactivate ${customerToDelete?.name}? Outstanding balances and billing history will remain archived.`"
+      confirm-text="Deactivate Customer"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 interface Customer {
   id: string
@@ -866,6 +898,33 @@ async function saveCustomer() {
     console.error('Failed to save customer', err)
   } finally {
     saving.value = false
+  }
+}
+
+const showDeleteDialog = ref(false)
+const customerToDelete = ref<Customer | null>(null)
+const isDeleting = ref(false)
+
+function confirmDelete(cust: Customer) {
+  customerToDelete.value = cust
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!customerToDelete.value) return
+  isDeleting.value = true
+  try {
+    const res = await api.delete(`/crm/customers/${customerToDelete.value.id}`)
+    if (res.success) {
+      showDeleteDialog.value = false
+      detailDrawerOpen.value = false
+      customerToDelete.value = null
+      await fetchCustomers()
+    }
+  } catch (err) {
+    console.error('Failed to deactivate customer', err)
+  } finally {
+    isDeleting.value = false
   }
 }
 
