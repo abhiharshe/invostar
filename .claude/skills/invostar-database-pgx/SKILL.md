@@ -46,7 +46,9 @@ const badQuery = `SELECT * FROM product_variants WHERE barcode = $1` // NEVER DO
 
 ## 3. Transaction Management & Atomic Rollbacks
 
-Multi-table operations (e.g. POS checkout creating order + decrementing stock + posting journal lines) must run inside a single atomic database transaction:
+Multi-table operations (e.g. POS checkout creating order + decrementing stock + posting journal lines) must run inside a single atomic database transaction.
+
+> **Illustrative only.** The repository objects below (`stockRepo`, `orderRepo`, `ledgerRepo`) do not exist; real handlers run SQL on `tx` directly inside `handler.go` (see `invostar-backend-module`). What matters is the shape: one `tx`, `defer tx.Rollback`, **every error checked** (existing handlers wrongly discard some with `_ =`), commit last. Never run a `tx.Exec` while a `tx.Query` `rows` cursor on that `tx` is still open: collect rows, close, then write.
 
 ```go
 func (s *POSService) CompleteCheckout(ctx context.Context, orgID uuid.UUID, req CheckoutRequest) error {

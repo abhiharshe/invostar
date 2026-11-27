@@ -1,0 +1,56 @@
+---
+name: invostar-testing
+description: >-
+  Testing runbook and rules for Invostar: Go unit and Postgres integration tests, Vitest
+  store/composable tests, Playwright E2E, and what "verified" means. Use when writing tests,
+  verifying a fix, or claiming a feature works.
+---
+
+# Invostar Testing & Verification Skill
+
+## 1. Commands (npm, not pnpm; the repo uses `package-lock.json`)
+
+```bash
+# Backend: everything, race detector (`make test-backend` = `go test -v -race ./...`)
+cd backend && go test -race ./...
+# One package / one test
+cd backend && go test -race ./internal/billing -run TestBillingPostgresIntegration -v
+
+# Frontend unit (Vitest) and E2E (Playwright)
+cd frontend && npm run test:unit
+cd frontend && npm run test:e2e            # needs the app running; see below
+```
+
+Infra: `make dev-infra` (Redis), PostgreSQL runs on the host, migrations `make migrate-up`, seeds `make seed`. Playwright's `baseURL` defaults to `http://localhost` (override with `PLAYWRIGHT_TEST_BASE_URL`, e.g. `http://localhost:3000`); it runs serially with 1 worker. E2E logs in as the seeded SuperAdmin from `02_essential_seed.sql`.
+
+## 2. Be honest about what a green run proves
+
+- **Postgres integration tests (`Test<Domain>PostgresIntegration`) skip silently** (`t.Skipf`) when `DATABASE_URL` is unset or the DB has no organization. A green `go test` can mean *nothing hit Postgres*. When you rely on one, run with `-v` and confirm it did not print `SKIP`; say so in your report.
+- They run against the **developer's live database** and look up an existing org; they do **not** roll back. Do not make a new integration test mutate data it cannot clean up, and never point `DATABASE_URL` at anything but a local dev DB. Preferred new pattern: begin a transaction, run, `defer tx.Rollback(ctx)`, or use unique names/ids and delete them at the end.
+- Handler tests with in-memory mocks assert map mutations only; they do **not** validate SQL, constraints or transactions. Do not claim a SQL change is tested because those pass.
+- Frontend "tests pass" does not mean the page works: for UI changes run the app and exercise the golden path (use the `run` skill) and the edge case, then report.
+
+## 3. Go rules
+
+1. **Table-driven tests** for all calculation code (tax, totals, UOM, promotions, depreciation, landed cost): happy path, zero/boundary (0 qty, 0% tax, 100% discount), and Half-Up rounding boundaries (`0.005 → 0.01`).
+2. **Decimals:** compare with `a.Equal(b)` (or `a.String()`), never `==` or `assert.Equal` on `decimal.Decimal`.
+3. **Every new/changed handler** gets: success, validation failure, **cross-tenant access returns 404/empty (never another org's row)**, and **permission denied (403)** cases. Build the request context with `authctx.WithIdentity(ctx, authctx.Identity{OrganizationID:…, Permissions:…})`.
+4. **Money flows** (checkout, invoice, payment, GRN, adjustment, return): assert Σdebit = Σcredit on the journal, stock quantity change, and that a mid-transaction failure leaves nothing partially written.
+5. Race detector stays on.
+
+## 4. Vitest rules
+
+- `setActivePinia(createPinia())` in `beforeEach`.
+- Barcode scanner simulation: dispatch `KeyboardEvent`s with ≤ 30 ms spacing then `Enter`; assert a slower burst is treated as typing.
+- Mock `navigator.usb` / `window.print` for receipt output; stub `useApi` rather than `$fetch`.
+- Existing suites: `tests/unit/posCart.spec.ts`, `auth.spec.ts`, `useBarcodeScanner.spec.ts`; IndexedDB queue is covered via the store tests.
+
+## 5. Playwright rules
+
+- Specs live in `frontend/tests/e2e/` (`auth`, `settings_rbac`, `crm_sales`, `inventory_sync`, `catalog_promotions`, `pos_checkout`). Reuse their `login` helper pattern.
+- Use unique suffixed names per run (`createCustomer(page, Date.now())`) so reruns don't collide.
+- Not yet covered (add when touching): sales invoicing/payments, procurement/GRN, accounting ledger, tax, reports, WhatsApp, support.
+
+## 6. Definition of done for a feature
+
+Unit tests for the logic + handler tests (incl. tenant and permission cases) + a Playwright path if UI changed + `go test -race ./...` and `npm run test:unit` green, with any `SKIP` called out + docs updated (`invostar-git-workflow`).

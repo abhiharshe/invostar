@@ -139,7 +139,7 @@ Detailed documentation is maintained in the `docs/` directory:
 
 ## 7. AI Skills Available in this Project
 
-Project-specific AI skills are housed in `.agents/skills/`:
+Project-specific AI skills are housed in `.claude/skills/` (real files, no symlinks):
 - `invostar-architecture`: Architectural guidelines for Go + Nuxt 3 Clean Architecture and microservices.
 - `invostar-frontend-ui`: Strict UI/UX, Remix-icons, Tailwind v4, spacing multiple-of-2, and component guardrails.
 - `invostar-pos-barcode`: High-Speed Web POS, scanner wedge listener, offline survivability, and ESC/POS thermal receipts.
@@ -147,3 +147,7 @@ Project-specific AI skills are housed in `.agents/skills/`:
 - `invostar-accounting-ledger`: Double-entry accounting principles, COA design, and automatic journal triggers.
 - `invostar-database-pgx`: PostgreSQL 16+ pgx/v5 repository patterns, tenant isolation, and row-level locking.
 - `invostar-testing`: Test execution runbook, test fixtures, and mock strategies for backend and frontend.
+- `invostar-backend-module`: Step-by-step recipe and known pitfalls for adding Go endpoints/domains.
+- `invostar-rbac`: Permission registry, backend/frontend enforcement, and current enforcement gaps.
+- `invostar-git-workflow`: Branching, Conventional Commits, docs synchronization, and agent git safety rules.
+- `karpathy-guidelines`: General behavior rules (state assumptions, simplicity, surgical changes, verifiable goals). See `CLAUDE.md` for precedence.
