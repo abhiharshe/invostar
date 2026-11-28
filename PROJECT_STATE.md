@@ -1,5 +1,19 @@
 # Project State & Implementation Specification
 
+## 0. Latest Update (2026-11-28, branch `fix/ledger-and-stock-integrity`)
+
+Verified by running the code (Go tests with `-race` against a scratch Postgres, Vitest, and Playwright against an isolated gateway + Nuxt stack). Commits on top of `feat/crm-sales`: skills/docs (`f7c5937`), single chart of accounts (`c6dc546`), atomic journal posting (`b7f098a`), POS persistence backend (`9e4b2c3`), POS frontend (`4ee6b45`).
+
+- **Chart of accounts is now one source of truth:** `backend/internal/accounting/chart.go` (`StandardChart`, `Acct*` constants). Onboarding seeds from it, `seeds/02_essential_seed.sql` mirrors it (parity test), migration `000008` aligns existing orgs. Previously onboarding and the seed disagreed (AR 1030 vs 1200, tax 2020 vs 2110, inventory 1200 vs 1300).
+- **Journal posting is atomic and checked:** `accounting.PostSaleTx` / `PostSettlementTx` (+ pure `BuildSaleLines` / `BuildSettlementLines`). Billing invoices, billing payments and POS checkout post inside their transaction; a missing account or unbalanced entry rolls the document back. Fixed: billing posted **unbalanced** entries whenever an invoice had a discount; POS/billing used to commit documents with no journal when an account was missing.
+- **POS persistence works end to end (online + offline sync):** the old `CreateOrder` could never have succeeded against Postgres (columns did not match the schema, cashier sessions were in-memory). Now: DB-backed shifts (`pos_sessions`, new `pos_safe_drops`, one open shift per register), orders/items/payments with the real schema, stock deduction with `FOR UPDATE` + `stock_ledger_entries`, `pos.prevent_negative_stock` honoured, composite explosion, idempotent `sync_id`, offline overdraft accepted and flagged in `pos_offline_sync_logs`. Migration `000009`.
+- **POS screen:** real shift open/close prompt, checkout failures shown instead of faked success, UUID `sync_id` per sale, sync keeps rejected orders. Tests: 10 new Go Postgres tests (POS), billing/accounting Postgres tests, 36 Vitest tests, 7/7 Playwright POS tests.
+- **Project skills** live in `.claude/skills/` (see `CLAUDE.md`).
+
+**Not applied / not done (see Priority 9):** migrations `000008` and `000009` are not applied to the shared dev DB `db_invostar`; that DB still holds orphaned journal entries from an older test.
+
+---
+
 ## 1. System Overview & Tech Stack
 - **Architecture:** Multi-tenant Monorepo consisting of a Go 1.26 microservices backend (with unified API Gateway routing) and a Nuxt 3 (Vue 3, TypeScript, Vite) frontend application. The infrastructure is orchestrated via Docker Compose with PostgreSQL 16+ and Redis 7+.
 - **Core Dependencies:**
@@ -37,8 +51,8 @@
 | **Inter-Warehouse Transfers** | Done / Done | Done / Done | Done / Done | N/A / N/A | E2E (Playwright) | Complete (Dispatch/Receive) |
 | **Stock Movement Ledger** | N/A / N/A | Done / Done | N/A / N/A | N/A / N/A | E2E (Playwright) | Complete (Read view) |
 | **Customer Directory (CRM)** | Done / Done | Done / Done | Done / Done | Done / Missing | E2E (Playwright) | Partial (Delete UI Missing) |
-| **Cashier Register Shift (POS)** | Done / Stub | Done / Stub | Done / Stub | N/A / N/A | Unit (Backend) | Stubbed (Pinia In-Memory Only) |
-| **POS Counter & Checkout** | Done / Stub | Done / Stub | N/A / N/A | N/A / N/A | Unit (Go POS) | Stubbed (Online orders not saved to DB) |
+| **Cashier Register Shift (POS)** | Done / Done | Done / Done | Done / Done | N/A / N/A | Go Postgres + Vitest + E2E | Complete online (Postgres-backed shifts, safe drops, variance on close). Open shift is not cached locally, so a page reload while offline cannot start a new offline sale |
+| **POS Counter & Checkout** | Done / Done | Done / Done | N/A / N/A | N/A / N/A | Go Postgres + Vitest + E2E | Complete (orders, items, payments, stock ledger, journal, idempotent offline sync). Open: order list / returns (8.2), per-tender accounts, COGS lines |
 | **Commercial Quotations** | Done / Done | Done / Done | Done / Done | Missing / Missing | Unit (Go CRM) | Partial |
 | **Proforma Invoices** | Done / Missing | Done / Missing | Done / Missing | Missing / Missing | Unit (Go CRM) | Backend Only |
 | **Commercial Tax Invoices** | Done / Stub | Done / Stub | Done / Stub | Missing / Missing | Unit & DB Int | Complete (PostgreSQL Invoices, Items, Payments) |
@@ -58,6 +72,8 @@
 ---
 
 ## 3. Detected Stubs, Incomplete Actions & Mocked Handlers
+
+> **Historical snapshot from the first analysis; not re-audited.** Priorities 1-4 in section 6 resolved most of it, and the POS items were rewritten on 2026-11-28 (see section 0). Trust section 6 and the code over this section.
 
 ### Missing Core Features Discovered During Testing
 - **Product Category Management:**
@@ -186,6 +202,8 @@
 
 ## 5. Test Suite Deficits
 
+> **Update 2026-11-28:** Vitest is installed and runs (36 tests). POS checkout/shift now have real coverage: Go tests against Postgres (throwaway org, cleaned up), and 7 Playwright tests (`pos_checkout.spec.ts`). Billing and accounting posting have Postgres tests. Older `Test<Domain>PostgresIntegration` tests still default to the dev DB and skip silently; the other deficits below remain.
+
 1. **Unit Testing Framework Deficit (Frontend):**
    - In `frontend/package.json`, `"test:unit": "echo 'Vitest unit tests ready'"`.
    - `vitest` is not installed in `devDependencies`. The unit tests written in `frontend/tests/unit/posCart.spec.ts` and `frontend/tests/unit/useBarcodeScanner.spec.ts` cannot be executed by any automated test runner.
@@ -269,12 +287,23 @@
 
 ### Priority 8: Core ERP Gaps, Security Enforcement & POS Completeness
 - [ ] **Task 8.1 (Backend RBAC Middleware Enforcement Across All Modules):** Apply `rbac.RequirePermission(...)` to all mutating and sensitive read routes in `billing`, `procurement`, `accounting`, `tax`, `reports`, `settings`, `pos`, `crm`, `whatsapp`, and `support` (matching `catalog`, `promotions`, and `inventory`) so permissions are enforced server-side, not just in the UI.
-- [ ] **Task 8.2 (POS Order History, Returns & Refunds Workflow):** Implement `GET /api/v1/pos/orders` (used by `pages/index.vue` and POS order lookup) and `POST /api/v1/pos/orders/{id}/return` in `backend/internal/pos/handler.go` persisting into `pos_returns` and `pos_return_items`, restocking inventory, and posting reversing journal entries. Build Return/Refund & Recent Receipts drawer in `frontend/pages/pos/index.vue`.
+- [ ] **Task 8.2 (POS Order History, Returns & Refunds Workflow)** *(2026-11-28: order create/get/sync are done and persisted; the list and returns/refunds remain)*: Implement `GET /api/v1/pos/orders` (used by `pages/index.vue` and POS order lookup) and `POST /api/v1/pos/orders/{id}/return` in `backend/internal/pos/handler.go` persisting into `pos_returns` and `pos_return_items`, restocking inventory, and posting reversing journal entries. Build Return/Refund & Recent Receipts drawer in `frontend/pages/pos/index.vue`.
 - [ ] **Task 8.3 (Inventory Adjustment Accounting Journals & Physical Stocktake):** Update `CreateAdjustment` in `backend/internal/inventory/handler.go` to post balanced `journal_entries` / `journal_lines` (`1040 Inventory Asset` vs. `5020 Inventory Shrinkage / Adjustment`) on write-offs and stock gains. Add **Physical Stocktake / Cycle Count** session workflow (freeze, blind count, variance approval) and **Low-Stock Auto-Reorder → Draft PO** generator.
 - [ ] **Task 8.4 (Tax, UOM & Fixed Asset CRUD Symmetry):** Implement `PUT`/`DELETE` endpoints for Tax Rates and Tax Groups (`backend/internal/tax/handler.go` + `settings/taxes.vue`), `PUT`/`DELETE` for UOMs (`backend/internal/settings/handler.go` + `settings/uom.vue`), and `POST /accounting/fixed-assets` + Create Fixed Asset `BaseDrawer` (`backend/internal/accounting/handler.go` + `accounting/index.vue`).
 - [ ] **Task 8.5 (POS-to-WhatsApp Digital Receipt & Inbound Ticket Auto-Routing):** Wire one-click and auto-send **WhatsApp Digital Receipt** (`pos_digital_receipt` HSM template) after POS checkout in `frontend/pages/pos/index.vue`, and auto-create or link a `support_tickets` record in `whatsapp/handler.go` (`HandleWebhook`) when an unknown/customer inbound message arrives.
 - [ ] **Task 8.6 (SMTP Email Notification Service & Async Job Queue):** Add SMTP/transactional email delivery (`pkg/mailer`) for `ForgotPassword` reset links, B2B Tax Invoice PDFs, and scheduled async report exports.
 - [ ] **Task 8.7 (Inventory Batch/Lot Stock Buckets & FEFO/FIFO Outbound Deduction):** Author migration for `stock_batches` (`warehouse_id`, `variant_id`, `batch_number`, `expiry_date`, `quantity_on_hand`, `unit_cost`), populate per-batch balances on `ReceiveGRN` and `CreateAdjustment`, enforce **FEFO (First-Expired, First-Out)** / **FIFO** or manual batch selection on POS checkout (`pos/handler.go`), B2B invoices (`billing/handler.go`), and warehouse transfers (`inventory/handler.go`), and surface batch/expiry stock drill-down in `frontend/pages/inventory/stock.vue` with expiry alerts.
+
+### Priority 9: Ledger & POS Integrity (branch `fix/ledger-and-stock-integrity`, 2026-11-28)
+- [x] **Task 9.1 (Single chart of accounts):** `accounting.StandardChart` + `Acct*` constants, onboarding and `02_essential_seed.sql` aligned and parity-tested, migration `000008_standardize_chart_of_accounts` (rename, add missing, retire unused `1030`/`2020`, never delete). (Completed)
+- [x] **Task 9.2 (Atomic journal posting):** `PostSaleTx`/`PostSettlementTx`/`BuildSaleLines`/`BuildSettlementLines`; billing invoices + payments and POS checkout use them; fixed the unbalanced-entry-with-discount bug and the silent "document committed without journal" behaviour; `PostJournalEntryTx` checks its numbering query. Postgres tests in `accounting`, `billing`. (Completed)
+- [x] **Task 9.3 (POS backend persistence):** `internal/pos/{sessions_db,orders_db,db_common}.go`, migration `000009_pos_safe_drops`; shifts, orders, items, payments, stock deduction + ledger, negative-stock setting, composite explosion, idempotent sync, overdraft flagging, `pos:session:*` permissions; 10 new Postgres tests (mutation-checked). (Completed)
+- [x] **Task 9.4 (POS frontend):** real shift open/close/safe-drop, honest checkout errors, UUID `sync_id`, shared order payload builder, safe sync, 16 Vitest tests; Playwright `pos_checkout.spec.ts` 7/7 (stale selectors and login race fixed). (Completed)
+- [ ] **Task 9.5 (Dev DB hygiene):** apply migrations `000008`/`000009` to `db_invostar`; remove the orphaned journal entries (5 `invoice`, 5 `payment`) left by the old billing integration test; make the older `Test<Domain>PostgresIntegration` tests stop defaulting to the dev DB, fail instead of skip, and clean up their journals.
+- [ ] **Task 9.6 (Remaining journals):** post balanced entries for credit notes, GRNs, vendor bills/payments, stock adjustments/transfers, POS returns, invoice cancellation; add COGS/inventory lines to POS and B2B sales; split POS card/QR tenders to a bank/clearing account instead of cash; offline sync should post with the original client date (journal currently uses the sync date).
+- [ ] **Task 9.7 (Period close):** `CloseFiscalYear` must post the year-end closing entry to `3020`; add fiscal-period lock checks to every posting path; disposal gain/loss accounts (`4070`/`6060`) are not in the chart.
+- [ ] **Task 9.8 (Security/tenancy cleanups):** RBAC on POS checkout/sync/reads (only session mutations are gated); seed `promotions:manage` (enforced but not in the permission registry); billing `CreateInvoice` defaults items with `SELECT id FROM uoms LIMIT 1` / `product_variants LIMIT 1` (no tenant filter); several handlers still return raw DB error text to clients and discard errors with `_ =`; `COUNT(*)+1` document numbering races; POS `GetOrder`/`ListOrders` branch scoping.
+- [ ] **Task 9.9 (Frontend POS follow-ups):** cache the open shift locally so an offline reload can still sell; dedicated Pinia `register` store; monetary values still use JS `Number` in the store; inline error banners instead of a toast system.
 
 ---
 
@@ -283,8 +312,10 @@
 1. **Server-Side RBAC Enforcement Asymmetry:**
    - Currently, `rbac.RequirePermission(...)` is only attached to `catalog`, `promotions`, and `inventory`. All other 10 modules (`billing`, `procurement`, `accounting`, `tax`, `reports`, `settings`, `pos`, `crm`, `whatsapp`, `support`) rely solely on `AuthMiddleware` + frontend `v-can` hiding. Any authenticated user (e.g., a Cashier) can invoke admin/accounting APIs directly.
 2. **Double-Entry Accounting Gaps on Adjustments, Returns & Reversals:**
+   - *Update 2026-11-28:* POS checkout, B2B invoices and customer payments now post atomically (`PostSaleTx`/`PostSettlementTx`), but credit notes, GRNs, vendor bills/payments and POS COGS/inventory lines are still not posted, and `CloseFiscalYear` only flips a status flag (no closing entry to `3020`).
    - POS checkout and B2B invoices post journal entries, but `inventory.CreateAdjustment` (write-offs/shrinkage), POS returns (`pos_returns`), and invoice cancellations do not yet post balanced reversing/adjustment entries to `journal_entries`.
 3. **Missing `GET /pos/orders` & POS Return Flow:**
+   - *Update 2026-11-28:* `POST /pos/orders`, `GET /pos/orders/{id}`, shifts and sync now persist to Postgres; the list endpoint and returns/refunds are still missing.
    - `frontend/pages/index.vue` calls `GET /pos/orders` for recent transactions, and `reports/handler.go` aggregates `pos_returns`, yet `backend/internal/pos/handler.go` neither lists POS orders nor exposes a return/refund endpoint.
 4. **Silent `catch` / Mock Fallbacks Masking Real API Failures:**
    - Several frontend pages (`sales/index.vue`, `procurement/index.vue`, `whatsapp/index.vue`, `support/index.vue`) retain fallback mock data or silent `console.error` catches when API calls fail, which can hide real backend/validation errors from users in production instead of surfacing toast alerts.

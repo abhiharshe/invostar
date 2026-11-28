@@ -173,12 +173,14 @@ This updated unit valuation establishes the accurate baseline for inventory valu
 
 ## 4. Double-Entry Accounting Ledger Postings
 
-All B2B and procurement transactions generate balanced, immutable journal entries:
+All B2B and procurement transactions generate balanced, immutable journal entries.
+
+> **Status (2026-11-28):** only **Tax Invoice Issued** and **Customer Payment** are posted today, atomically with the document (`accounting.PostSaleTx` / `PostSettlementTx`; a missing account or unbalanced entry rolls the document back). The remaining rows are the target design and are **not posted yet** (Task 9.6); they also still use account numbers that are not in the standard chart (`1030`, `1040`, `2015`, `1045`, `2020`). Account numbers come from `accounting.StandardChart` (see `docs/06_DATABASE.md`).
 
 | Business Event | Debited Account | Credited Account |
 | :--- | :--- | :--- |
-| **Tax Invoice Issued** | `1030 Accounts Receivable` | `4010 Sales Revenue`<br>`2020 Tax Output Payable` |
-| **Partial / Full Customer Payment** | `1020 Bank Clearing` | `1030 Accounts Receivable` |
+| **Tax Invoice Issued** *(implemented)* | `1200 Accounts Receivable` | `4020 B2B Sales Revenue`<br>`2110 Sales Tax Payable` |
+| **Partial / Full Customer Payment** *(implemented)* | `1010 Cash` (cash) or `1020 Bank` (bank transfer / cheque) | `1200 Accounts Receivable` |
 | **Credit Note Issued (Restocked)** | `4010 Sales Revenue`<br>`2020 Tax Output Payable`<br>`1040 Inventory Asset` | `1030 Accounts Receivable`<br>`5010 Cost of Goods Sold (COGS)` |
 | **GRN Verified (Inventory Intake)** | `1040 Inventory Asset` | `2015 Unbilled GRN Clearing Account` |
 | **Vendor Bill Finalized** | `2015 Unbilled GRN Clearing Account`<br>`1045 Landed Cost Clearing` | `2010 Accounts Payable` |

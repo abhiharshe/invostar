@@ -291,3 +291,16 @@
 | **7** | **General Ledger, Financial Year & Period Closing** | COA hierarchy, manual journals, recurring entries, fiscal period soft/hard lock, year-end closing | `feat/general-ledger` | Pending | ⏳ |
 | **8** | **Live Team Collaboration & Omnichannel Support** | WebSocket team chat, customer WhatsApp inbox, support tickets, internal mentions | `feat/chat-support` | Pending | ⏳ |
 
+---
+
+## 🧱 Ledger & POS Integrity (branch `fix/ledger-and-stock-integrity`, 2026-11-28)
+
+Cross-cutting fixes that sit under Groups 4-7; details and open items are in `PROJECT_STATE.md` (section 0 and Priority 9).
+
+| Item | Deliverable | Verification | Status |
+| :--- | :--- | :--- | :---: |
+| **Single chart of accounts** | `accounting.StandardChart`, seed/onboarding parity, migration `000008` | Go parity + well-formed tests; migration tested on legacy and fresh DBs | **COMPLETED** ✅ |
+| **Atomic journal posting** | `PostSaleTx`/`PostSettlementTx`; billing + POS use them; discount imbalance fixed | Unit + Postgres tests (red before fix) | **COMPLETED** ✅ |
+| **POS persistence (backend)** | DB-backed shifts, orders, payments, stock ledger, idempotent sync, migration `000009` | 10 new Postgres tests, mutation-checked | **COMPLETED** ✅ |
+| **POS persistence (frontend)** | Real shifts, honest checkout errors, safe sync | 36 Vitest + 7/7 Playwright | **COMPLETED** ✅ |
+| **Dev DB hygiene, remaining journals, period close, RBAC sweep** | See Priority 9 (9.5-9.9) | - | **OPEN** ⏳ |
