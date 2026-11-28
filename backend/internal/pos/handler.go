@@ -1,7 +1,6 @@
 package pos
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,10 +11,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
-	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/invostar/invostar/pkg/database"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
@@ -57,9 +54,16 @@ func (h *Handler) Routes() http.Handler {
 		r.Use(h.authMiddleware)
 	}
 
-	r.Post("/sessions/open", h.OpenSession)
-	r.Post("/sessions/close", h.CloseSession)
-	r.Post("/sessions/safe-drop", h.SafeDrop)
+	// Shift mutations are permission-gated when auth is enabled (the Cashier role holds all pos:* permissions).
+	guard := func(permission string) func(http.Handler) http.Handler {
+		if h.authMiddleware == nil {
+			return func(next http.Handler) http.Handler { return next }
+		}
+		return rbac.RequirePermission(permission)
+	}
+	r.With(guard("pos:session:open")).Post("/sessions/open", h.OpenSession)
+	r.With(guard("pos:session:close")).Post("/sessions/close", h.CloseSession)
+	r.With(guard("pos:session:safe_drop")).Post("/sessions/safe-drop", h.SafeDrop)
 	r.Get("/sessions/active", h.GetActiveSession)
 
 	r.Post("/orders", h.CreateOrder)
@@ -124,7 +128,8 @@ type CreateOrderRequest struct {
 	TaxAmount      decimal.Decimal    `json:"tax_amount"`
 	DiscountAmount decimal.Decimal    `json:"discount_amount"`
 	TotalDue       decimal.Decimal    `json:"total_due"`
-	SyncID         string             `json:"sync_id,omitempty"` // For offline idempotency
+	SyncID         string             `json:"sync_id,omitempty"`        // For offline idempotency
+	ReceiptNumber  string             `json:"receipt_number,omitempty"` // Offline receipt number, kept in the sync log
 	CreatedAt      *time.Time         `json:"created_at,omitempty"`
 }
 
@@ -180,6 +185,10 @@ func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
 		return
 	}
+	if h.db != nil {
+		h.openSessionDB(w, r, req)
+		return
+	}
 
 	sessionID := uuid.New()
 	newSession := &CashierSessionDetail{
@@ -205,6 +214,10 @@ func (h *Handler) CloseSession(w http.ResponseWriter, r *http.Request) {
 	var req CloseSessionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
+		return
+	}
+	if h.db != nil {
+		h.closeSessionDB(w, r, req)
 		return
 	}
 
@@ -236,6 +249,10 @@ func (h *Handler) SafeDrop(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
 		return
 	}
+	if h.db != nil {
+		h.safeDropDB(w, r, req)
+		return
+	}
 
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
@@ -252,6 +269,10 @@ func (h *Handler) SafeDrop(w http.ResponseWriter, r *http.Request) {
 
 // GetActiveSession returns the current active register shift.
 func (h *Handler) GetActiveSession(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		h.activeSessionDB(w, r)
+		return
+	}
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -282,6 +303,11 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Payments) == 0 {
 		response.Error(w, http.StatusBadRequest, "MISSING_PAYMENT", "Payment tender details are required")
+		return
+	}
+
+	if h.db != nil {
+		h.createOrderDB(w, r, req)
 		return
 	}
 
@@ -318,114 +344,6 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	changeGiven := decimal.Zero
 	if totalPaid.GreaterThan(req.TotalDue) {
 		changeGiven = totalPaid.Sub(req.TotalDue)
-	}
-
-	// Live Postgres Execution (Row-level lock on inventory and atomic order write)
-	if h.db != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-
-		orgID, err := authctx.RequireOrganizationID(ctx)
-		if err != nil {
-			response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing tenant context")
-			return
-		}
-
-		err = database.WithTransaction(ctx, h.db, func(tx pgx.Tx) error {
-			// Insert pos_order
-			_, err := tx.Exec(ctx, `
-				INSERT INTO pos_orders (
-					id, organization_id, register_id, cashier_session_id, customer_id, order_number,
-					subtotal, discount_amount, tax_amount, total_amount, status
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'completed')
-			`, orderID, orgID, req.RegisterID, req.SessionID, req.CustomerID, orderNumber,
-				req.Subtotal, req.DiscountAmount, req.TaxAmount, req.TotalDue)
-			if err != nil {
-				return fmt.Errorf("inserting pos order: %w", err)
-			}
-
-			// Insert items and decrement warehouse stock in Base UOM
-			for _, item := range req.Items {
-				baseQty := item.Quantity.Mul(item.ConversionFactor)
-				_, err := tx.Exec(ctx, `
-					INSERT INTO pos_order_items (
-						id, pos_order_id, variant_id, uom_id, uom_conversion_factor,
-						quantity, unit_price, discount_amount, tax_amount, line_total
-					) VALUES (gen_random_uuid(), $1, $2, (SELECT base_uom_id FROM products LIMIT 1), $3, $4, $5, $6, $7, $8)
-				`, orderID, item.VariantID, item.ConversionFactor, item.Quantity, item.UnitPrice,
-					item.DiscountAmount, item.TaxAmount, item.LineTotal)
-				if err != nil {
-					return fmt.Errorf("inserting order item: %w", err)
-				}
-
-				// Check if the variant belongs to a composite product group with auto-explode enabled
-				var groupID uuid.UUID
-				var autoExplode bool
-				err = tx.QueryRow(ctx, `
-					SELECT pg.id, pg.auto_explode_in_pos
-					FROM product_groups pg
-					JOIN product_variants pv ON pv.product_id = pg.product_id
-					WHERE pv.id = $1 AND pg.organization_id = $2 AND pg.is_active = TRUE
-					LIMIT 1
-				`, item.VariantID, orgID).Scan(&groupID, &autoExplode)
-
-				if err == nil && autoExplode {
-					// Explode composite item and deduct stock for each constituent component
-					compRows, cErr := tx.Query(ctx, `
-						SELECT component_variant_id, quantity
-						FROM product_group_items
-						WHERE product_group_id = $1 AND organization_id = $2
-					`, groupID, orgID)
-					if cErr == nil {
-						for compRows.Next() {
-							var compVarID uuid.UUID
-							var compQty decimal.Decimal
-							if scanErr := compRows.Scan(&compVarID, &compQty); scanErr == nil {
-								totalCompQty := baseQty.Mul(compQty)
-								_, _ = tx.Exec(ctx, `
-									UPDATE stock_levels
-									SET quantity_on_hand = quantity_on_hand - $1, updated_at = NOW()
-									WHERE variant_id = $2 AND organization_id = $3
-								`, totalCompQty, compVarID, orgID)
-							}
-						}
-						compRows.Close()
-					}
-				} else {
-					// Check if item is a service (non-inventory)
-					var prodType string
-					_ = tx.QueryRow(ctx, `
-						SELECT p.product_type
-						FROM products p
-						JOIN product_variants pv ON pv.product_id = p.id
-						WHERE pv.id = $1 LIMIT 1
-					`, item.VariantID).Scan(&prodType)
-
-					if prodType != "service" {
-						_, _ = tx.Exec(ctx, `
-							UPDATE stock_levels
-							SET quantity_on_hand = quantity_on_hand - $1, updated_at = NOW()
-							WHERE variant_id = $2 AND organization_id = $3
-						`, baseQty, item.VariantID, orgID)
-					}
-				}
-			}
-
-			// Double-entry posting is part of the checkout transaction: a failure here rolls the
-			// whole sale back instead of committing an order with no journal entry.
-			if _, err := ledger.PostSaleTx(ctx, tx, orgID, "pos_order", orderID,
-				fmt.Sprintf("POS Checkout Sale Order #%s", orderNumber), nil,
-				accounting.AcctCash, accounting.AcctPOSRevenue, req.TotalDue, req.TaxAmount); err != nil {
-				return fmt.Errorf("posting pos sale journal entry: %w", err)
-			}
-
-			return nil
-		})
-
-		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "CHECKOUT_FAILED", fmt.Sprintf("Failed to complete checkout: %v", err))
-			return
-		}
 	}
 
 	createdAt := time.Now().UTC()
@@ -474,6 +392,16 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 
+	if h.db != nil {
+		orderID, err := uuid.Parse(idStr)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid order id")
+			return
+		}
+		h.getOrderDB(w, r, orderID)
+		return
+	}
+
 	h.mockMu.RLock()
 	order, found := h.mockOrders[idStr]
 	h.mockMu.RUnlock()
@@ -491,6 +419,10 @@ func (h *Handler) SyncBatch(w http.ResponseWriter, r *http.Request) {
 	var req BatchSyncRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_JSON", "Malformed request body")
+		return
+	}
+	if h.db != nil {
+		h.syncBatchDB(w, r, req)
 		return
 	}
 

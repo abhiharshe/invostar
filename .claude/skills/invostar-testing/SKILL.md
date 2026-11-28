@@ -26,7 +26,7 @@ Infra: `make dev-infra` (Redis), PostgreSQL runs on the host, migrations `make m
 ## 2. Be honest about what a green run proves
 
 - **Older Postgres integration tests (`Test<Domain>PostgresIntegration`) skip silently** (`t.Skipf`) when the DB is unreachable or has no organization, and some **default to the developer's live DB** (`postgres://ninethree:@localhost:5432/db_invostar`) when `DATABASE_URL` is unset, so a plain `go test ./...` writes to dev data. The billing one deletes its invoices but not their journal entries (orphans accumulate). For a run that must not touch dev data, create a scratch DB (`CREATE DATABASE invostar_scratch`, apply `migrations/*.up.sql` then `seeds/01..03`), set `DATABASE_URL` to it, and drop it afterwards. A green `go test` can mean *nothing hit Postgres*. When you rely on one, run with `-v` and confirm it did not print `SKIP`; say so in your report.
-- The older ones look up an existing org and do **not** roll back. Do not make a new integration test mutate data it cannot clean up, and never point `DATABASE_URL` at anything but a local dev DB. Preferred pattern for new tests (see `accounting/posting_test.go`, `billing/posting_integration_test.go`): run only when `DATABASE_URL` is set, **fail** (not skip) if it is set but unreachable, and either work inside a transaction that is rolled back or create a dedicated throwaway org and delete its rows on cleanup.
+- The older ones look up an existing org and do **not** roll back. Do not make a new integration test mutate data it cannot clean up, and never point `DATABASE_URL` at anything but a local dev DB. Preferred pattern for new tests (see `accounting/posting_test.go`, `billing/posting_integration_test.go`, `pos/orders_db_test.go`): run only when `DATABASE_URL` is set, **fail** (not skip) if it is set but unreachable, and either work inside a transaction that is rolled back or create a dedicated throwaway org and delete its rows on cleanup.
 - Handler tests with in-memory mocks assert map mutations only; they do **not** validate SQL, constraints or transactions. Do not claim a SQL change is tested because those pass.
 - Frontend "tests pass" does not mean the page works: for UI changes run the app and exercise the golden path (use the `run` skill) and the edge case, then report.
 
@@ -54,3 +54,7 @@ Infra: `make dev-infra` (Redis), PostgreSQL runs on the host, migrations `make m
 ## 6. Definition of done for a feature
 
 Unit tests for the logic + handler tests (incl. tenant and permission cases) + a Playwright path if UI changed + `go test -race ./...` and `npm run test:unit` green, with any `SKIP` called out + docs updated (`invostar-git-workflow`).
+
+## 7. Check that new tests can fail
+
+A test written after (or alongside) the code has never been seen red. For money, stock and tenant paths, temporarily break the behavior (skip the stock deduction, drop an `organization_id` filter), confirm the matching tests fail, then restore. Back up the files first and re-run the suite after restoring.
