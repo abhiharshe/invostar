@@ -60,7 +60,7 @@ Mounted in `cmd/gateway/main.go`: `r.Mount("/api/v1/<domain>", xHandler.Routes()
 ## 4. Migrations and seeds
 
 - Next migration is `backend/migrations/000008_<name>.{up,down}.sql` (check the highest existing number first; `make migrate-create name=…`). Both files, `IF NOT EXISTS` / `IF EXISTS`, explicit `ON DELETE`, index every FK and every `organization_id`-led filter. New business table ⇒ `organization_id UUID NOT NULL REFERENCES organizations(id)`.
-- New permission ⇒ add to `seeds/01_system_seed.sql` (and decide which system roles get it). New default accounts/settings ⇒ every place that seeds them (see the COA drift in `invostar-accounting-ledger`).
+- New permission ⇒ add to `seeds/01_system_seed.sql` (and decide which system roles get it). New default accounts/settings ⇒ every place that seeds them (the chart of accounts has one source, `accounting.StandardChart`; see `invostar-accounting-ledger`).
 - Never edit an applied migration; add a new one.
 
 ## 5. Cross-domain effects (the "money paths")

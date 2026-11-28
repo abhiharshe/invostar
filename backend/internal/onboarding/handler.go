@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/password"
@@ -596,32 +597,14 @@ func seedStandardUOMs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 
 // seedChartOfAccounts inserts standard double-entry COA accounts.
 func seedChartOfAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
-	accounts := []struct {
-		accountNumber, name, acctType string
-	}{
-		{"1010", "Main Operating Cash", "asset"},
-		{"1020", "Undeposited POS Receipts", "asset"},
-		{"1030", "Accounts Receivable (A/R)", "asset"},
-		{"1200", "Merchandise Inventory", "asset"},
-		{"2010", "Accounts Payable (A/P)", "liability"},
-		{"2020", "Sales Tax / VAT Payable", "liability"},
-		{"3010", "Owner Capital", "equity"},
-		{"3020", "Retained Earnings", "equity"},
-		{"4010", "POS Retail Sales", "revenue"},
-		{"4020", "Commercial B2B Sales", "revenue"},
-		{"5010", "Cost of Goods Sold (COGS)", "expense"},
-		{"6010", "Store Rent Expense", "expense"},
-		{"6020", "Utilities & Power Expense", "expense"},
-	}
-
-	for _, a := range accounts {
+	for _, a := range accounting.StandardChart {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO accounts (organization_id, account_number, name, account_type, is_active)
 			VALUES ($1, $2, $3, $4, TRUE)
 			ON CONFLICT (organization_id, account_number) DO NOTHING
-		`, orgID, a.accountNumber, a.name, a.acctType)
+		`, orgID, a.Number, a.Name, string(a.Type))
 		if err != nil {
-			return err
+			return fmt.Errorf("seeding account %s: %w", a.Number, err)
 		}
 	}
 	return nil

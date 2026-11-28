@@ -13,7 +13,7 @@ Load the matching skill **before** writing code in that area:
 - `invostar-backend-module`: recipe + pitfalls for any Go endpoint
 - `invostar-database-pgx`: SQL, tenancy, locking, migrations
 - `invostar-rbac`: permissions end to end (and current enforcement gaps)
-- `invostar-accounting-ledger`: journals, **chart-of-accounts drift**, period close
+- `invostar-accounting-ledger`: journals, the single chart of accounts, period close
 - `invostar-b2b-procurement`: quotes/invoices/PO/GRN/3-way match/landed cost
 - `invostar-pos-barcode`: POS counter, scanner wedge, hotkeys, ESC/POS
 - `invostar-frontend-ui`: design tokens, spacing/typography/icon rules, Base* components

@@ -18,7 +18,7 @@ Read AGENTS.md first for non-negotiables. This skill describes **what the code a
 - Go module `github.com/invostar/invostar`, `go 1.26`. Router: `chi`. DB: `pgxpool` directly.
 - Domains under `backend/internal/`: `accounting auth billing catalog crm domain/uom inventory onboarding pos procurement promotions reports settings support tax whatsapp`.
 - Shared libs under `backend/pkg/`: `authctx cache database decimal jwt logger password ratelimit rbac response`.
-- Migrations: `backend/migrations/0000NN_name.{up,down}.sql`. Seeds: `backend/seeds/0{1,2,3}_*.sql` plus `internal/onboarding/handler.go` (which also seeds data; see `invostar-accounting-ledger` for the drift this causes).
+- Migrations: `backend/migrations/0000NN_name.{up,down}.sql`. Seeds: `backend/seeds/0{1,2,3}_*.sql` plus `internal/onboarding/handler.go` (which also seeds data; the default chart of accounts is defined once in `internal/accounting/chart.go`, see `invostar-accounting-ledger`).
 
 ## 2. Layering: follow the existing shape, move toward the clean one
 

@@ -96,19 +96,27 @@ BEGIN
     ON CONFLICT (organization_id, code) DO NOTHING;
 
     -- 8. Chart of Accounts Baseline
+    -- MUST mirror accounting.StandardChart (backend/internal/accounting/chart.go);
+    -- TestSeedEssentialMatchesStandardChart fails if they drift.
     INSERT INTO accounts (organization_id, account_number, name, account_type)
-    VALUES 
+    VALUES
         (v_org_id, '1010', 'Cash on Hand (POS Register Drawer)', 'asset'),
         (v_org_id, '1020', 'Operating Checking Account (Bank)', 'asset'),
         (v_org_id, '1200', 'Accounts Receivable (Trade Debtors)', 'asset'),
         (v_org_id, '1300', 'Merchandise Inventory Asset', 'asset'),
+        (v_org_id, '1590', 'Accumulated Depreciation', 'asset'),
         (v_org_id, '2010', 'Accounts Payable (Trade Creditors)', 'liability'),
         (v_org_id, '2110', 'Sales Tax / VAT Payable (Output Tax)', 'liability'),
-        (v_org_id, '3010', 'Owner Equity & Retained Earnings', 'equity'),
+        (v_org_id, '3010', 'Owner Capital', 'equity'),
+        (v_org_id, '3020', 'Retained Earnings', 'equity'),
         (v_org_id, '4010', 'Retail POS Sales Revenue', 'revenue'),
         (v_org_id, '4020', 'B2B Commercial Sales Revenue', 'revenue'),
+        (v_org_id, '4080', 'Realized Foreign Exchange Gain', 'revenue'),
         (v_org_id, '5010', 'Cost of Goods Sold (COGS)', 'expense'),
-        (v_org_id, '6010', 'Store Operating & Utility Expenses', 'expense')
+        (v_org_id, '6010', 'Store Rent Expense', 'expense'),
+        (v_org_id, '6020', 'Utilities & Power Expense', 'expense'),
+        (v_org_id, '6040', 'Realized Foreign Exchange Loss', 'expense'),
+        (v_org_id, '6050', 'Depreciation Expense', 'expense')
     ON CONFLICT (organization_id, account_number) DO NOTHING;
 
     -- 9. Dynamic Roles Definition

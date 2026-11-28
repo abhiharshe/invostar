@@ -19,36 +19,34 @@ description: >-
 
 Entry numbers are unique per org (`UNIQUE(organization_id, entry_number)`). The existing `COUNT(*)+1` numbering races under concurrency; prefer a sequence or retry on unique violation.
 
-## 2. ⚠️ Chart-of-accounts drift: read before hardcoding any account number
+## 2. Chart of accounts (single source of truth)
 
-Accounts are rows in `accounts(organization_id, account_number, name, account_type)`; code looks them up by number. **Three sources disagree**, so an org gets different accounts depending on how it was created (verified by reading the code, not by running it):
+The standard chart lives in **`backend/internal/accounting/chart.go`** (`StandardChart` + `Acct*` constants). Onboarding seeds from it, `seeds/02_essential_seed.sql` mirrors it (a unit test, `TestSeedEssentialMatchesStandardChart`, fails if they diverge), and migration `000008_standardize_chart_of_accounts` aligned existing orgs. Accounts are rows in `accounts(organization_id, account_number, name, account_type)`.
 
-| Role | `onboarding/handler.go` (`seedChartOfAccounts`) | `seeds/02_essential_seed.sql` | Code that looks it up |
-|---|---|---|---|
-| Cash | 1010 | 1010 | pos 1010; billing payments 1010 |
-| Bank / undeposited | 1020 "Undeposited POS Receipts" | 1020 "Operating Checking (Bank)" | billing payments 1020 |
-| Accounts receivable | **1030** | **1200** | billing invoices/payments use **1200** |
-| Inventory | **1200** | **1300** | none (no inventory journal exists) |
-| Accounts payable | 2010 | 2010 | (procurement) |
-| Sales-tax payable | **2020** | **2110** | pos & billing look up **2110** |
-| Equity / retained earnings | 3010, 3020 | 3010 only (no 3020) | docs say year-end close posts to 3020 |
-| POS revenue | 4010 | 4010 | pos 4010 |
-| B2B revenue | 4020 | 4020 | billing 4020 |
-| COGS | 5010 | 5010 | reports 5010 |
-| Accum. depreciation / Depreciation exp. | none | none | accounting uses **1590 / 6050** |
+| Role | Constant | No. | Role | Constant | No. |
+|---|---|---|---|---|---|
+| Cash on hand | `AcctCash` | 1010 | POS revenue | `AcctPOSRevenue` | 4010 |
+| Bank | `AcctBank` | 1020 | B2B revenue | `AcctB2BRevenue` | 4020 |
+| Accounts receivable | `AcctReceivable` | 1200 | Realized FX gain | `AcctFXGain` | 4080 |
+| Inventory | `AcctInventory` | 1300 | COGS | `AcctCOGS` | 5010 |
+| Accumulated depreciation | `AcctAccumDepreciation` | 1590 | Rent | `AcctRent` | 6010 |
+| Accounts payable | `AcctPayable` | 2010 | Utilities | `AcctUtilities` | 6020 |
+| Sales-tax payable | `AcctSalesTaxPayable` | 2110 | Realized FX loss | `AcctFXLoss` | 6040 |
+| Owner capital | `AcctOwnerCapital` | 3010 | Depreciation expense | `AcctDepreciationExpense` | 6050 |
+| Retained earnings | `AcctRetainedEarnings` | 3020 | | | |
 
-Consequences today: an onboarded org has no `2110`, so POS/billing silently fold tax into revenue; billing debits `1200`, which onboarding defines as *Inventory*; asset depreciation and year-end close reference accounts neither seed creates. The skills and docs previously quoted yet other codes (1040, 1210, 1310, 2110…): **ignore those**.
-
-**Rules until this is resolved (open decision for the user):**
-- Do not invent new account numbers or silently "fix" one source in isolation. Ask which set is canonical, then change all three places plus the lookups in one PR with a migration for existing orgs.
-- New code must resolve accounts through **one helper** (e.g. `accounting.AccountID(ctx, tx, orgID, role)`) that returns an error when the account is missing, not a zero UUID.
-- When asked for a number, state which source you are quoting.
+Rules:
+- Never write a literal account number in handler SQL. Use the `Acct*` constants and resolve the ID with `Service.GetAccountID`, which **returns an error** when the account is missing. Treat that error as a failed transaction, not a skipped line.
+- To add or change an account: edit `StandardChart`, mirror it in `02_essential_seed.sql`, add a migration for existing orgs (insert-if-missing; rename only where the old name matches exactly; never delete accounts that have journal lines), then run the chart tests.
+- Fixed-asset depreciation does not use literal numbers: it reads `asset_account_id`, `depreciation_expense_account_id`, `accumulated_depreciation_account_id` from the `fixed_assets` row.
+- Legacy: older orgs may still have inactive `1030`/`2020` (retired by migration 000008 when unused). Do not post to them.
+- Known gaps: `pos`/`billing` still look accounts up with literal SQL and swallow errors (fix in progress on `fix/ledger-and-stock-integrity`); `CloseFiscalYear` only flips the status flag and does **not** post the closing entry to `3020`; disposal gain/loss accounts (4070/6060 in TASKS.md) are not in the chart.
 
 ## 3. Account types and normal balances
 
-`asset`/`expense` normal debit; `liability`/`equity`/`revenue` normal credit. Ranges: 1xxx assets, 2xxx liabilities, 3xxx equity, 4xxx revenue, 5xxx COGS, 6xxx expenses (TASKS.md also references 4070 disposal gain / 6060 disposal loss, 4080 FX gain, 6040 FX loss; none are seeded).
+`asset`/`expense` normal debit; `liability`/`equity`/`revenue` normal credit. Ranges: 1xxx assets, 2xxx liabilities, 3xxx equity, 4xxx revenue, 5xxx COGS, 6xxx expenses .
 
-## 4. Posting patterns (use roles, then map to the codes in §2)
+## 4. Posting patterns (use roles, then map to the constants in §2)
 
 **POS sale** (total T = net N + tax X; cost C):
 Dr Cash (or per-tender account) T · Cr POS Revenue N · Cr Sales-tax payable X · Dr COGS C · Cr Inventory C.

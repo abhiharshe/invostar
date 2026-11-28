@@ -27,7 +27,7 @@ Use this skill when implementing services, calculations, API handlers, or databa
      - **Debit:** Accounts Receivable (Total)
      - **Credit:** B2B Sales Revenue (Subtotal minus Discounts)
      - **Credit:** Sales-tax payable (Tax Amount; skip the line if zero)
-   - **Account numbers are inconsistent across seeds/code (e.g. AR is 1200 in billing but 1030 in onboarding; tax is 2110 vs 2020).** Use roles here and see `invostar-accounting-ledger` §2 before hardcoding any number.
+   - Accounts come from the single standard chart (`accounting.Acct*` constants: AR 1200, B2B revenue 4020, sales-tax payable 2110). See `invostar-accounting-ledger` §2; never hardcode a literal number.
 4. **Delivery Challans:**
    - Physical dispatch note with driver and vehicle metadata.
    - Decrements warehouse inventory if not already deducted upon invoice issuance.
@@ -96,7 +96,7 @@ $$\text{Effective Unit Cost} = \text{Base Purchase Price} + \frac{\text{Allocate
    $$\Delta \text{FX} = \text{Payment in Base Currency} - \text{Invoice Value in Base Currency}$$
    - If $\Delta \text{FX} > 0$ on Customer AR: Credit a Realized FX Gain account.
    - If $\Delta \text{FX} < 0$ on Customer AR: Debit a Realized FX Loss account.
-   - No FX gain/loss accounts are seeded yet (planned codes `4080`/`6040` in older docs). Multi-currency (`currency_code`/`exchange_rate`) is still a backlog item (TASKS 6.8): ask before building on it.
+   - FX gain/loss accounts exist in the chart (`AcctFXGain` 4080, `AcctFXLoss` 6040), but nothing posts to them yet. Multi-currency (`currency_code`/`exchange_rate`) is still a backlog item (TASKS 6.8): ask before building on it.
 
 ---
 
