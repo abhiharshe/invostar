@@ -625,6 +625,15 @@
         </div>
 
         <!-- Modal Footer Actions -->
+        <div
+          v-if="checkoutError"
+          role="alert"
+          class="mx-6 mb-4 px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+        >
+          <i class="ri-error-warning-line text-base text-status-danger" />
+          <span>{{ checkoutError }}</span>
+        </div>
+
         <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
           <button
             type="button"
@@ -636,12 +645,12 @@
 
           <button
             type="button"
-            :disabled="posCart.totalPaid < posCart.totalDue"
+            :disabled="posCart.totalPaid < posCart.totalDue || isFinalizing"
             class="px-6 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2"
             @click="finalizeSale"
           >
             <i class="ri-check-double-line text-base" />
-            <span>Complete Checkout & Print Receipt</span>
+            <span>{{ isFinalizing ? 'Processing...' : 'Complete Checkout & Print Receipt' }}</span>
           </button>
         </div>
       </div>
@@ -827,6 +836,79 @@
       </div>
     </div>
 
+    <!-- Open Shift: sales are blocked until a real cashier shift exists -->
+    <div
+      v-if="needsShift"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/70 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center gap-2">
+          <i class="ri-store-2-line text-lg" />
+          <span class="text-base font-semibold font-heading">Open Cashier Shift</span>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <p class="text-xs font-normal text-neutral-600 dark:text-neutral-400">
+            Choose the register and count the opening float. Sales are saved against this shift.
+          </p>
+
+          <div v-if="lastZReport" class="px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/30 text-xs text-neutral-700 dark:text-neutral-300 space-y-2">
+            <div class="font-semibold text-neutral-800 dark:text-neutral-200">Last shift closed</div>
+            <div>Expected ${{ lastZReport.expectedCash.toFixed(2) }} · Counted ${{ lastZReport.countedCash.toFixed(2) }}</div>
+            <div :class="lastZReport.variance === 0 ? 'text-status-success' : 'text-status-danger'">
+              Variance {{ lastZReport.variance >= 0 ? '+' : '-' }}${{ Math.abs(lastZReport.variance).toFixed(2) }}
+            </div>
+          </div>
+
+          <p v-if="posCart.sessionError" role="alert" class="px-4 py-2 rounded-md border border-status-warning/40 bg-status-warning/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            Could not check for an open shift: {{ posCart.sessionError }}
+          </p>
+
+          <BaseSelect
+            v-model="selectedRegisterId"
+            label="Register"
+            placeholder="Select a register..."
+            :options="registerOptions"
+            :loading="isLoadingRegisters"
+          />
+
+          <div>
+            <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-2" for="opening-float">Opening float</label>
+            <input
+              id="opening-float"
+              v-model.number="openingFloatInput"
+              type="number"
+              min="0"
+              step="0.01"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+            />
+          </div>
+
+          <p v-if="shiftError" role="alert" class="px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            {{ shiftError }}
+          </p>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="retryShiftCheck"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            :disabled="isOpeningShift || !selectedRegisterId"
+            class="px-6 py-2 rounded-md bg-primary hover:bg-primary-hover text-primary-contrast text-xs font-semibold disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            @click="openShift"
+          >
+            {{ isOpeningShift ? 'Opening...' : 'Open Shift' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal 4: Cashier Shift Session & Safe Drop & Z-Report -->
     <div
       v-show="showShiftModal"
@@ -844,6 +926,10 @@
         </div>
 
         <div class="p-6 space-y-4">
+          <p v-if="shiftError" role="alert" class="px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            {{ shiftError }}
+          </p>
+
           <!-- Session Statistics Grid -->
           <div class="grid grid-cols-2 gap-4">
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
@@ -1150,7 +1236,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
+import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
+import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption, type ShiftSummary } from '~/stores/posCart'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
 
@@ -1197,6 +1284,27 @@ const quickDenominations = [5, 10, 20, 50, 100]
 // Shift State
 const safeDropAmount = ref<number | undefined>(undefined)
 const countedCashAmount = ref<number | undefined>(undefined)
+const shiftError = ref('')
+const checkoutError = ref('')
+const isFinalizing = ref(false)
+const sessionChecked = ref(false)
+const isOpeningShift = ref(false)
+const isLoadingRegisters = ref(false)
+const selectedRegisterId = ref<string | number | null>(null)
+const openingFloatInput = ref<number>(0)
+const registerOptions = ref<SelectOption[]>([])
+const lastZReport = ref<ShiftSummary | null>(null)
+
+interface RegisterRow {
+  id: string
+  name: string
+  code: string
+  branch_name?: string
+  is_active?: boolean
+}
+
+// Sales are blocked until a real shift exists on the server.
+const needsShift = computed(() => sessionChecked.value && !posCart.hasOpenSession)
 
 // Customer & Discount State
 const customerSearchQuery = ref('')
@@ -1493,6 +1601,7 @@ function resumeParked(id: string) {
 
 // Payment Handlers
 function openPaymentModal() {
+  checkoutError.value = ''
   tenderAmountInput.value = undefined
   showPaymentModal.value = true
 }
@@ -1528,7 +1637,60 @@ function addCreditTender() {
   posCart.addPayment('credit', posCart.remainingDue, 'STORE-CREDIT')
 }
 
+async function loadRegisters() {
+  isLoadingRegisters.value = true
+  try {
+    const res = await api.get<RegisterRow[]>('/settings/registers')
+    const rows = (res.success && res.data ? res.data : []).filter(r => r.is_active !== false)
+    registerOptions.value = rows.map(r => ({ value: r.id, label: `${r.name} (${r.code})`, sublabel: r.branch_name }))
+    if (!selectedRegisterId.value && rows.length === 1) {
+      selectedRegisterId.value = rows[0].id
+    }
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not load registers'
+  } finally {
+    isLoadingRegisters.value = false
+  }
+}
+
+async function retryShiftCheck() {
+  shiftError.value = ''
+  await posCart.loadActiveSession()
+  if (!posCart.hasOpenSession) {
+    await loadRegisters()
+  }
+}
+
+async function openShift() {
+  if (!selectedRegisterId.value) return
+  if (!(openingFloatInput.value >= 0)) {
+    shiftError.value = 'Opening float cannot be negative'
+    return
+  }
+  isOpeningShift.value = true
+  shiftError.value = ''
+  try {
+    await posCart.openSession(String(selectedRegisterId.value), openingFloatInput.value)
+    lastZReport.value = null
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not open the shift'
+  } finally {
+    isOpeningShift.value = false
+  }
+}
+
 async function finalizeSale() {
+  if (isFinalizing.value) return
+  checkoutError.value = ''
+  isFinalizing.value = true
+  try {
+    await runFinalizeSale()
+  } finally {
+    isFinalizing.value = false
+  }
+}
+
+async function runFinalizeSale() {
   const itemsSnapshot = JSON.parse(JSON.stringify(posCart.items))
   const subtotalSnapshot = posCart.subtotal
   const discountSnapshot = posCart.discountTotal
@@ -1538,6 +1700,11 @@ async function finalizeSale() {
   const custNameSnapshot = posCart.customer.name
 
   const res = await posCart.completeCheckout()
+  if (!res.success) {
+    // Nothing was sold: the cart and tenders are intact so the cashier can fix the problem and retry.
+    checkoutError.value = res.error || 'The sale could not be completed.'
+    return
+  }
   if (res.success) {
     latestOrderReceipt.value = {
       receiptNumber: res.receiptNumber,
@@ -1549,7 +1716,7 @@ async function finalizeSale() {
       totalDue: totalDueSnapshot,
       totalPaid: totalPaidSnapshot,
       changeDue: res.changeDue,
-      receiptHash: `SHA-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+      receiptHash: res.receiptHash ? `SHA-${res.receiptHash.slice(0, 8).toUpperCase()}` : (res.isOffline ? 'PENDING-SYNC' : ''),
     }
 
     showPaymentModal.value = false
@@ -1564,17 +1731,27 @@ function printThermalReceipt() {
 }
 
 // Shift Handlers
-function performSafeDrop() {
-  if (safeDropAmount.value && safeDropAmount.value > 0) {
-    posCart.recordSafeDrop(safeDropAmount.value)
+async function performSafeDrop() {
+  if (!(safeDropAmount.value && safeDropAmount.value > 0)) return
+  shiftError.value = ''
+  try {
+    await posCart.recordSafeDrop(safeDropAmount.value)
     safeDropAmount.value = undefined
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not record the safe drop'
   }
 }
 
-function performCloseSession() {
+async function performCloseSession() {
   const counted = countedCashAmount.value ?? 0
-  posCart.closeSession(counted)
-  showShiftModal.value = false
+  shiftError.value = ''
+  try {
+    lastZReport.value = await posCart.closeSession(counted)
+    countedCashAmount.value = undefined
+    showShiftModal.value = false
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not close the shift'
+  }
 }
 
 // Customer Handlers
@@ -1605,11 +1782,17 @@ function applyQuickDiscount(pct: number) {
 }
 
 async function syncOfflineOrders() {
-  await posCart.syncOfflineQueue()
+  const res = await posCart.syncOfflineQueue()
+  if (res.failed > 0) {
+    shiftError.value = `${res.failed} offline sale(s) could not be synced and are still queued.`
+  }
 }
 
 // Global Keyboard Navigation Listener (F1 - F10, Esc)
 function handleGlobalKeys(e: KeyboardEvent) {
+  // No hotkeys while the "Open shift" prompt is blocking the screen.
+  if (needsShift.value) return
+
   // Ignore inside inputs if not a Function key or Esc
   const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
 
@@ -1658,12 +1841,24 @@ function handleGlobalKeys(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleGlobalKeys)
   }
   fetchCatalog()
   fetchCustomers()
+  await posCart.loadActiveSession()
+  sessionChecked.value = true
+  if (!posCart.hasOpenSession) {
+    await loadRegisters()
+  }
+})
+
+// After a shift closes, the prompt reappears and needs the register list again.
+watch(() => posCart.hasOpenSession, (open) => {
+  if (!open && sessionChecked.value && registerOptions.value.length === 0) {
+    loadRegisters()
+  }
 })
 
 watch(showCustomerModal, (val) => {

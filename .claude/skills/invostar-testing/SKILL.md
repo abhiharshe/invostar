@@ -58,3 +58,23 @@ Unit tests for the logic + handler tests (incl. tenant and permission cases) + a
 ## 7. Check that new tests can fail
 
 A test written after (or alongside) the code has never been seen red. For money, stock and tenant paths, temporarily break the behavior (skip the stock deduction, drop an `organization_id` filter), confirm the matching tests fail, then restore. Back up the files first and re-run the suite after restoring.
+
+## 8. Running Playwright against an isolated stack (does not touch dev data or your dev server)
+
+```bash
+# 1. scratch DB with the full schema and seeds
+createdb -h localhost invostar_e2e   # or psql -c "CREATE DATABASE invostar_e2e"
+for f in backend/migrations/0*.up.sql; do psql -h localhost -d invostar_e2e -q -f $f; done
+for f in backend/seeds/0{1,2,3}_*.sql; do psql -h localhost -d invostar_e2e -q -f $f; done
+# 2. gateway on its own port, 3. Nuxt dev on its own port pointing at it
+(cd backend && go build -o /tmp/inv-gateway ./cmd/gateway)
+APP_ENV=development APP_PORT=8081 DATABASE_URL="postgres://localhost:5432/invostar_e2e?sslmode=disable" REDIS_HOST=localhost \
+  JWT_SECRET=dev-secret-0123456789 JWT_REFRESH_SECRET=dev-refresh-0123456789 CORS_ALLOWED_ORIGINS=http://localhost:3100 /tmp/inv-gateway &
+(cd frontend && NUXT_API_PROXY_TARGET=http://localhost:8081 npx nuxt dev --port 3100 &)
+# 4. run
+(cd frontend && PLAYWRIGHT_TEST_BASE_URL=http://localhost:3100 npx playwright test tests/e2e/pos_checkout.spec.ts)
+```
+Login: `admin@invostar.local` / `Invostar@2026` (seed 02). Stop the servers, drop the DB, and remove any extra git worktree afterwards.
+
+Spec hygiene learned the hard way: wait for `networkidle` before typing into the login form (Nuxt dev hydration wipes early input); do not use `text=` / `button:has-text()` locators that also match hidden `v-show` modals (they are in the DOM); match real button labels (they drift: "Exact Cash", "Resume"); when a UI test passes, still verify the database rows it should have created. To know whether a failing test is yours, run the original spec against a `git worktree` of `HEAD` on another port.
+

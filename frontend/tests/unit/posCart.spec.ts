@@ -3,6 +3,22 @@ import { setActivePinia, createPinia } from 'pinia'
 import { usePosCartStore } from '../../stores/posCart'
 import { getStoredOfflineOrders, resetStorageForTesting } from '../../utils/posIndexedDB'
 
+// Checkout requires an open shift; these tests are about checkout itself, so start with one.
+function giveOpenShift(cart: ReturnType<typeof usePosCartStore>) {
+  cart.session = {
+    id: '0b9f2c47-5a1e-4c55-8a39-2f7e1d9b0002',
+    registerId: '7a3f6a52-6c1f-4f0e-9d0e-0d3d6f1c0001',
+    registerCode: 'REG-01',
+    cashierName: 'Test Cashier',
+    openingFloat: 100,
+    status: 'open',
+    openedAt: new Date().toISOString(),
+    totalCashSales: 0,
+    totalCardSales: 0,
+    totalSafeDrops: 0,
+  }
+}
+
 describe('usePosCartStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -234,6 +250,7 @@ describe('usePosCartStore', () => {
 
   it('handles offline checkout and queues order for sync and persistent storage', async () => {
     const cart = usePosCartStore()
+    giveOpenShift(cart)
     cart.isOnline = false
 
     cart.addItem({
@@ -261,6 +278,7 @@ describe('usePosCartStore', () => {
 
   it('hydrates offline orders from persistent storage across store reinitializations', async () => {
     const cart1 = usePosCartStore()
+    giveOpenShift(cart1)
     cart1.isOnline = false
 
     cart1.addItem({
@@ -286,6 +304,7 @@ describe('usePosCartStore', () => {
 
   it('syncs offline queue with backend and clears persistent storage', async () => {
     const cart = usePosCartStore()
+    giveOpenShift(cart)
     cart.isOnline = false
 
     cart.addItem({
@@ -318,6 +337,7 @@ describe('usePosCartStore', () => {
 
   it('handles online checkout and sends order to POS API', async () => {
     const cart = usePosCartStore()
+    giveOpenShift(cart)
     cart.isOnline = true
 
     const fetchMock = vi.fn().mockResolvedValue({

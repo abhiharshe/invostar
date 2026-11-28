@@ -3,7 +3,7 @@ import { useAuthStore } from './auth'
 import {
   getStoredOfflineOrders,
   saveStoredOfflineOrder,
-  clearStoredOfflineOrders,
+  removeStoredOfflineOrder,
   getStoredParkedCarts,
   saveStoredParkedCart,
   removeStoredParkedCart,
@@ -91,6 +91,7 @@ export interface OfflineOrder {
   receiptNumber: string
   sessionId: string
   registerId: string
+  customerId?: string
   customerName: string
   items: CartLineItem[]
   payments: TenderPayment[]
@@ -100,6 +101,186 @@ export interface OfflineOrder {
   totalDue: number
   changeGiven: number
   createdAt: string
+}
+
+// ---------------------------------------------------------------------------------------------
+// API plumbing (the store talks to the POS API with the global $fetch so it can run in tests)
+// ---------------------------------------------------------------------------------------------
+
+interface ApiSession {
+  id: string
+  register_id: string
+  register_name?: string
+  cashier_name?: string
+  status: 'open' | 'closed'
+  opening_float: number | string
+  total_cash_sales: number | string
+  total_card_sales: number | string
+  total_safe_drops: number | string
+  counted_cash?: number | string
+  variance?: number | string
+  opened_at: string
+}
+
+interface ApiEnvelope<T> {
+  success: boolean
+  data?: T
+}
+
+interface ApiFailure {
+  status?: number
+  code?: string
+  message: string
+}
+
+interface OrderApiResult {
+  id: string
+  order_number: string
+  receipt_hash?: string
+}
+
+interface SyncApiResult {
+  processed_count: number
+  failed?: Array<{ sync_id: string; code: string; message: string }>
+}
+
+export interface CheckoutResult {
+  success: boolean
+  receiptNumber: string
+  changeDue: number
+  isOffline: boolean
+  receiptHash?: string
+  error?: string
+}
+
+export interface ShiftSummary {
+  openingFloat: number
+  totalCashSales: number
+  totalCardSales: number
+  totalSafeDrops: number
+  countedCash: number
+  expectedCash: number
+  variance: number
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isUuid(value: string | undefined | null): boolean {
+  return !!value && UUID_PATTERN.test(value)
+}
+
+function newUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16)
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
+/** Round to cents so floating point artifacts (0.1 * 3) never reach the API's exact-decimal checks. */
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100
+}
+
+function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  try {
+    const authStore = useAuthStore()
+    if (authStore.tokens?.access_token) {
+      headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
+    }
+    if (authStore.activeBranch?.id) {
+      headers['X-Branch-ID'] = authStore.activeBranch.id
+    }
+  } catch {
+    // Auth store unavailable (standalone / test context)
+  }
+  return headers
+}
+
+/** A failure with no HTTP status is a network failure; anything with a status is a server answer. */
+function failureOf(err: unknown): ApiFailure {
+  const e = err as {
+    statusCode?: number
+    status?: number
+    message?: string
+    data?: { error?: { code?: string; message?: string } }
+    response?: { status?: number; _data?: { error?: { code?: string; message?: string } } }
+  }
+  const body = e?.response?._data?.error ?? e?.data?.error
+  return {
+    status: e?.response?.status ?? e?.statusCode ?? e?.status,
+    code: body?.code,
+    message: body?.message ?? e?.message ?? 'Request failed',
+  }
+}
+
+function emptySession(): CashierSession {
+  return {
+    id: '',
+    registerId: '',
+    registerCode: '',
+    cashierName: '',
+    openingFloat: 0,
+    status: 'closed',
+    openedAt: '',
+    totalCashSales: 0,
+    totalCardSales: 0,
+    totalSafeDrops: 0,
+  }
+}
+
+function mapSession(d: ApiSession): CashierSession {
+  return {
+    id: d.id,
+    registerId: d.register_id,
+    registerCode: d.register_name || '',
+    cashierName: d.cashier_name || '',
+    openingFloat: Number(d.opening_float),
+    status: d.status,
+    openedAt: d.opened_at,
+    totalCashSales: Number(d.total_cash_sales),
+    totalCardSales: Number(d.total_card_sales),
+    totalSafeDrops: Number(d.total_safe_drops),
+  }
+}
+
+/** One order as the API expects it, used for both live checkout and offline sync. */
+function buildOrderBody(o: OfflineOrder) {
+  return {
+    register_id: o.registerId,
+    session_id: o.sessionId,
+    customer_id: o.customerId || undefined,
+    customer_name: o.customerName,
+    sync_id: o.syncId,
+    receipt_number: o.receiptNumber || undefined,
+    created_at: o.createdAt,
+    items: o.items.map(it => ({
+      variant_id: it.variantId,
+      sku: it.sku,
+      product_name: it.name,
+      variant_name: it.name,
+      quantity: it.quantity,
+      uom_code: it.uomCode || 'PCS',
+      conversion_factor: it.uomConversionFactor || 1,
+      unit_price: round2(it.price),
+      discount_amount: round2(it.lineDiscount),
+      tax_rate: (it.taxRate ?? 0) / 100,
+      tax_amount: round2(it.taxAmount),
+      line_total: round2(it.total),
+    })),
+    payments: o.payments.map(p => ({
+      payment_method: p.method,
+      amount: round2(p.amount),
+      reference_code: p.reference || '',
+    })),
+    subtotal: round2(o.subtotal),
+    tax_amount: round2(o.taxTotal),
+    discount_amount: round2(o.discountTotal),
+    total_due: round2(o.totalDue),
+  }
 }
 
 export const usePosCartStore = defineStore('posCart', () => {
@@ -119,18 +300,10 @@ export const usePosCartStore = defineStore('posCart', () => {
   const offlineQueue = ref<OfflineOrder[]>([])
   const isOnline = ref<boolean>(true)
 
-  const session = ref<CashierSession>({
-    id: 's1000000-0000-0000-0000-000000000001',
-    registerId: 'r1000000-0000-0000-0000-000000000001',
-    registerCode: 'REG-01',
-    cashierName: 'Alex Morgan',
-    openingFloat: 150.00,
-    status: 'open',
-    openedAt: new Date().toISOString(),
-    totalCashSales: 0,
-    totalCardSales: 0,
-    totalSafeDrops: 0,
-  })
+  // No shift is open until the cashier opens one (or the server reports an active one).
+  const session = ref<CashierSession>(emptySession())
+  const sessionError = ref<string>('')
+  const hasOpenSession = computed(() => session.value.status === 'open' && !!session.value.id)
 
   // Offline & Parked Carts Storage Hydration
   async function loadOfflineQueue(): Promise<void> {
@@ -541,218 +714,191 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments.value = []
   }
 
-  // Cashier Session Operations
-  function openSession(floatAmount: number) {
-    session.value = {
-      id: `s-${Date.now()}`,
-      registerId: 'r1000000-0000-0000-0000-000000000001',
-      registerCode: 'REG-01',
-      cashierName: 'Alex Morgan',
-      openingFloat: floatAmount,
-      status: 'open',
-      openedAt: new Date().toISOString(),
-      totalCashSales: 0,
-      totalCardSales: 0,
-      totalSafeDrops: 0,
+  // Cashier Session Operations (all persisted by the POS API)
+  async function loadActiveSession(): Promise<void> {
+    sessionError.value = ''
+    try {
+      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/active', { headers: authHeaders() })
+      session.value = res?.data ? mapSession(res.data) : emptySession()
+    } catch (err) {
+      const f = failureOf(err)
+      if (f.status === 404) {
+        session.value = emptySession()
+        return
+      }
+      // Network or server trouble: keep whatever shift we already know about and tell the page.
+      sessionError.value = f.message
     }
   }
 
-  function closeSession(countedCash: number) {
-    const expected = session.value.openingFloat + session.value.totalCashSales - session.value.totalSafeDrops
-    const variance = countedCash - expected
-    session.value.status = 'closed'
-    return {
-      openingFloat: session.value.openingFloat,
-      totalCashSales: session.value.totalCashSales,
-      totalCardSales: session.value.totalCardSales,
-      totalSafeDrops: session.value.totalSafeDrops,
-      countedCash,
-      expectedCash: expected,
-      variance,
+  async function openSession(registerId: string, floatAmount: number): Promise<void> {
+    try {
+      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/open', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: { register_id: registerId, opening_float: round2(floatAmount) },
+      })
+      if (!res?.data) throw new Error('Unexpected response while opening the shift')
+      session.value = mapSession(res.data)
+    } catch (err) {
+      throw new Error(failureOf(err).message)
     }
   }
 
-  function recordSafeDrop(amount: number) {
-    session.value.totalSafeDrops += amount
+  async function closeSession(countedCash: number): Promise<ShiftSummary> {
+    try {
+      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/close', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: { session_id: session.value.id, counted_cash: round2(countedCash) },
+      })
+      if (!res?.data) throw new Error('Unexpected response while closing the shift')
+      const closed = mapSession(res.data)
+      session.value = closed
+      return {
+        openingFloat: closed.openingFloat,
+        totalCashSales: closed.totalCashSales,
+        totalCardSales: closed.totalCardSales,
+        totalSafeDrops: closed.totalSafeDrops,
+        countedCash: Number(res.data.counted_cash ?? countedCash),
+        expectedCash: closed.openingFloat + closed.totalCashSales - closed.totalSafeDrops,
+        variance: Number(res.data.variance ?? 0),
+      }
+    } catch (err) {
+      throw new Error(failureOf(err).message)
+    }
+  }
+
+  async function recordSafeDrop(amount: number, reason?: string): Promise<void> {
+    try {
+      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/safe-drop', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: { session_id: session.value.id, amount: round2(amount), reason },
+      })
+      if (!res?.data) throw new Error('Unexpected response while recording the safe drop')
+      session.value = mapSession(res.data)
+    } catch (err) {
+      throw new Error(failureOf(err).message)
+    }
   }
 
   // Finalize Sale & Checkout
-  async function completeCheckout(): Promise<{ success: boolean; receiptNumber: string; changeDue: number; isOffline: boolean }> {
-    let receiptNum = isOnline.value
-      ? `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
-      : `OFF-${session.value.registerCode}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`
-
+  async function completeCheckout(): Promise<CheckoutResult> {
     const finalChange = changeDue.value
+    if (!hasOpenSession.value) {
+      return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: 'Open a shift before selling.' }
+    }
+
     const totalCashPaid = payments.value.filter(p => p.method === 'cash').reduce((acc, p) => acc + p.amount, 0)
     const netCash = Math.max(0, totalCashPaid - finalChange)
-    const cardPaid = payments.value.filter(p => p.method === 'card' || p.method === 'qr').reduce((acc, p) => acc + p.amount, 0)
+    const cardPaid = payments.value.filter(p => p.method !== 'cash').reduce((acc, p) => acc + p.amount, 0)
 
-    session.value.totalCashSales += netCash
-    session.value.totalCardSales += cardPaid
+    // The sync id is generated once per sale and reused if the sale has to be queued, so the
+    // server can recognise a retry of a sale it already recorded and never double-count it.
+    const order: OfflineOrder = {
+      syncId: newUuid(),
+      receiptNumber: '',
+      sessionId: session.value.id,
+      registerId: session.value.registerId,
+      customerId: customer.value.id || undefined,
+      customerName: customer.value.name,
+      items: JSON.parse(JSON.stringify(items.value)),
+      payments: JSON.parse(JSON.stringify(payments.value)),
+      subtotal: subtotal.value,
+      discountTotal: discountTotal.value,
+      taxTotal: taxTotal.value,
+      totalDue: totalDue.value,
+      changeGiven: finalChange,
+      createdAt: new Date().toISOString(),
+    }
+
+    const recordSale = () => {
+      session.value.totalCashSales += netCash
+      session.value.totalCardSales += cardPaid
+      clearCart()
+    }
+
+    const queueOffline = async (): Promise<CheckoutResult> => {
+      const day = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+      order.receiptNumber = `OFF-${session.value.registerCode || 'REG'}-${day}-${Math.floor(100 + Math.random() * 900)}`
+      offlineQueue.value.push(order)
+      await saveStoredOfflineOrder(order)
+      recordSale()
+      return { success: true, receiptNumber: order.receiptNumber, changeDue: finalChange, isOffline: true }
+    }
 
     if (!isOnline.value) {
-      // Offline mode: queue order for later batch sync and persist to IndexedDB
-      const offlineOrder: OfflineOrder = {
-        syncId: `sync-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        receiptNumber: receiptNum,
-        sessionId: session.value.id,
-        registerId: session.value.registerId,
-        customerName: customer.value.name,
-        items: JSON.parse(JSON.stringify(items.value)),
-        payments: JSON.parse(JSON.stringify(payments.value)),
-        subtotal: subtotal.value,
-        discountTotal: discountTotal.value,
-        taxTotal: taxTotal.value,
-        totalDue: totalDue.value,
-        changeGiven: finalChange,
-        createdAt: new Date().toISOString(),
-      }
-
-      offlineQueue.value.push(offlineOrder)
-      await saveStoredOfflineOrder(offlineOrder)
-
-      clearCart()
-      return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: true }
-    }
-
-    // Online mode: submit directly to backend POST /api/v1/pos/orders
-    const orderPayload = {
-      register_id: session.value.registerId,
-      session_id: session.value.id,
-      customer_id: customer.value.id || undefined,
-      customer_name: customer.value.name,
-      items: items.value.map(it => ({
-        variant_id: it.variantId,
-        sku: it.sku,
-        product_name: it.name,
-        variant_name: it.name,
-        quantity: it.quantity,
-        uom_code: it.uomCode || 'PCS',
-        conversion_factor: it.uomConversionFactor || 1,
-        unit_price: it.price,
-        discount_amount: it.lineDiscount,
-        tax_rate: (it.taxRate || 10) / 100,
-        tax_amount: it.taxAmount,
-        line_total: it.total,
-      })),
-      payments: payments.value.map(p => ({
-        payment_method: p.method,
-        amount: p.amount,
-        reference_code: p.reference || '',
-      })),
-      subtotal: subtotal.value,
-      tax_amount: taxTotal.value,
-      discount_amount: discountTotal.value,
-      total_due: totalDue.value,
-    }
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    }
-    try {
-      const authStore = useAuthStore()
-      if (authStore.tokens?.access_token) {
-        headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
-      }
-      if (authStore.activeBranch?.id) {
-        headers['X-Branch-ID'] = authStore.activeBranch.id
-      }
-    } catch {
-      // Standalone / test fallback
+      return queueOffline()
     }
 
     try {
-      const res = await $fetch<{
-        success: boolean
-        data?: {
-          id: string
-          order_number: string
-        }
-      }>('/api/v1/pos/orders', {
+      const res = await $fetch<ApiEnvelope<OrderApiResult>>('/api/v1/pos/orders', {
         method: 'POST',
-        headers,
-        body: orderPayload,
-      }).catch((err) => {
-        console.warn('POS online order network failure:', err)
-        return null
+        headers: authHeaders(),
+        body: buildOrderBody(order),
       })
-
-      if (res?.data?.order_number) {
-        receiptNum = res.data.order_number
+      if (!res?.data?.order_number) {
+        return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: 'The server did not confirm the sale. Nothing was cleared; try again.' }
+      }
+      recordSale()
+      return {
+        success: true,
+        receiptNumber: res.data.order_number,
+        receiptHash: res.data.receipt_hash,
+        changeDue: finalChange,
+        isOffline: false,
       }
     } catch (err) {
-      console.warn('POS checkout exception:', err)
+      const f = failureOf(err)
+      if (f.status === undefined) {
+        // No answer from the server at all: keep the sale safely queued instead of losing it.
+        return queueOffline()
+      }
+      // The server answered and refused the sale: keep the cart so the cashier can fix and retry.
+      return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: f.message }
     }
-
-    clearCart()
-    return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: false }
   }
 
-  async function syncOfflineQueue(): Promise<{ synced: number }> {
+  async function syncOfflineQueue(): Promise<{ synced: number; failed: number }> {
     if (offlineQueue.value.length === 0) {
       await loadOfflineQueue()
     }
-    if (offlineQueue.value.length === 0) {
-      return { synced: 0 }
+    const queued = offlineQueue.value
+    if (queued.length === 0) {
+      return { synced: 0, failed: 0 }
     }
 
+    // Orders captured before real shifts existed carry placeholder ids the API can never accept.
+    const sendable = queued.filter(o => isUuid(o.sessionId) && isUuid(o.registerId))
+    if (sendable.length === 0) {
+      return { synced: 0, failed: queued.length }
+    }
+
+    let result: SyncApiResult | undefined
     try {
-      // Post to /api/v1/pos/sync/batch
-      const payload = {
-        orders: offlineQueue.value.map(o => ({
-          sync_id: o.syncId,
-          session_id: o.sessionId,
-          register_id: o.registerId,
-          customer_name: o.customerName,
-          items: o.items.map(it => ({
-            variant_id: it.variantId,
-            sku: it.sku,
-            quantity: it.quantity,
-            unit_price: it.price,
-            uom_code: it.uomCode,
-            total_price: it.total,
-          })),
-          payments: o.payments.map(p => ({
-            method: p.method,
-            amount: p.amount,
-            reference_code: p.reference,
-          })),
-          subtotal: o.subtotal,
-          tax_total: o.taxTotal,
-          discount_total: o.discountTotal,
-          total_due: o.totalDue,
-          created_at: o.createdAt,
-        })),
-      }
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      }
-      try {
-        const authStore = useAuthStore()
-        if (authStore.tokens?.access_token) {
-          headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
-        }
-        if (authStore.activeBranch?.id) {
-          headers['X-Branch-ID'] = authStore.activeBranch.id
-        }
-      } catch {
-        // Ignore if auth store is not initialized in standalone test context
-      }
-
-      const res = await $fetch<{ success: boolean; data?: { processed_count: number } }>('/api/v1/pos/sync/batch', {
+      const res = await $fetch<ApiEnvelope<SyncApiResult>>('/api/v1/pos/sync/batch', {
         method: 'POST',
-        headers,
-        body: payload,
-      }).catch(() => null)
-
-      const count = res?.data?.processed_count ?? offlineQueue.value.length
-      offlineQueue.value = []
-      await clearStoredOfflineOrders()
-      return { synced: count }
+        headers: authHeaders(),
+        body: { orders: sendable.map(buildOrderBody) },
+      })
+      result = res?.data
     } catch {
-      return { synced: 0 }
+      result = undefined
     }
+    if (!result) {
+      // The request itself failed: keep everything queued for the next attempt.
+      return { synced: 0, failed: queued.length }
+    }
+
+    const rejected = new Set((result.failed ?? []).map(f => f.sync_id))
+    const accepted = sendable.filter(o => !rejected.has(o.syncId))
+    for (const o of accepted) {
+      await removeStoredOfflineOrder(o.syncId)
+    }
+    const acceptedIds = new Set(accepted.map(o => o.syncId))
+    offlineQueue.value = queued.filter(o => !acceptedIds.has(o.syncId))
+    return { synced: accepted.length, failed: offlineQueue.value.length }
   }
 
   return {
@@ -769,6 +915,8 @@ export const usePosCartStore = defineStore('posCart', () => {
     parkedCarts,
     offlineQueue,
     session,
+    sessionError,
+    hasOpenSession,
     isOnline,
     subtotal,
     discountTotal,
@@ -796,6 +944,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     addPayment,
     removePayment,
     clearPayments,
+    loadActiveSession,
     openSession,
     closeSession,
     recordSafeDrop,

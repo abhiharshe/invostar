@@ -63,3 +63,16 @@ When formatting thermal receipts:
 4. Cut paper: `0x1D, 0x56, 0x41, 0x00` (`GS V 65 0`).
 5. **Cash Drawer Pulse:** `0x1B, 0x70, 0x00, 0x19, 0xFA` (`ESC p 0 25 250`).
 
+---
+
+## 5. Shift, checkout and offline-sync contract (store <-> API)
+
+The `posCart` store talks to the POS API with the global `$fetch`. Rules to keep:
+
+1. **No shift, no sale.** `session` starts empty; the page calls `loadActiveSession()` on mount and shows a blocking "Open Cashier Shift" prompt (register picker + opening float) until `hasOpenSession`. Shift open/close/safe drop go through `/pos/sessions/*` and take their totals from the server; never fake a session id.
+2. **Checkout never fakes success.** `completeCheckout()` returns `{ success, error?, receiptNumber, receiptHash?, isOffline }`. A server answer with a status (409 insufficient stock, 400 validation, 500) returns `success:false`, **keeps the cart and tenders**, and the page shows the message in the payment modal. Only a response with **no HTTP status** (network failure) queues the sale offline. A 2xx without `order_number` is treated as failure.
+3. **Idempotency.** One UUID `sync_id` per sale, reused if the sale is queued, so a sale the server already recorded cannot be duplicated on sync. Legacy non-UUID ids are accepted by the server (hashed to a UUID), but legacy queued orders with placeholder session/register ids are never sent and stay queued.
+4. **One payload builder** (`buildOrderBody`) serves checkout and sync, using the API field names (`payment_method`, `conversion_factor`, `tax_amount`, `line_total`, `discount_amount`, `total_due`). All money is rounded to cents before sending, since the server compares payments to the total exactly.
+5. **Sync keeps what failed.** `syncOfflineQueue()` removes only the orders the server accepted (or already had) from memory and IndexedDB; rejected ones stay queued and are counted in `failed`. A failed request keeps everything.
+6. **Known limitations:** the open shift is not cached locally, so reloading the page while offline cannot start a new offline sale; card/QR tenders are still booked to the cash account server-side; `tax_rate` is informational only.
+
