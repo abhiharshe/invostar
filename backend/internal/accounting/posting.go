@@ -1,0 +1,113 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
+)
+
+// BuildSaleLines returns the balanced journal lines for a sale or invoice:
+//
+//	Dr debitAcct   total
+//	Cr revenueAcct total - tax   (skipped if zero)
+//	Cr taxAcct     tax           (skipped if zero)
+//
+// Revenue is derived from total and tax, so the entry balances by construction
+// regardless of how discounts were applied upstream. Amounts are rounded to
+// 2 decimal places (half away from zero, i.e. Half-Up for positive amounts).
+func BuildSaleLines(debitAcct, revenueAcct, taxAcct uuid.UUID, total, tax decimal.Decimal) ([]JournalLine, error) {
+	total = total.Round(2)
+	tax = tax.Round(2)
+
+	if total.LessThanOrEqual(decimal.Zero) {
+		return nil, fmt.Errorf("sale total must be positive, got %s", total)
+	}
+	if tax.IsNegative() {
+		return nil, fmt.Errorf("sale tax cannot be negative, got %s", tax)
+	}
+	if tax.GreaterThan(total) {
+		return nil, fmt.Errorf("sale tax %s exceeds total %s", tax, total)
+	}
+	if tax.GreaterThan(decimal.Zero) && taxAcct == uuid.Nil {
+		return nil, errors.New("sale has tax but no tax account was supplied")
+	}
+
+	lines := []JournalLine{{AccountID: debitAcct, Debit: total, Credit: decimal.Zero}}
+	if revenue := total.Sub(tax); revenue.GreaterThan(decimal.Zero) {
+		lines = append(lines, JournalLine{AccountID: revenueAcct, Debit: decimal.Zero, Credit: revenue})
+	}
+	if tax.GreaterThan(decimal.Zero) {
+		lines = append(lines, JournalLine{AccountID: taxAcct, Debit: decimal.Zero, Credit: tax})
+	}
+	return lines, nil
+}
+
+// BuildSettlementLines returns the two balanced lines for moving an amount between accounts
+// (for example a customer payment: Dr cash/bank, Cr accounts receivable).
+func BuildSettlementLines(debitAcct, creditAcct uuid.UUID, amount decimal.Decimal) ([]JournalLine, error) {
+	amount = amount.Round(2)
+	if amount.LessThanOrEqual(decimal.Zero) {
+		return nil, fmt.Errorf("settlement amount must be positive, got %s", amount)
+	}
+	return []JournalLine{
+		{AccountID: debitAcct, Debit: amount, Credit: decimal.Zero},
+		{AccountID: creditAcct, Debit: decimal.Zero, Credit: amount},
+	}, nil
+}
+
+// PostSaleTx resolves the accounts by number and posts a balanced sale entry inside tx.
+// Any missing account is an error, so the caller's transaction must roll back instead of
+// committing a business document without its journal. A zero-total sale posts nothing
+// and returns (nil, nil).
+func (s *Service) PostSaleTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, debitAcctNo, revenueAcctNo string, total, tax decimal.Decimal) (*JournalEntry, error) {
+
+	if total.Round(2).IsZero() {
+		return nil, nil
+	}
+
+	debitID, err := s.GetAccountID(ctx, tx, orgID, debitAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	revenueID, err := s.GetAccountID(ctx, tx, orgID, revenueAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	taxID := uuid.Nil
+	if tax.Round(2).GreaterThan(decimal.Zero) {
+		if taxID, err = s.GetAccountID(ctx, tx, orgID, AcctSalesTaxPayable); err != nil {
+			return nil, err
+		}
+	}
+
+	lines, err := BuildSaleLines(debitID, revenueID, taxID, total, tax)
+	if err != nil {
+		return nil, fmt.Errorf("building %s journal lines: %w", refType, err)
+	}
+	return s.PostJournalEntryTx(ctx, tx, orgID, refType, refID, narration, branchID, lines)
+}
+
+// PostSettlementTx resolves two accounts by number and posts Dr debitAcctNo / Cr creditAcctNo
+// for amount inside tx. A missing account is an error.
+func (s *Service) PostSettlementTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, debitAcctNo, creditAcctNo string, amount decimal.Decimal) (*JournalEntry, error) {
+
+	debitID, err := s.GetAccountID(ctx, tx, orgID, debitAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	creditID, err := s.GetAccountID(ctx, tx, orgID, creditAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := BuildSettlementLines(debitID, creditID, amount)
+	if err != nil {
+		return nil, fmt.Errorf("building %s journal lines: %w", refType, err)
+	}
+	return s.PostJournalEntryTx(ctx, tx, orgID, refType, refID, narration, branchID, lines)
+}

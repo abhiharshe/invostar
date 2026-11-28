@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/response"
@@ -264,6 +265,9 @@ func (h *Handler) GetActiveSession(w http.ResponseWriter, r *http.Request) {
 	response.Error(w, http.StatusNotFound, "NO_ACTIVE_SESSION", "No active cashier session found")
 }
 
+// ledger posts balanced journal entries for completed sales (stateless).
+var ledger = accounting.NewService()
+
 // CreateOrder finalizes a point-of-sale checkout order.
 func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	var req CreateOrderRequest
@@ -407,54 +411,12 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
-			// Automatic Double-Entry Journal Posting for POS Sale
-			var cashAccID, revAccID, taxAccID uuid.UUID
-			_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '1010' LIMIT 1`, orgID).Scan(&cashAccID)
-			_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '4010' LIMIT 1`, orgID).Scan(&revAccID)
-			if req.TaxAmount.GreaterThan(decimal.Zero) {
-				_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '2110' LIMIT 1`, orgID).Scan(&taxAccID)
-			}
-
-			if cashAccID != uuid.Nil && revAccID != uuid.Nil {
-				netRevenue := req.Subtotal.Sub(req.DiscountAmount)
-				if req.TaxAmount.IsZero() || taxAccID == uuid.Nil {
-					netRevenue = req.TotalDue
-				}
-
-				entryID := uuid.New()
-				var jCount int
-				_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&jCount)
-				jEntryNumber := fmt.Sprintf("JRN-%s-%04d", time.Now().Format("20060102"), jCount+1)
-				jNarration := fmt.Sprintf("POS Checkout Sale Order #%s", orderNumber)
-
-				_, jErr := tx.Exec(ctx, `
-					INSERT INTO journal_entries (
-						id, organization_id, entry_number, entry_date, reference_type, reference_id, narration, created_at
-					) VALUES (
-						$1, $2, $3, CURRENT_DATE, 'pos_order', $4, $5, NOW()
-					)
-				`, entryID, orgID, jEntryNumber, orderID, jNarration)
-				if jErr == nil {
-					// 1. Debit Cash on Hand
-					_, _ = tx.Exec(ctx, `
-						INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
-						VALUES (gen_random_uuid(), $1, $2, $3, 0.00, NOW())
-					`, entryID, cashAccID, req.TotalDue)
-
-					// 2. Credit Sales Revenue
-					_, _ = tx.Exec(ctx, `
-						INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
-						VALUES (gen_random_uuid(), $1, $2, 0.00, $3, NOW())
-					`, entryID, revAccID, netRevenue)
-
-					// 3. Credit Tax Output Payable (if tax > 0)
-					if req.TaxAmount.GreaterThan(decimal.Zero) && taxAccID != uuid.Nil {
-						_, _ = tx.Exec(ctx, `
-							INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
-							VALUES (gen_random_uuid(), $1, $2, 0.00, $3, NOW())
-						`, entryID, taxAccID, req.TaxAmount)
-					}
-				}
+			// Double-entry posting is part of the checkout transaction: a failure here rolls the
+			// whole sale back instead of committing an order with no journal entry.
+			if _, err := ledger.PostSaleTx(ctx, tx, orgID, "pos_order", orderID,
+				fmt.Sprintf("POS Checkout Sale Order #%s", orderNumber), nil,
+				accounting.AcctCash, accounting.AcctPOSRevenue, req.TotalDue, req.TaxAmount); err != nil {
+				return fmt.Errorf("posting pos sale journal entry: %w", err)
 			}
 
 			return nil

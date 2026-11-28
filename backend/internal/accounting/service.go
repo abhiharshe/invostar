@@ -208,7 +208,9 @@ func (s *Service) PostJournalEntryTx(ctx context.Context, tx pgx.Tx, orgID uuid.
 
 	entryID := uuid.New()
 	var count int
-	_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&count)
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&count); err != nil {
+		return nil, fmt.Errorf("counting journal entries: %w", err)
+	}
 	entryNumber := fmt.Sprintf("JRN-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
 
 	_, err = tx.Exec(ctx, `

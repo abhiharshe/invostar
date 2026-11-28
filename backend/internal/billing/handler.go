@@ -3,6 +3,7 @@ package billing
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,11 +11,15 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
+
+// ledger posts balanced journal entries for invoices and payments (stateless).
+var ledger = accounting.NewService()
 
 func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
@@ -562,54 +567,18 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Automatic Double-Entry Journal Posting for B2B Sales Invoice
-		var arAccID, revAccID, taxAccID uuid.UUID
-		_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '1200' LIMIT 1`, orgID).Scan(&arAccID)
-		_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '4020' LIMIT 1`, orgID).Scan(&revAccID)
-		if taxTotal.GreaterThan(decimal.Zero) {
-			_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '2110' LIMIT 1`, orgID).Scan(&taxAccID)
+		// Double-entry posting is part of the same transaction: if the journal cannot be
+		// written (missing account, unbalanced lines) the invoice must not be committed.
+		var jBranch *uuid.UUID
+		if req.BranchID != uuid.Nil {
+			jBranch = &req.BranchID
 		}
-
-		if arAccID != uuid.Nil && revAccID != uuid.Nil {
-			netRevenue := subtotal.Sub(discountTotal)
-			if taxTotal.IsZero() || taxAccID == uuid.Nil {
-				netRevenue = totalAmount
-			}
-
-			entryID := uuid.New()
-			var jCount int
-			_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&jCount)
-			jEntryNumber := fmt.Sprintf("JRN-%s-%04d-%s", time.Now().Format("20060102"), jCount+1, strings.ToUpper(uuid.New().String()[:4]))
-			jNarration := fmt.Sprintf("Commercial Tax Invoice #%s", invoiceNumber)
-
-			_, jErr := tx.Exec(ctx, `
-				INSERT INTO journal_entries (
-					id, organization_id, entry_number, entry_date, reference_type, reference_id, narration, created_at
-				) VALUES (
-					$1, $2, $3, CURRENT_DATE, 'invoice', $4, $5, NOW()
-				)
-			`, entryID, orgID, jEntryNumber, invoiceID, jNarration)
-			if jErr == nil {
-				// 1. Debit Accounts Receivable
-				_, _ = tx.Exec(ctx, `
-					INSERT INTO journal_lines (id, journal_entry_id, account_id, branch_id, debit, credit, created_at)
-					VALUES (gen_random_uuid(), $1, $2, $3, $4, 0.00, NOW())
-				`, entryID, arAccID, req.BranchID, totalAmount)
-
-				// 2. Credit Sales Revenue
-				_, _ = tx.Exec(ctx, `
-					INSERT INTO journal_lines (id, journal_entry_id, account_id, branch_id, debit, credit, created_at)
-					VALUES (gen_random_uuid(), $1, $2, $3, 0.00, $4, NOW())
-				`, entryID, revAccID, req.BranchID, netRevenue)
-
-				// 3. Credit Tax Output Payable (if tax > 0)
-				if taxTotal.GreaterThan(decimal.Zero) && taxAccID != uuid.Nil {
-					_, _ = tx.Exec(ctx, `
-						INSERT INTO journal_lines (id, journal_entry_id, account_id, branch_id, debit, credit, created_at)
-						VALUES (gen_random_uuid(), $1, $2, $3, 0.00, $4, NOW())
-					`, entryID, taxAccID, req.BranchID, taxTotal)
-				}
-			}
+		if _, err := ledger.PostSaleTx(ctx, tx, orgID, "invoice", invoiceID,
+			fmt.Sprintf("Commercial Tax Invoice #%s", invoiceNumber), jBranch,
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmount, taxTotal); err != nil {
+			slog.Error("posting invoice journal entry", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the invoice was not saved")
+			return
 		}
 
 		if err := tx.Commit(ctx); err != nil {
@@ -891,42 +860,17 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Automatic Double-Entry Journal Posting for Invoice Payment Settlement
-		var cashOrBankAccID, arAccID uuid.UUID
-		accNum := "1010"
+		// Dr cash/bank, Cr accounts receivable, in the same transaction as the payment row.
+		settleAcct := accounting.AcctCash
 		if req.PaymentMethod == "bank_transfer" || req.PaymentMethod == "cheque" {
-			accNum = "1020"
+			settleAcct = accounting.AcctBank
 		}
-		_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = $2 LIMIT 1`, orgID, accNum).Scan(&cashOrBankAccID)
-		_ = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE organization_id = $1 AND account_number = '1200' LIMIT 1`, orgID).Scan(&arAccID)
-
-		if cashOrBankAccID != uuid.Nil && arAccID != uuid.Nil {
-			entryID := uuid.New()
-			var jCount int
-			_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&jCount)
-			jEntryNumber := fmt.Sprintf("JRN-%s-%04d-%s", time.Now().Format("20060102"), jCount+1, strings.ToUpper(uuid.New().String()[:4]))
-			jNarration := fmt.Sprintf("Customer Payment #%s for Invoice", paymentNumber)
-
-			_, jErr := tx.Exec(ctx, `
-				INSERT INTO journal_entries (
-					id, organization_id, entry_number, entry_date, reference_type, reference_id, narration, created_at
-				) VALUES (
-					$1, $2, $3, CURRENT_DATE, 'payment', $4, $5, NOW()
-				)
-			`, entryID, orgID, jEntryNumber, payment.ID, jNarration)
-			if jErr == nil {
-				// 1. Debit Cash/Bank
-				_, _ = tx.Exec(ctx, `
-					INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
-					VALUES (gen_random_uuid(), $1, $2, $3, 0.00, NOW())
-				`, entryID, cashOrBankAccID, req.Amount)
-
-				// 2. Credit Accounts Receivable
-				_, _ = tx.Exec(ctx, `
-					INSERT INTO journal_lines (id, journal_entry_id, account_id, debit, credit, created_at)
-					VALUES (gen_random_uuid(), $1, $2, 0.00, $3, NOW())
-				`, entryID, arAccID, req.Amount)
-			}
+		if _, err := ledger.PostSettlementTx(ctx, tx, orgID, "payment", payment.ID,
+			fmt.Sprintf("Customer Payment #%s for Invoice", paymentNumber), nil,
+			settleAcct, accounting.AcctReceivable, req.Amount); err != nil {
+			slog.Error("posting payment journal entry", "error", err, "payment_id", payment.ID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the payment to the ledger; the payment was not saved")
+			return
 		}
 
 		if err := tx.Commit(ctx); err != nil {
