@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -65,6 +66,13 @@ func BuildSettlementLines(debitAcct, creditAcct uuid.UUID, amount decimal.Decima
 // and returns (nil, nil).
 func (s *Service) PostSaleTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
 	narration string, branchID *uuid.UUID, debitAcctNo, revenueAcctNo string, total, tax decimal.Decimal) (*JournalEntry, error) {
+	return s.PostSaleAtTx(ctx, tx, orgID, refType, refID, narration, branchID, debitAcctNo, revenueAcctNo, total, tax, time.Now().UTC(), PostOptions{})
+}
+
+// PostSaleAtTx is PostSaleTx with an explicit entry date and posting options.
+func (s *Service) PostSaleAtTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, debitAcctNo, revenueAcctNo string, total, tax decimal.Decimal,
+	entryDate time.Time, opts PostOptions) (*JournalEntry, error) {
 
 	if total.Round(2).IsZero() {
 		return nil, nil
@@ -89,13 +97,20 @@ func (s *Service) PostSaleTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, re
 	if err != nil {
 		return nil, fmt.Errorf("building %s journal lines: %w", refType, err)
 	}
-	return s.PostJournalEntryTx(ctx, tx, orgID, refType, refID, narration, branchID, lines)
+	return s.PostJournalEntryAtTx(ctx, tx, orgID, refType, refID, narration, branchID, lines, entryDate, opts)
 }
 
 // PostSettlementTx resolves two accounts by number and posts Dr debitAcctNo / Cr creditAcctNo
 // for amount inside tx. A missing account is an error.
 func (s *Service) PostSettlementTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
 	narration string, branchID *uuid.UUID, debitAcctNo, creditAcctNo string, amount decimal.Decimal) (*JournalEntry, error) {
+	return s.PostSettlementAtTx(ctx, tx, orgID, refType, refID, narration, branchID, debitAcctNo, creditAcctNo, amount, time.Now().UTC(), PostOptions{})
+}
+
+// PostSettlementAtTx is PostSettlementTx with an explicit entry date and posting options.
+func (s *Service) PostSettlementAtTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, debitAcctNo, creditAcctNo string, amount decimal.Decimal,
+	entryDate time.Time, opts PostOptions) (*JournalEntry, error) {
 
 	debitID, err := s.GetAccountID(ctx, tx, orgID, debitAcctNo)
 	if err != nil {
@@ -109,5 +124,5 @@ func (s *Service) PostSettlementTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 	if err != nil {
 		return nil, fmt.Errorf("building %s journal lines: %w", refType, err)
 	}
-	return s.PostJournalEntryTx(ctx, tx, orgID, refType, refID, narration, branchID, lines)
+	return s.PostJournalEntryAtTx(ctx, tx, orgID, refType, refID, narration, branchID, lines, entryDate, opts)
 }

@@ -14,12 +14,15 @@ const (
 	AcctRetainedEarnings    = "3020"
 	AcctPOSRevenue          = "4010"
 	AcctB2BRevenue          = "4020"
+	AcctGainOnAssetDisposal = "4070"
 	AcctFXGain              = "4080"
 	AcctCOGS                = "5010"
 	AcctRent                = "6010"
 	AcctUtilities           = "6020"
+	AcctInventoryShrinkage  = "6030"
 	AcctFXLoss              = "6040"
 	AcctDepreciationExpense = "6050"
+	AcctLossOnAssetDisposal = "6060"
 )
 
 // StandardAccount is one row of the default chart of accounts.
@@ -44,10 +47,13 @@ var StandardChart = []StandardAccount{
 	{AcctRetainedEarnings, "Retained Earnings", TypeEquity},
 	{AcctPOSRevenue, "Retail POS Sales Revenue", TypeRevenue},
 	{AcctB2BRevenue, "B2B Commercial Sales Revenue", TypeRevenue},
+	{AcctGainOnAssetDisposal, "Gain on Asset Disposal", TypeRevenue},
 	{AcctFXGain, "Realized Foreign Exchange Gain", TypeRevenue},
 	{AcctCOGS, "Cost of Goods Sold (COGS)", TypeExpense},
 	{AcctRent, "Store Rent Expense", TypeExpense},
 	{AcctUtilities, "Utilities & Power Expense", TypeExpense},
+	{AcctInventoryShrinkage, "Inventory Shrinkage & Damage", TypeExpense},
 	{AcctFXLoss, "Realized Foreign Exchange Loss", TypeExpense},
 	{AcctDepreciationExpense, "Depreciation Expense", TypeExpense},
+	{AcctLossOnAssetDisposal, "Loss on Asset Disposal", TypeExpense},
 }
