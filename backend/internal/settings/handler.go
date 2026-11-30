@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -1391,7 +1392,7 @@ func (h *Handler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT setting_key, setting_value, data_type, category
+		SELECT setting_key, setting_value, data_type, category, is_secret
 		FROM system_settings
 		WHERE organization_id = $1 AND branch_id IS NULL AND register_id IS NULL
 		ORDER BY category ASC, setting_key ASC
@@ -1407,12 +1408,15 @@ func (h *Handler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
 		Value    json.RawMessage `json:"setting_value"`
 		DataType string          `json:"data_type"`
 		Category string          `json:"category"`
+		IsSecret bool            `json:"is_secret"`
+		HasValue bool            `json:"has_value"`
 	}
 
 	settings := []SettingItem{}
 	for rows.Next() {
 		var s SettingItem
-		if err := rows.Scan(&s.Key, &s.Value, &s.DataType, &s.Category); err == nil {
+		if err := rows.Scan(&s.Key, &s.Value, &s.DataType, &s.Category, &s.IsSecret); err == nil {
+			s.Value, s.HasValue = maskSecretValue(s.IsSecret, s.Value)
 			settings = append(settings, s)
 		}
 	}
@@ -1438,8 +1442,30 @@ func (h *Handler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	secretKeys, err := secretKeySet(r.Context(), h.db, id.OrganizationID)
+	if err != nil {
+		slog.Error("settings: load secret keys failed", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Could not save settings")
+		return
+	}
+
 	b := &pgx.Batch{}
+	queued := 0
 	for key, item := range req {
+		value, isSecret, keep, serr := prepareSecretWrite(secretKeys, key, item.Value)
+		if serr != nil {
+			slog.Error("settings: secret write rejected", slog.String("key", key), slog.String("error", serr.Error()))
+			if errors.Is(serr, ErrSecretsUnavailable) {
+				response.Error(w, http.StatusServiceUnavailable, "SECRETS_UNAVAILABLE", "Secret storage is not configured on the server (APP_KEY)")
+			} else {
+				response.Error(w, http.StatusBadRequest, "INVALID_SECRET", "Secret settings must be strings")
+			}
+			return
+		}
+		if keep {
+			continue
+		}
+		queued++
 		dataType := item.DataType
 		if dataType == "" {
 			dataType = "string"
@@ -1450,19 +1476,20 @@ func (h *Handler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
 		}
 
 		b.Queue(`
-			INSERT INTO system_settings (organization_id, setting_key, setting_value, data_type, category)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO system_settings (organization_id, setting_key, setting_value, data_type, category, is_secret)
+			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (organization_id, COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(register_id, '00000000-0000-0000-0000-000000000000'::uuid), setting_key)
-			DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()
-		`, id.OrganizationID, key, item.Value, dataType, category)
+			DO UPDATE SET setting_value = EXCLUDED.setting_value, is_secret = system_settings.is_secret OR EXCLUDED.is_secret, updated_at = NOW()
+		`, id.OrganizationID, key, value, dataType, category, isSecret)
 	}
 
 	br := h.db.SendBatch(r.Context(), b)
 	defer br.Close()
 
-	for range req {
+	for i := 0; i < queued; i++ {
 		if _, err := br.Exec(); err != nil {
-			response.Error(w, http.StatusInternalServerError, "BATCH_ERROR", err.Error())
+			slog.Error("settings: batch write failed", slog.String("error", err.Error()))
+			response.Error(w, http.StatusInternalServerError, "BATCH_ERROR", "Could not save settings")
 			return
 		}
 	}
