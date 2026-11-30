@@ -12,10 +12,6 @@ DECLARE
     v_reg_id UUID;
     v_admin_user_id UUID;
     v_owner_role_id UUID;
-    v_mgr_role_id UUID;
-    v_cashier_role_id UUID;
-    v_wh_role_id UUID;
-    v_acct_role_id UUID;
     v_cat_count_id UUID;
     v_cat_weight_id UUID;
     v_cat_volume_id UUID;
@@ -130,8 +126,6 @@ BEGIN
     ON CONFLICT (organization_id, name) DO UPDATE SET description = EXCLUDED.description;
 
     SELECT id INTO v_owner_role_id FROM roles WHERE organization_id = v_org_id AND name = 'Organization Owner';
-    SELECT id INTO v_mgr_role_id FROM roles WHERE organization_id = v_org_id AND name = 'Store Manager';
-    SELECT id INTO v_cashier_role_id FROM roles WHERE organization_id = v_org_id AND name = 'Cashier';
 
     -- Grant All Permissions to Organization Owner Role
     FOR v_perm IN SELECT id FROM permissions LOOP
@@ -140,12 +134,134 @@ BEGIN
         ON CONFLICT (role_id, permission_id) DO NOTHING;
     END LOOP;
 
-    -- Grant POS and Return Permissions to Cashier Role
-    FOR v_perm IN SELECT id FROM permissions WHERE code LIKE 'pos:%' LOOP
-        INSERT INTO role_permissions (role_id, permission_id)
-        VALUES (v_cashier_role_id, v_perm.id)
-        ON CONFLICT (role_id, permission_id) DO NOTHING;
-    END LOOP;
+    -- Grant the documented permissions to the other system roles.
+    -- MUST mirror rbac.SystemRoles (backend/pkg/rbac/roles.go) and docs/08_RBAC_SYSTEM.md section 3;
+    -- TestSeedEssentialRoleGrantsMatch fails if they drift. One (role, permission) pair per line.
+    INSERT INTO role_permissions (role_id, permission_id)
+    SELECT r.id, p.id
+    FROM (VALUES
+        ('Store Manager', 'pos:cart:view'),
+        ('Store Manager', 'pos:cart:discount'),
+        ('Store Manager', 'pos:cart:price_override'),
+        ('Store Manager', 'pos:cart:void'),
+        ('Store Manager', 'pos:cart:park'),
+        ('Store Manager', 'pos:session:open'),
+        ('Store Manager', 'pos:session:close'),
+        ('Store Manager', 'pos:session:safe_drop'),
+        ('Store Manager', 'pos:return:process'),
+        ('Store Manager', 'pos:order:view'),
+        ('Store Manager', 'pos:order:create'),
+        ('Store Manager', 'catalog:product:view'),
+        ('Store Manager', 'catalog:product:create'),
+        ('Store Manager', 'catalog:product:edit'),
+        ('Store Manager', 'catalog:price:view_cost'),
+        ('Store Manager', 'catalog:price:edit'),
+        ('Store Manager', 'promotions:promotion:manage'),
+        ('Store Manager', 'inventory:stock:view'),
+        ('Store Manager', 'inventory:transfer:create'),
+        ('Store Manager', 'inventory:transfer:approve'),
+        ('Store Manager', 'inventory:transfer:receive'),
+        ('Store Manager', 'inventory:adjust:create'),
+        ('Store Manager', 'inventory:ledger:view'),
+        ('Store Manager', 'inventory:stocktake:manage'),
+        ('Store Manager', 'inventory:reorder:manage'),
+        ('Store Manager', 'invoicing:quote:view'),
+        ('Store Manager', 'invoicing:quote:create'),
+        ('Store Manager', 'invoicing:quote:update'),
+        ('Store Manager', 'invoicing:invoice:view'),
+        ('Store Manager', 'invoicing:invoice:create'),
+        ('Store Manager', 'invoicing:invoice:approve'),
+        ('Store Manager', 'invoicing:invoice:cancel'),
+        ('Store Manager', 'invoicing:credit_note:create'),
+        ('Store Manager', 'invoicing:payment:record'),
+        ('Store Manager', 'invoicing:proforma:manage'),
+        ('Store Manager', 'invoicing:delivery_challan:manage'),
+        ('Store Manager', 'crm:customer:view'),
+        ('Store Manager', 'crm:customer:manage'),
+        ('Store Manager', 'procurement:vendor:view'),
+        ('Store Manager', 'procurement:po:view'),
+        ('Store Manager', 'procurement:po:create'),
+        ('Store Manager', 'procurement:grn:view'),
+        ('Store Manager', 'procurement:bill:view'),
+        ('Store Manager', 'tax:rate:view'),
+        ('Store Manager', 'reports:analytics:view'),
+        ('Store Manager', 'audit:log:view'),
+        ('Store Manager', 'chat:channel:create'),
+        ('Store Manager', 'chat:broadcast:send'),
+        ('Store Manager', 'chat:message:view'),
+        ('Store Manager', 'chat:message:send'),
+        ('Store Manager', 'tickets:ticket:view'),
+        ('Store Manager', 'tickets:ticket:manage'),
+        ('Store Manager', 'whatsapp:message:send'),
+        ('Cashier', 'pos:cart:view'),
+        ('Cashier', 'pos:cart:discount'),
+        ('Cashier', 'pos:cart:price_override'),
+        ('Cashier', 'pos:cart:void'),
+        ('Cashier', 'pos:cart:park'),
+        ('Cashier', 'pos:session:open'),
+        ('Cashier', 'pos:session:close'),
+        ('Cashier', 'pos:session:safe_drop'),
+        ('Cashier', 'pos:return:process'),
+        ('Cashier', 'pos:order:view'),
+        ('Cashier', 'pos:order:create'),
+        ('Cashier', 'catalog:product:view'),
+        ('Cashier', 'inventory:stock:view'),
+        ('Cashier', 'tax:rate:view'),
+        ('Cashier', 'crm:customer:view'),
+        ('Cashier', 'chat:message:view'),
+        ('Cashier', 'chat:message:send'),
+        ('Warehouse Supervisor', 'inventory:stock:view'),
+        ('Warehouse Supervisor', 'inventory:transfer:create'),
+        ('Warehouse Supervisor', 'inventory:transfer:approve'),
+        ('Warehouse Supervisor', 'inventory:transfer:receive'),
+        ('Warehouse Supervisor', 'inventory:adjust:create'),
+        ('Warehouse Supervisor', 'inventory:ledger:view'),
+        ('Warehouse Supervisor', 'inventory:stocktake:manage'),
+        ('Warehouse Supervisor', 'inventory:reorder:manage'),
+        ('Warehouse Supervisor', 'catalog:product:view'),
+        ('Warehouse Supervisor', 'catalog:product:create'),
+        ('Warehouse Supervisor', 'catalog:product:edit'),
+        ('Warehouse Supervisor', 'procurement:vendor:view'),
+        ('Warehouse Supervisor', 'procurement:po:view'),
+        ('Warehouse Supervisor', 'procurement:po:create'),
+        ('Warehouse Supervisor', 'procurement:grn:view'),
+        ('Warehouse Supervisor', 'procurement:grn:create'),
+        ('Warehouse Supervisor', 'chat:message:view'),
+        ('Warehouse Supervisor', 'chat:message:send'),
+        ('Warehouse Supervisor', 'tickets:ticket:view'),
+        ('Staff Accountant', 'accounting:journal:view'),
+        ('Staff Accountant', 'accounting:journal:post'),
+        ('Staff Accountant', 'accounting:period:lock'),
+        ('Staff Accountant', 'accounting:report:financial'),
+        ('Staff Accountant', 'accounting:account:manage'),
+        ('Staff Accountant', 'accounting:asset:view'),
+        ('Staff Accountant', 'accounting:asset:manage'),
+        ('Staff Accountant', 'accounting:fiscal_year:manage'),
+        ('Staff Accountant', 'invoicing:quote:view'),
+        ('Staff Accountant', 'invoicing:invoice:view'),
+        ('Staff Accountant', 'invoicing:credit_note:create'),
+        ('Staff Accountant', 'invoicing:payment:record'),
+        ('Staff Accountant', 'procurement:vendor:view'),
+        ('Staff Accountant', 'procurement:po:view'),
+        ('Staff Accountant', 'procurement:grn:view'),
+        ('Staff Accountant', 'procurement:bill:view'),
+        ('Staff Accountant', 'procurement:bill:record'),
+        ('Staff Accountant', 'procurement:debit_note:create'),
+        ('Staff Accountant', 'tax:rate:view'),
+        ('Staff Accountant', 'tax:rate:manage'),
+        ('Staff Accountant', 'reports:analytics:view'),
+        ('Staff Accountant', 'audit:log:view'),
+        ('Staff Accountant', 'catalog:product:view'),
+        ('Staff Accountant', 'catalog:price:view_cost'),
+        ('Staff Accountant', 'inventory:stock:view'),
+        ('Staff Accountant', 'inventory:ledger:view'),
+        ('Staff Accountant', 'crm:customer:view'),
+        ('Staff Accountant', 'chat:message:view'),
+        ('Staff Accountant', 'chat:message:send')
+    ) AS g(role_name, code)
+    JOIN roles r ON r.organization_id = v_org_id AND r.name = g.role_name AND r.is_system = TRUE
+    JOIN permissions p ON p.code = g.code
+    ON CONFLICT (role_id, permission_id) DO NOTHING;
 
     -- 10. SuperAdmin User Creation (Password: 'Invostar@2026')
     INSERT INTO users (organization_id, email, password_hash, full_name, phone, is_superadmin)
