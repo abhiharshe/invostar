@@ -64,11 +64,11 @@ func (h *Handler) Routes() http.Handler {
 
 	// Mutating Operations
 	if h.authMiddleware != nil {
-		r.With(rbac.RequirePermission("promotions:manage")).Post("/", h.CreatePromotion)
-		r.With(rbac.RequirePermission("promotions:manage")).Put("/{id}", h.UpdatePromotion)
-		r.With(rbac.RequirePermission("promotions:manage")).Delete("/{id}", h.DeletePromotion)
-		r.With(rbac.RequirePermission("promotions:manage")).Post("/coupons", h.CreateCoupon)
-		r.With(rbac.RequirePermission("promotions:manage")).Delete("/coupons/{id}", h.DeleteCoupon)
+		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Post("/", h.CreatePromotion)
+		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Put("/{id}", h.UpdatePromotion)
+		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Delete("/{id}", h.DeletePromotion)
+		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Post("/coupons", h.CreateCoupon)
+		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Delete("/coupons/{id}", h.DeleteCoupon)
 	} else {
 		r.Post("/", h.CreatePromotion)
 		r.Put("/{id}", h.UpdatePromotion)

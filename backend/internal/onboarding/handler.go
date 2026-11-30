@@ -16,6 +16,7 @@ import (
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/password"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -459,43 +460,14 @@ func sanitizeCode(name string) string {
 	return cleaned
 }
 
-// seedCorePermissions inserts baseline platform permissions.
+// seedCorePermissions inserts the full permission registry (rbac.Registry) if not present.
 func seedCorePermissions(ctx context.Context, tx pgx.Tx) error {
-	perms := []struct {
-		code, domain, resource, action, name, desc string
-	}{
-		{"pos:cart:view", "pos", "cart", "view", "View POS Billing Counter", "Access cashier terminal"},
-		{"pos:cart:discount", "pos", "cart", "discount", "Apply Cart Discounts", "Apply cart or item discounts"},
-		{"pos:cart:price_override", "pos", "cart", "price_override", "Override Price", "Authorize manual price changes"},
-		{"pos:cart:void", "pos", "cart", "void", "Void Items", "Cancel active carts or line items"},
-		{"pos:cart:park", "pos", "cart", "park", "Park Orders", "Park and restore cashier carts"},
-		{"pos:session:open", "pos", "session", "open", "Open Cashier Session", "Start register shift"},
-		{"pos:session:close", "pos", "session", "close", "Close Cashier Session", "Close register shift"},
-		{"pos:return:process", "pos", "return", "process", "Process Sales Returns", "Refund customer purchases"},
-		{"catalog:product:view", "catalog", "product", "view", "View Catalog", "Browse products and pricing"},
-		{"catalog:product:create", "catalog", "product", "create", "Create Products", "Add new products and SKUs"},
-		{"catalog:product:edit", "catalog", "product", "edit", "Edit Products", "Modify product details"},
-		{"catalog:product:delete", "catalog", "product", "delete", "Delete Products", "Remove or disable products"},
-		{"inventory:stock:view", "inventory", "stock", "view", "View Stock", "Inspect warehouse stock levels"},
-		{"inventory:transfer:create", "inventory", "transfer", "create", "Create Stock Transfers", "Initiate transfer orders"},
-		{"inventory:transfer:approve", "inventory", "transfer", "approve", "Approve Stock Transfers", "Authorize transfer orders"},
-		{"inventory:adjust:create", "inventory", "adjust", "create", "Create Stock Adjustments", "Record shrinkage and audit variances"},
-		{"invoicing:invoice:create", "invoicing", "invoice", "create", "Create Invoices", "Draft sales invoices"},
-		{"invoicing:invoice:approve", "invoicing", "invoice", "approve", "Finalize Invoices", "Issue tax invoices"},
-		{"procurement:po:create", "procurement", "po", "create", "Create POs", "Author vendor purchase orders"},
-		{"procurement:grn:create", "procurement", "grn", "create", "Process GRN", "Intake warehouse shipments"},
-		{"accounting:journal:view", "accounting", "journal", "view", "View General Ledger", "Inspect double-entry journal entries"},
-		{"accounting:journal:post", "accounting", "journal", "post", "Post Journals", "Create adjusting journal entries"},
-		{"settings:config:view", "settings", "config", "view", "View Settings", "Inspect system configuration"},
-		{"settings:config:edit", "settings", "config", "edit", "Edit Settings", "Modify system configuration"},
-	}
-
-	for _, p := range perms {
+	for _, p := range rbac.Registry {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO permissions (code, domain, resource, action, name, description)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (code) DO NOTHING
-		`, p.code, p.domain, p.resource, p.action, p.name, p.desc)
+		`, p.Code, p.Domain, p.Resource, p.Action, p.Name, p.Description)
 		if err != nil {
 			return err
 		}
@@ -503,43 +475,42 @@ func seedCorePermissions(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// seedStandardRoles inserts baseline dynamic roles and returns the Organization Owner role ID.
+// seedStandardRoles inserts the system roles from rbac.SystemRoles with their documented
+// permission grants and returns the Organization Owner role ID.
 func seedStandardRoles(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (uuid.UUID, error) {
 	var ownerRoleID uuid.UUID
 
-	roles := []struct {
-		name, desc string
-		isOwner    bool
-	}{
-		{"Organization Owner", "Full unrestricted access across all organization branches", true},
-		{"Store Manager", "POS counter supervisor, inventory transfers, and sales reports", false},
-		{"Cashier", "Point-of-sale checkout counter and receipt printing", false},
-		{"Warehouse Supervisor", "Warehouse stock intake, adjustments, and dispatch", false},
-		{"Staff Accountant", "General ledger, journal postings, and tax reports", false},
-	}
-
-	for _, r := range roles {
+	for _, r := range rbac.SystemRoles {
 		var roleID uuid.UUID
 		err := tx.QueryRow(ctx, `
 			INSERT INTO roles (organization_id, name, description, is_system)
 			VALUES ($1, $2, $3, TRUE)
 			RETURNING id
-		`, orgID, r.name, r.desc).Scan(&roleID)
+		`, orgID, r.Name, r.Description).Scan(&roleID)
 		if err != nil {
 			return uuid.Nil, err
 		}
 
-		if r.isOwner {
+		if r.AllPermissions {
 			ownerRoleID = roleID
-			// Bind all permissions to Organization Owner
 			_, err = tx.Exec(ctx, `
 				INSERT INTO role_permissions (role_id, permission_id)
 				SELECT $1, id FROM permissions
 				ON CONFLICT DO NOTHING
-			`, ownerRoleID)
+			`, roleID)
 			if err != nil {
 				return uuid.Nil, err
 			}
+			continue
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO role_permissions (role_id, permission_id)
+			SELECT $1, id FROM permissions WHERE code = ANY($2)
+			ON CONFLICT DO NOTHING
+		`, roleID, r.Grants)
+		if err != nil {
+			return uuid.Nil, err
 		}
 	}
 
