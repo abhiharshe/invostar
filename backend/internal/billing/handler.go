@@ -2,6 +2,7 @@ package billing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
@@ -505,23 +507,42 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 
 	if h.db != nil {
 		ctx := r.Context()
-		if req.BranchID == uuid.Nil {
-			_ = h.db.QueryRow(ctx, `SELECT id FROM branches WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&req.BranchID)
-		}
-		if req.WarehouseID == uuid.Nil {
-			_ = h.db.QueryRow(ctx, `SELECT id FROM warehouses WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&req.WarehouseID)
-		}
-
-		var count int
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM invoices WHERE organization_id = $1`, orgID).Scan(&count)
-		invoiceNumber := fmt.Sprintf("INV-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
-
 		tx, err := h.db.Begin(ctx)
 		if err != nil {
+			slog.Error("begin invoice transaction", "error", err, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
 			return
 		}
 		defer tx.Rollback(ctx)
+
+		// Every referenced record must belong to the caller's organization; defaults are
+		// deterministic (oldest active) and a missing one is a 422, never a guess.
+		if req.BranchID, err = resolveBranch(ctx, tx, orgID, req.BranchID); err != nil {
+			writeLookupError(w, err, "resolving invoice branch", "organization_id", orgID)
+			return
+		}
+		if req.WarehouseID, err = resolveWarehouse(ctx, tx, orgID, req.WarehouseID); err != nil {
+			writeLookupError(w, err, "resolving invoice warehouse", "organization_id", orgID)
+			return
+		}
+		if err := requireCustomer(ctx, tx, orgID, req.CustomerID); err != nil {
+			writeLookupError(w, err, "resolving invoice customer", "organization_id", orgID)
+			return
+		}
+		for i := range items {
+			if items[i].UOMID, err = resolveLineRefs(ctx, tx, orgID, items[i].VariantID, items[i].UOMID); err != nil {
+				writeLookupError(w, err, "resolving invoice line references", "organization_id", orgID)
+				return
+			}
+		}
+
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqInvoice)
+		if err != nil {
+			slog.Error("numbering invoice", "error", err, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the invoice")
+			return
+		}
+		invoiceNumber := fmt.Sprintf("INV-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO invoices (
@@ -537,17 +558,12 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		   req.PaymentTermsDays, dueDate, subtotal, discountTotal, taxTotal,
 		   totalAmount, decimal.Zero, totalAmount, "issued", req.Notes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert invoice: %v", err))
+			slog.Error("inserting invoice", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the invoice")
 			return
 		}
 
 		for _, item := range items {
-			if item.UOMID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM uoms LIMIT 1`).Scan(&item.UOMID)
-			}
-			if item.VariantID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM product_variants LIMIT 1`).Scan(&item.VariantID)
-			}
 			_, err = tx.Exec(ctx, `
 				INSERT INTO invoice_items (
 					id, invoice_id, variant_id, uom_id, uom_conversion_factor,
@@ -562,7 +578,8 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			   item.Quantity, item.BaseQuantity, item.UnitPrice, item.DiscountAmount, item.TaxAmount,
 			   item.LineTotal)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert invoice line item: %v", err))
+				slog.Error("inserting invoice line item", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the invoice line items")
 				return
 			}
 		}
@@ -582,7 +599,8 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := tx.Commit(ctx); err != nil {
-			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", fmt.Sprintf("Failed to commit invoice transaction: %v", err))
+			slog.Error("committing invoice", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit the invoice")
 			return
 		}
 
@@ -821,9 +839,13 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 			newBalance = decimal.Zero
 		}
 
-		var count int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM invoice_payments WHERE organization_id = $1`, orgID).Scan(&count)
-		paymentNumber := fmt.Sprintf("PAY-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqInvoicePayment)
+		if err != nil {
+			slog.Error("numbering payment", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the payment")
+			return
+		}
+		paymentNumber := fmt.Sprintf("PAY-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
 		paymentID := uuid.New()
 		payment := InvoicePayment{
@@ -846,7 +868,8 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 			) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, $6, $7, $8, NOW())
 		`, payment.ID, orgID, invID, paymentNumber, req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to record payment: %v", err))
+			slog.Error("inserting payment", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to record the payment")
 			return
 		}
 
@@ -856,6 +879,7 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 			WHERE id = $4
 		`, newPaid, newBalance, newStatus, invID)
 		if err != nil {
+			slog.Error("updating invoice balance after payment", "error", err, "invoice_id", invID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update invoice balance")
 			return
 		}
@@ -978,28 +1002,56 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			balanceDue  decimal.Decimal
 			customerID  uuid.UUID
 			status      string
+			branchID    uuid.UUID
 		)
 		err = tx.QueryRow(ctx, `
-			SELECT total_amount, balance_due, customer_id, status
+			SELECT total_amount, balance_due, customer_id, status, branch_id
 			FROM invoices
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status)
-		if err != nil {
+		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status, &branchID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
+			return
+		}
+		if err != nil {
+			slog.Error("loading invoice for credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
 			return
 		}
 
 		creditNoteID := uuid.New()
 		totalCredit := decimal.Zero
+		creditTax := decimal.Zero
 		if len(req.Items) == 0 && req.Amount.GreaterThan(decimal.Zero) {
 			totalCredit = req.Amount
 		}
 		items := make([]CreditNoteItem, len(req.Items))
 
 		for i, it := range req.Items {
+			if it.Quantity.LessThanOrEqual(decimal.Zero) || it.UnitPrice.IsNegative() || it.TaxAmount.IsNegative() {
+				response.Error(w, http.StatusBadRequest, "INVALID_LINE", "Credit note lines need a positive quantity and non-negative price and tax")
+				return
+			}
+			// Variant and invoice line must belong to this organization / this invoice.
+			if _, err := resolveLineRefs(ctx, tx, orgID, it.VariantID, uuid.Nil); err != nil {
+				writeLookupError(w, err, "resolving credit note line references", "invoice_id", invID, "organization_id", orgID)
+				return
+			}
+			if it.InvoiceItemID != nil {
+				var ok bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_items WHERE id = $1 AND invoice_id = $2)`, *it.InvoiceItemID, invID).Scan(&ok); err != nil {
+					writeLookupError(w, err, "checking credit note invoice line", "invoice_id", invID, "organization_id", orgID)
+					return
+				}
+				if !ok {
+					response.Error(w, http.StatusUnprocessableEntity, "INVOICE_ITEM_NOT_FOUND", "A credit note line references an invoice line that is not on this invoice")
+					return
+				}
+			}
 			lineTotal := it.UnitPrice.Mul(it.Quantity).Add(it.TaxAmount)
 			totalCredit = totalCredit.Add(lineTotal)
+			creditTax = creditTax.Add(it.TaxAmount)
 
 			action := it.InventoryAction
 			if action == "" {
@@ -1019,6 +1071,10 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if totalCredit.Round(2).LessThanOrEqual(decimal.Zero) {
+			response.Error(w, http.StatusBadRequest, "INVALID_AMOUNT", "Credit note amount must be greater than zero")
+			return
+		}
 		if totalCredit.GreaterThan(totalAmount) {
 			response.Error(w, http.StatusBadRequest, "EXCEEDS_INVOICE", "Credit note amount exceeds total invoice value")
 			return
@@ -1036,16 +1092,21 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 				newBalance = decimal.Zero
 				newStatus = "paid"
 			}
-			_, err = tx.Exec(ctx, `UPDATE invoices SET balance_due = $1, status = $2 WHERE id = $3`, newBalance, newStatus, invID)
+			_, err = tx.Exec(ctx, `UPDATE invoices SET balance_due = $1, status = $2 WHERE id = $3 AND organization_id = $4`, newBalance, newStatus, invID, orgID)
 			if err != nil {
+				slog.Error("updating invoice balance for credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
 				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update invoice balance")
 				return
 			}
 		}
 
-		var count int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM credit_notes WHERE organization_id = $1`, orgID).Scan(&count)
-		cnNumber := fmt.Sprintf("CRN-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqCreditNote)
+		if err != nil {
+			slog.Error("numbering credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the credit note")
+			return
+		}
+		cnNumber := fmt.Sprintf("CRN-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO credit_notes (
@@ -1054,7 +1115,8 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'issued', $9, NOW())
 		`, creditNoteID, orgID, invID, customerID, cnNumber, totalCredit, allocatedToInvoice, totalCredit.Sub(allocatedToInvoice), req.Reason)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert credit note: %v", err))
+			slog.Error("inserting credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the credit note")
 			return
 		}
 
@@ -1067,18 +1129,33 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			`, item.ID, creditNoteID, item.InvoiceItemID, item.VariantID,
 			   item.Quantity, item.UnitPrice, item.TaxAmount, item.LineTotal, item.InventoryAction)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert credit note item: %v", err))
+				slog.Error("inserting credit note item", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the credit note items")
 				return
 			}
 		}
 
+		// Reverse the sale in the same transaction: Dr revenue, Dr sales tax payable, Cr AR.
+		// A missing account or unbalanced entry rolls the credit note back (see CreateInvoice).
+		// Amount-only notes carry no tax split, so they reverse revenue in full.
+		if _, err := ledger.PostSaleReturnTx(ctx, tx, orgID, "credit_note", creditNoteID,
+			fmt.Sprintf("Credit Note #%s", cnNumber), &branchID,
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalCredit, creditTax); err != nil {
+			slog.Error("posting credit note journal entry", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note to the ledger; the credit note was not saved")
+			return
+		}
+
 		if err := tx.Commit(ctx); err != nil {
-			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit credit note transaction")
+			slog.Error("committing credit note", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit the credit note")
 			return
 		}
 
 		var custName string
-		_ = h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1`, customerID).Scan(&custName)
+		if err := h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1 AND organization_id = $2`, customerID, orgID).Scan(&custName); err != nil {
+			slog.Warn("loading customer name for credit note", "error", err, "credit_note_id", creditNoteID)
+		}
 
 		cn := &CreditNote{
 			ID:                 creditNoteID,
@@ -1275,23 +1352,40 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 
 	if h.db != nil {
 		ctx := r.Context()
-		if req.BranchID == uuid.Nil {
-			_ = h.db.QueryRow(ctx, `SELECT id FROM branches WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&req.BranchID)
-		}
-		var count int
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM quotations WHERE organization_id = $1`, orgID).Scan(&count)
-		req.QuotationNumber = fmt.Sprintf("QT-%s-%04d", time.Now().Format("20060102"), count+1)
-
 		if req.ValidUntil.IsZero() {
 			req.ValidUntil = time.Now().AddDate(0, 0, 14)
 		}
 
 		tx, err := h.db.Begin(ctx)
 		if err != nil {
+			slog.Error("begin quotation transaction", "error", err, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
 			return
 		}
 		defer tx.Rollback(ctx)
+
+		if req.BranchID, err = resolveBranch(ctx, tx, orgID, req.BranchID); err != nil {
+			writeLookupError(w, err, "resolving quotation branch", "organization_id", orgID)
+			return
+		}
+		if err := requireCustomer(ctx, tx, orgID, req.CustomerID); err != nil {
+			writeLookupError(w, err, "resolving quotation customer", "organization_id", orgID)
+			return
+		}
+		for i := range req.Items {
+			if req.Items[i].UOMID, err = resolveLineRefs(ctx, tx, orgID, req.Items[i].VariantID, req.Items[i].UOMID); err != nil {
+				writeLookupError(w, err, "resolving quotation line references", "organization_id", orgID)
+				return
+			}
+		}
+
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqQuotation)
+		if err != nil {
+			slog.Error("numbering quotation", "error", err, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the quotation")
+			return
+		}
+		req.QuotationNumber = fmt.Sprintf("QT-%s-%04d", time.Now().Format("20060102"), seq)
 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO quotations (
@@ -1303,14 +1397,12 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 		   req.ValidUntil, req.SubtotalAmount, req.DiscountAmount, req.TaxAmount, req.TotalAmount,
 		   req.Status, req.Notes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert quotation: %v", err))
+			slog.Error("inserting quotation", "error", err, "quotation_id", req.ID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the quotation")
 			return
 		}
 
 		for _, item := range req.Items {
-			if item.UOMID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM uoms LIMIT 1`).Scan(&item.UOMID)
-			}
 			_, err = tx.Exec(ctx, `
 				INSERT INTO quotation_items (
 					id, quotation_id, variant_id, uom_id, uom_conversion_factor,
@@ -1319,13 +1411,15 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 			`, uuid.New(), req.ID, item.VariantID, item.UOMID, item.UOMConversionFactor,
 			   item.Quantity, item.UnitPrice, item.DiscountAmount, item.TaxAmount, item.LineTotal)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert quotation line item: %v", err))
+				slog.Error("inserting quotation line item", "error", err, "quotation_id", req.ID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the quotation line items")
 				return
 			}
 		}
 
 		if err := tx.Commit(ctx); err != nil {
-			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit quotation transaction")
+			slog.Error("committing quotation", "error", err, "quotation_id", req.ID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit the quotation")
 			return
 		}
 
@@ -1380,25 +1474,42 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
 		`, qID, orgID).Scan(&branchID, &customerID, &quotationNum, &subtotal, &discount, &taxAmt, &totalAmt, &status)
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Quotation not found")
+			return
+		}
+		if err != nil {
+			slog.Error("loading quotation for conversion", "error", err, "quotation_id", qID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+			return
+		}
+		if status == "converted" {
+			response.Error(w, http.StatusConflict, "ALREADY_CONVERTED", "This quotation has already been converted to an invoice")
 			return
 		}
 
 		// Update quotation status
-		_, err = tx.Exec(ctx, `UPDATE quotations SET status = 'converted' WHERE id = $1`, qID)
+		_, err = tx.Exec(ctx, `UPDATE quotations SET status = 'converted' WHERE id = $1 AND organization_id = $2`, qID, orgID)
 		if err != nil {
+			slog.Error("updating quotation status", "error", err, "quotation_id", qID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update quotation status")
 			return
 		}
 
-		// Pick warehouse
-		var warehouseID uuid.UUID
-		_ = tx.QueryRow(ctx, `SELECT id FROM warehouses WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&warehouseID)
+		// Oldest active warehouse of this organization; a 422 when there is none.
+		warehouseID, err := resolveWarehouse(ctx, tx, orgID, uuid.Nil)
+		if err != nil {
+			writeLookupError(w, err, "resolving warehouse for quotation conversion", "organization_id", orgID)
+			return
+		}
 
-		var count int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM invoices WHERE organization_id = $1`, orgID).Scan(&count)
-		invoiceNumber := fmt.Sprintf("INV-%s-%04d", time.Now().Format("20060102"), count+1)
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqInvoice)
+		if err != nil {
+			slog.Error("numbering converted invoice", "error", err, "quotation_id", qID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the invoice")
+			return
+		}
+		invoiceNumber := fmt.Sprintf("INV-%s-%04d", time.Now().Format("20060102"), seq)
 		dueDate := time.Now().AddDate(0, 0, 30)
 
 		invID := uuid.New()
@@ -1417,48 +1528,49 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 		`, invID, orgID, branchID, warehouseID, invoiceNumber, customerID,
 		   dueDate, subtotal, discount, taxAmt, totalAmt, notes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to create invoice from quotation: %v", err))
+			slog.Error("creating invoice from quotation", "error", err, "quotation_id", qID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create the invoice from the quotation")
 			return
 		}
 
-		// Copy items from quotation_items to invoice_items
-		qRows, err := tx.Query(ctx, `
-			SELECT variant_id, uom_id, uom_conversion_factor, quantity, unit_price,
-			       discount_amount, tax_amount, line_total
-			FROM quotation_items
-			WHERE quotation_id = $1
-		`, qID)
-		if err == nil {
-			defer qRows.Close()
-			for qRows.Next() {
-				var (
-					vID, uID uuid.UUID
-					factor, qty, price, disc, tAmt, lTotal decimal.Decimal
-				)
-				if err := qRows.Scan(&vID, &uID, &factor, &qty, &price, &disc, &tAmt, &lTotal); err == nil {
-					baseQty := qty.Mul(factor)
-					_, _ = tx.Exec(ctx, `
-						INSERT INTO invoice_items (
-							id, invoice_id, variant_id, uom_id, uom_conversion_factor,
-							quantity, base_quantity, unit_price, discount_amount, tax_amount,
-							line_total, created_at
-						) VALUES (
-							$1, $2, $3, $4, $5,
-							$6, $7, $8, $9, $10,
-							$11, NOW()
-						)
-					`, uuid.New(), invID, vID, uID, factor, qty, baseQty, price, disc, tAmt, lTotal)
-				}
-			}
+		// Copy items from quotation_items to invoice_items. Any failure aborts the conversion.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO invoice_items (
+				id, invoice_id, variant_id, uom_id, uom_conversion_factor,
+				quantity, base_quantity, unit_price, discount_amount, tax_amount,
+				line_total, created_at
+			)
+			SELECT gen_random_uuid(), $1, qi.variant_id, qi.uom_id, qi.uom_conversion_factor,
+			       qi.quantity, qi.quantity * qi.uom_conversion_factor, qi.unit_price,
+			       qi.discount_amount, qi.tax_amount, qi.line_total, NOW()
+			FROM quotation_items qi
+			WHERE qi.quotation_id = $2
+		`, invID, qID); err != nil {
+			slog.Error("copying quotation items to invoice", "error", err, "quotation_id", qID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to copy the quotation line items")
+			return
+		}
+
+		// The converted invoice is a receivable like any other: post it in the same transaction.
+		jBranch := branchID
+		if _, err := ledger.PostSaleTx(ctx, tx, orgID, "invoice", invID,
+			fmt.Sprintf("Commercial Tax Invoice #%s", invoiceNumber), &jBranch,
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmt, taxAmt); err != nil {
+			slog.Error("posting converted invoice journal entry", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the quotation was not converted")
+			return
 		}
 
 		if err := tx.Commit(ctx); err != nil {
-			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit invoice conversion")
+			slog.Error("committing quotation conversion", "error", err, "quotation_id", qID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit the invoice conversion")
 			return
 		}
 
 		var custName string
-		_ = h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1`, customerID).Scan(&custName)
+		if err := h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1 AND organization_id = $2`, customerID, orgID).Scan(&custName); err != nil {
+			slog.Warn("loading customer name for converted invoice", "error", err, "invoice_id", invID)
+		}
 
 		invoice := &Invoice{
 			ID:               invID,

@@ -50,12 +50,12 @@ Mounted in `cmd/gateway/main.go`: `r.Mount("/api/v1/<domain>", xHandler.Routes()
 ## 3. Pitfalls in existing code: do not copy
 
 - `if h.db != nil { real } else { mock map }` branches and `seedMock*` data. New code requires a DB.
-- `_ = tx.QueryRow(...).Scan(...)` / `_, _ = tx.Exec(...)` inside transactions (stock decrement in `pos/handler.go`; `COUNT(*)` numbering lookups in billing; many `_ = h.db.QueryRow` defaults). Journal posting has been fixed to use `accounting.PostSaleTx`/`PostSettlementTx`; do the same for any new money path. Check every error; a failed stock update or missing account must roll back the whole transaction.
+- `_ = tx.QueryRow(...).Scan(...)` / `_, _ = tx.Exec(...)` inside transactions (stock decrement in `pos/handler.go`; many `_ = h.db.QueryRow` defaults). Journal posting has been fixed to use `accounting.PostSaleTx`/`PostSettlementTx`; do the same for any new money path. Check every error; a failed stock update or missing account must roll back the whole transaction.
 - `response.Error(..., fmt.Sprintf("…: %v", err))` echoing raw DB errors to clients. Log the error, send a generic message (constraint violations → 409 with a friendly code).
 - Stock decrement in `pos/handler.go` (verified): `UPDATE stock_levels … WHERE variant_id=$2 AND organization_id=$3` with no `warehouse_id`, no `FOR UPDATE`/availability check, and the error discarded. It can hit every warehouse's row for that variant and allow negative stock. Always key on `(organization_id, warehouse_id, variant_id)`, lock, check availability (honour the negative-stock setting), and check the error.
 - Running `tx.Exec` while a `tx.Query` `rows` cursor is still open on the same transaction (composite/BOM explosion in `pos/handler.go`). pgx returns "conn busy", and because the error is discarded the component stock is likely never deducted. Read all rows into a slice, `rows.Close()`, then execute writes.
 - `decimal.NewFromFloat(...)` for real values; use `decimal.NewFromString` or decode into `decimal.Decimal`.
-- `COUNT(*)+1` for document/journal numbers (races). Use a per-org per-year sequence row locked `FOR UPDATE`, or a DB sequence.
+- `COUNT(*)+1` for document/journal numbers (races). Use `accounting.NextDocumentSequenceTx` (per-org per-type row in `document_counters`); billing and journals already do. Other modules (procurement, pos, inventory) may still use `COUNT(*)`.
 
 ## 4. Migrations and seeds
 

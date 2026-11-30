@@ -6,20 +6,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
 
 // These tests run the real handler against Postgres inside a dedicated throwaway organization
-// that is deleted on cleanup, so they never touch other tenants' data. They run only when
-// DATABASE_URL is set, and fail (not skip) if it is set but unusable.
+// (internal/testdb) that is deleted on cleanup, so they never touch other tenants' data. They run
+// only when DATABASE_URL is set, and fail (not skip) if it is set but unusable.
 
 type billingFixture struct {
 	pool       *pgxpool.Pool
@@ -30,61 +29,16 @@ type billingFixture struct {
 	customerID uuid.UUID
 	variantID  uuid.UUID
 	uomID      uuid.UUID
+	org        testdb.Org
 }
 
 func newBillingFixture(t *testing.T) *billingFixture {
 	t.Helper()
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		t.Skip("DATABASE_URL not set: skipping Postgres posting test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("DATABASE_URL is set but pool creation failed: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatalf("DATABASE_URL is set but database is unreachable: %v", err)
-	}
-
-	f := &billingFixture{pool: pool}
-	if err := pool.QueryRow(ctx, `SELECT v.id, v.id FROM product_variants v LIMIT 1`).Scan(&f.variantID, &f.variantID); err != nil {
-		t.Skipf("no product variant available (run seeds/03_demo_retail_catalog.sql): %v", err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT id FROM uoms LIMIT 1`).Scan(&f.uomID); err != nil {
-		t.Skipf("no UOM available (run seeds/01_system_seed.sql): %v", err)
-	}
-
-	code := "BT-" + uuid.NewString()
-	must := func(err error, what string) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("fixture %s: %v", what, err)
-		}
-	}
-	must(pool.QueryRow(ctx, `INSERT INTO organizations (name, code) VALUES ('Billing Test Org', $1) RETURNING id`, code).Scan(&f.orgID), "org")
-	t.Cleanup(func() {
-		bg := context.Background()
-		_, _ = pool.Exec(bg, `DELETE FROM journal_entries WHERE organization_id=$1`, f.orgID)
-		_, _ = pool.Exec(bg, `DELETE FROM invoice_payments WHERE organization_id=$1`, f.orgID)
-		_, _ = pool.Exec(bg, `DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE organization_id=$1)`, f.orgID)
-		_, _ = pool.Exec(bg, `DELETE FROM invoices WHERE organization_id=$1`, f.orgID)
-		if _, err := pool.Exec(bg, `DELETE FROM organizations WHERE id=$1`, f.orgID); err != nil {
-			t.Errorf("cleanup: could not delete test org %s: %v", f.orgID, err)
-		}
-	})
-	must(pool.QueryRow(ctx, `INSERT INTO branches (organization_id, name, code) VALUES ($1,'B','BR1') RETURNING id`, f.orgID).Scan(&f.branchID), "branch")
-	must(pool.QueryRow(ctx, `INSERT INTO warehouses (organization_id, name, code) VALUES ($1,'W','WH1') RETURNING id`, f.orgID).Scan(&f.warehouse), "warehouse")
-	must(pool.QueryRow(ctx, `INSERT INTO customers (organization_id, name) VALUES ($1,'Cust') RETURNING id`, f.orgID).Scan(&f.customerID), "customer")
-	for _, a := range accounting.StandardChart {
-		_, err := pool.Exec(ctx, `INSERT INTO accounts (organization_id, account_number, name, account_type) VALUES ($1,$2,$3,$4)`,
-			f.orgID, a.Number, a.Name, string(a.Type))
-		must(err, "account "+a.Number)
-	}
-
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	f := &billingFixture{pool: pool, org: org, orgID: org.ID, branchID: org.BranchID, warehouse: org.WarehouseID}
+	f.customerID = org.NewCustomer(t)
+	f.variantID, f.uomID = org.NewVariant(t, "SKU-1")
 	f.router = NewHandler(pool).Routes()
 	return f
 }

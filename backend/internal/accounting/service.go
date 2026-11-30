@@ -225,11 +225,11 @@ func (s *Service) PostJournalEntryAtTx(ctx context.Context, tx pgx.Tx, orgID uui
 	}
 
 	entryID := uuid.New()
-	var count int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM journal_entries WHERE organization_id = $1`, orgID).Scan(&count); err != nil {
-		return nil, fmt.Errorf("counting journal entries: %w", err)
+	seq, err := NextDocumentSequenceTx(ctx, tx, orgID, SeqJournalEntry)
+	if err != nil {
+		return nil, err
 	}
-	entryNumber := fmt.Sprintf("JRN-%s-%04d-%s", entryDate.Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+	entryNumber := fmt.Sprintf("JRN-%s-%04d-%s", entryDate.Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO journal_entries (

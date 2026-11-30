@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
-	"os"
 	"context"
 )
 
@@ -196,39 +195,14 @@ func TestQuotationCreationAndConversion(t *testing.T) {
 }
 
 func TestBillingPostgresIntegration(t *testing.T) {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, dbURL)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: pool error: %v", err)
-	}
-	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
-	}
-
-	// Fetch valid seeded references
-	var orgID, branchID, customerID, warehouseID, variantID, uomID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
-	}
-	_ = pool.QueryRow(ctx, "SELECT id FROM branches WHERE organization_id = $1 LIMIT 1", orgID).Scan(&branchID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM customers WHERE organization_id = $1 LIMIT 1", orgID).Scan(&customerID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM warehouses WHERE organization_id = $1 LIMIT 1", orgID).Scan(&warehouseID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM product_variants LIMIT 1").Scan(&variantID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM uoms LIMIT 1").Scan(&uomID)
-
-	if branchID == uuid.Nil || customerID == uuid.Nil || variantID == uuid.Nil || uomID == uuid.Nil {
-		t.Skip("skipping Postgres integration test: missing required foreign key entities")
-	}
+	// testdb refuses non-local hosts and the dev database, skips when DATABASE_URL is unset, and
+	// removes everything the throwaway org owns (journal entries included).
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	orgID, branchID, warehouseID := org.ID, org.BranchID, org.WarehouseID
+	customerID := org.NewCustomer(t)
+	variantID, uomID := org.NewVariant(t, "COF-ARA-500")
+	var err error
 
 	h := NewHandler(pool)
 	router := h.Routes()
@@ -274,14 +248,6 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	createdInv := res["data"].(map[string]interface{})
 	invoiceID := createdInv["id"].(string)
 
-	defer func() {
-		// Cleanup created test records
-		_, _ = pool.Exec(context.Background(), "DELETE FROM credit_note_items WHERE credit_note_id IN (SELECT id FROM credit_notes WHERE invoice_id = $1)", invoiceID)
-		_, _ = pool.Exec(context.Background(), "DELETE FROM credit_notes WHERE invoice_id = $1", invoiceID)
-		_, _ = pool.Exec(context.Background(), "DELETE FROM invoice_payments WHERE invoice_id = $1", invoiceID)
-		_, _ = pool.Exec(context.Background(), "DELETE FROM invoice_items WHERE invoice_id = $1", invoiceID)
-		_, _ = pool.Exec(context.Background(), "DELETE FROM invoices WHERE id = $1", invoiceID)
-	}()
 
 	// Subtotal: 5 * 50 = 250. Tax: 5% of 250 = 12.50. Total: 262.50
 	if total, ok := createdInv["total_amount"].(string); !ok || (total != "262.5" && total != "262.50") {

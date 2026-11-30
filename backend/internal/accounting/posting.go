@@ -126,3 +126,59 @@ func (s *Service) PostSettlementAtTx(ctx context.Context, tx pgx.Tx, orgID uuid.
 	}
 	return s.PostJournalEntryAtTx(ctx, tx, orgID, refType, refID, narration, branchID, lines, entryDate, opts)
 }
+
+// BuildSaleReturnLines returns the balanced lines that reverse a sale (credit note / sales return):
+//
+//	Dr revenueAcct total - tax   (skipped if zero)
+//	Dr taxAcct     tax           (skipped if zero)
+//	Cr creditAcct  total         (accounts receivable)
+//
+// It is BuildSaleLines with every side flipped, so the same validation applies.
+func BuildSaleReturnLines(creditAcct, revenueAcct, taxAcct uuid.UUID, total, tax decimal.Decimal) ([]JournalLine, error) {
+	lines, err := BuildSaleLines(creditAcct, revenueAcct, taxAcct, total, tax)
+	if err != nil {
+		return nil, err
+	}
+	for i := range lines {
+		lines[i].Debit, lines[i].Credit = lines[i].Credit, lines[i].Debit
+	}
+	return lines, nil
+}
+
+// PostSaleReturnTx resolves the accounts by number and posts a balanced sale-reversal entry
+// (Dr revenue, Dr sales tax payable, Cr creditAcctNo) inside tx. A missing account is an error, so
+// the caller's transaction must roll back instead of committing a credit note without its journal.
+// A zero total posts nothing and returns (nil, nil).
+func (s *Service) PostSaleReturnTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, creditAcctNo, revenueAcctNo string, total, tax decimal.Decimal) (*JournalEntry, error) {
+	return s.PostSaleReturnAtTx(ctx, tx, orgID, refType, refID, narration, branchID, creditAcctNo, revenueAcctNo, total, tax, time.Now().UTC(), PostOptions{})
+}
+
+// PostSaleReturnAtTx is PostSaleReturnTx with an explicit entry date and posting options.
+func (s *Service) PostSaleReturnAtTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, refType string, refID uuid.UUID,
+	narration string, branchID *uuid.UUID, creditAcctNo, revenueAcctNo string, total, tax decimal.Decimal,
+	entryDate time.Time, opts PostOptions) (*JournalEntry, error) {
+
+	if total.Round(2).IsZero() {
+		return nil, nil
+	}
+	creditID, err := s.GetAccountID(ctx, tx, orgID, creditAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	revenueID, err := s.GetAccountID(ctx, tx, orgID, revenueAcctNo)
+	if err != nil {
+		return nil, err
+	}
+	taxID := uuid.Nil
+	if tax.Round(2).GreaterThan(decimal.Zero) {
+		if taxID, err = s.GetAccountID(ctx, tx, orgID, AcctSalesTaxPayable); err != nil {
+			return nil, err
+		}
+	}
+	lines, err := BuildSaleReturnLines(creditID, revenueID, taxID, total, tax)
+	if err != nil {
+		return nil, fmt.Errorf("building %s journal lines: %w", refType, err)
+	}
+	return s.PostJournalEntryAtTx(ctx, tx, orgID, refType, refID, narration, branchID, lines, entryDate, opts)
+}
