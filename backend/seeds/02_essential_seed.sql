@@ -111,12 +111,15 @@ BEGIN
         (v_org_id, '3020', 'Retained Earnings', 'equity'),
         (v_org_id, '4010', 'Retail POS Sales Revenue', 'revenue'),
         (v_org_id, '4020', 'B2B Commercial Sales Revenue', 'revenue'),
+        (v_org_id, '4070', 'Gain on Asset Disposal', 'revenue'),
         (v_org_id, '4080', 'Realized Foreign Exchange Gain', 'revenue'),
         (v_org_id, '5010', 'Cost of Goods Sold (COGS)', 'expense'),
         (v_org_id, '6010', 'Store Rent Expense', 'expense'),
         (v_org_id, '6020', 'Utilities & Power Expense', 'expense'),
+        (v_org_id, '6030', 'Inventory Shrinkage & Damage', 'expense'),
         (v_org_id, '6040', 'Realized Foreign Exchange Loss', 'expense'),
-        (v_org_id, '6050', 'Depreciation Expense', 'expense')
+        (v_org_id, '6050', 'Depreciation Expense', 'expense'),
+        (v_org_id, '6060', 'Loss on Asset Disposal', 'expense')
     ON CONFLICT (organization_id, account_number) DO NOTHING;
 
     -- 9. Dynamic Roles Definition

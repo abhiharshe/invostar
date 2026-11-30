@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -23,10 +24,10 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 }
 
 type PostJournalEntryRequest struct {
-	EntryDate     time.Time               `json:"entry_date"`
-	ReferenceType string                  `json:"reference_type"`
-	ReferenceID   *uuid.UUID              `json:"reference_id,omitempty"`
-	Narration     string                  `json:"narration"`
+	EntryDate     time.Time                `json:"entry_date"`
+	ReferenceType string                   `json:"reference_type"`
+	ReferenceID   *uuid.UUID               `json:"reference_id,omitempty"`
+	Narration     string                   `json:"narration"`
 	Lines         []PostJournalLineRequest `json:"lines"`
 }
 
@@ -40,18 +41,26 @@ type PostJournalLineRequest struct {
 
 type ReverseEntryRequest struct {
 	Reason string `json:"reason"`
+	// EntryDate optionally dates the reversal; zero means today (UTC). The period lock applies.
+	EntryDate time.Time `json:"entry_date"`
+}
+
+// postOptionsFor lets callers holding accounting:period:lock (or superadmins) post into
+// soft-closed periods. Hard-closed periods and closed years are never overridable.
+func postOptionsFor(r *http.Request) PostOptions {
+	return PostOptions{AllowSoftClosed: authctx.HasPermission(r.Context(), PermPeriodLock)}
 }
 
 // Handler handles HTTP requests for double-entry accounting.
 type Handler struct {
-	db           *pgxpool.Pool
+	db             *pgxpool.Pool
 	authMiddleware func(http.Handler) http.Handler
-	service      *Service
-	mockMu       sync.RWMutex
-	mockAccounts map[string]*Account
-	mockEntries  map[string]*JournalEntry
-	mockYears    map[string]*FiscalYear
-	mockAssets   map[string]*FixedAsset
+	service        *Service
+	mockMu         sync.RWMutex
+	mockAccounts   map[string]*Account
+	mockEntries    map[string]*JournalEntry
+	mockYears      map[string]*FiscalYear
+	mockAssets     map[string]*FixedAsset
 }
 
 // NewHandler constructs an accounting handler.
@@ -61,13 +70,13 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 		mw = authMiddleware[0]
 	}
 	h := &Handler{
-		db:           db,
+		db:             db,
 		authMiddleware: mw,
-		service:      NewService(),
-		mockAccounts: make(map[string]*Account),
-		mockEntries:  make(map[string]*JournalEntry),
-		mockYears:    make(map[string]*FiscalYear),
-		mockAssets:   make(map[string]*FixedAsset),
+		service:        NewService(),
+		mockAccounts:   make(map[string]*Account),
+		mockEntries:    make(map[string]*JournalEntry),
+		mockYears:      make(map[string]*FiscalYear),
+		mockAssets:     make(map[string]*FixedAsset),
 	}
 	h.seedDefaultCOA()
 	return h
@@ -415,8 +424,12 @@ func (h *Handler) PostJournalEntry(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		entry, err := h.service.PostJournalEntryTx(ctx, tx, orgID, refType, refID, req.Narration, nil, lines)
+		entry, err := h.service.PostJournalEntryAtTx(ctx, tx, orgID, refType, refID, req.Narration, nil, lines, entryDate, postOptionsFor(r))
 		if err != nil {
+			if errors.Is(err, ErrPeriodClosed) {
+				response.Error(w, http.StatusConflict, "PERIOD_CLOSED", err.Error())
+				return
+			}
 			response.Error(w, http.StatusBadRequest, "POST_FAILED", err.Error())
 			return
 		}
@@ -529,8 +542,16 @@ func (h *Handler) ReverseJournalEntry(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 
 		narration := fmt.Sprintf("Reversal of %s: %s", orig.EntryNumber, req.Reason)
-		revEntry, err := h.service.PostJournalEntryTx(ctx, tx, orgID, "reversal", orig.ID, narration, nil, reversingLines)
+		revDate := req.EntryDate
+		if revDate.IsZero() {
+			revDate = time.Now().UTC()
+		}
+		revEntry, err := h.service.PostJournalEntryAtTx(ctx, tx, orgID, "reversal", orig.ID, narration, nil, reversingLines, revDate, postOptionsFor(r))
 		if err != nil {
+			if errors.Is(err, ErrPeriodClosed) {
+				response.Error(w, http.StatusConflict, "PERIOD_CLOSED", err.Error())
+				return
+			}
 			response.Error(w, http.StatusBadRequest, "REVERSAL_FAILED", err.Error())
 			return
 		}
@@ -686,7 +707,7 @@ func (h *Handler) ListFiscalYears(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
 		rows, err := h.db.Query(r.Context(), `
-			SELECT id, organization_id, name, code, start_date, end_date, status, is_current, closed_at
+			SELECT id, organization_id, name, code, start_date, end_date, status, is_current, closed_at, closing_journal_entry_id
 			FROM fiscal_years
 			WHERE organization_id = $1
 			ORDER BY start_date DESC
@@ -702,7 +723,7 @@ func (h *Handler) ListFiscalYears(w http.ResponseWriter, r *http.Request) {
 			var fy FiscalYear
 			if err := rows.Scan(
 				&fy.ID, &fy.OrganizationID, &fy.Name, &fy.Code,
-				&fy.StartDate, &fy.EndDate, &fy.Status, &fy.IsCurrent, &fy.ClosedAt,
+				&fy.StartDate, &fy.EndDate, &fy.Status, &fy.IsCurrent, &fy.ClosedAt, &fy.ClosingJournalEntryID,
 			); err == nil {
 				list = append(list, &fy)
 			}
@@ -734,29 +755,36 @@ func (h *Handler) CloseFiscalYear(w http.ResponseWriter, r *http.Request) {
 		}
 
 		orgID := getOrganizationID(r)
-		now := time.Now().UTC()
-
-		_, err = h.db.Exec(r.Context(), `
-			UPDATE fiscal_years
-			SET status = 'closed', closed_at = $1, updated_at = NOW()
-			WHERE id = $2 AND organization_id = $3
-		`, now, fyID, orgID)
-		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to close fiscal year")
-			return
+		var userID uuid.UUID
+		if id, ok := authctx.FromContext(r.Context()); ok {
+			userID = id.UserID
 		}
 
-		var fy FiscalYear
-		err = h.db.QueryRow(r.Context(), `
-			SELECT id, organization_id, name, code, start_date, end_date, status, is_current, closed_at
-			FROM fiscal_years
-			WHERE id = $1
-		`, fyID).Scan(
-			&fy.ID, &fy.OrganizationID, &fy.Name, &fy.Code,
-			&fy.StartDate, &fy.EndDate, &fy.Status, &fy.IsCurrent, &fy.ClosedAt,
-		)
+		ctx := r.Context()
+		tx, err := h.db.Begin(ctx)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to fetch closed fiscal year")
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
+		fy, err := h.service.CloseFiscalYearTx(ctx, tx, orgID, fyID, userID)
+		switch {
+		case errors.Is(err, ErrFiscalYearNotFound):
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Fiscal year not found")
+			return
+		case errors.Is(err, ErrFiscalYearAlreadyClosed):
+			response.Error(w, http.StatusConflict, "FISCAL_YEAR_CLOSED", "Fiscal year is already closed")
+			return
+		case errors.Is(err, ErrPeriodClosed):
+			response.Error(w, http.StatusConflict, "PERIOD_CLOSED", err.Error())
+			return
+		case err != nil:
+			response.Error(w, http.StatusInternalServerError, "CLOSE_FAILED", "Failed to close fiscal year")
+			return
+		}
+		if err := tx.Commit(ctx); err != nil {
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit fiscal year close")
 			return
 		}
 
@@ -993,4 +1021,3 @@ func (h *Handler) DepreciateFixedAsset(w http.ResponseWriter, r *http.Request) {
 		"entry": entry,
 	})
 }
-

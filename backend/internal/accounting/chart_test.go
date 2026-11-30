@@ -33,6 +33,7 @@ func TestStandardChartIsWellFormed(t *testing.T) {
 		AcctCash, AcctBank, AcctReceivable, AcctInventory, AcctAccumDepreciation,
 		AcctPayable, AcctSalesTaxPayable, AcctOwnerCapital, AcctRetainedEarnings,
 		AcctPOSRevenue, AcctB2BRevenue, AcctFXGain, AcctCOGS, AcctFXLoss, AcctDepreciationExpense,
+		AcctInventoryShrinkage, AcctGainOnAssetDisposal, AcctLossOnAssetDisposal,
 	} {
 		if !seen[n] {
 			t.Errorf("account constant %s is not in StandardChart", n)
