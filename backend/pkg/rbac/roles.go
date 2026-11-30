@@ -17,7 +17,7 @@ type SystemRole struct {
 	Grants            []string
 }
 
-// SystemRoles is the grant table documented in docs/08_RBAC_SYSTEM.md section 3. seed 02 and
+// SystemRoles is the grant table documented in docs/08_RBAC_SYSTEM.md section 7. seed 02 and
 // migration 000011 carry the same table in SQL; TestSeedEssentialRoleGrantsMatch and the
 // migration test keep them in step.
 var SystemRoles = []SystemRole{

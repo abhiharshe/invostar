@@ -49,7 +49,7 @@ Permissions are defined in a structured hierarchy:
 | | Adjustments | `inventory:adjust:create` | Create shrinkage, damage, or audit adjustment |
 | **Invoicing** | Invoices | `invoicing:invoice:create` | Generate B2B tax invoices |
 | | | `invoicing:invoice:approve`| Finalize and issue invoices |
-| | | `invoicing:credit_note` | Issue sales return credit notes |
+| | | `invoicing:credit_note:create` | Issue sales return credit notes |
 | **Accounting** | Ledger | `accounting:journal:view` | Inspect general ledger entries |
 | | | `accounting:journal:post` | Create manual adjusting journal entries |
 | | Reports | `accounting:report:financial`| View P&L, Balance Sheet, and Trial Balance |
@@ -60,6 +60,8 @@ Permissions are defined in a structured hierarchy:
 | **WhatsApp** | Messages | `whatsapp:message:send` | Dispatch manual WhatsApp messages or invoices |
 | | Templates | `whatsapp:template:manage` | Configure Meta WhatsApp HSM templates |
 | **RBAC** | Roles | `rbac:role:manage` | Create, edit, and assign roles and permissions |
+
+> **Source of truth:** the code registry `backend/pkg/rbac/permissions.go` (`Registry`, 76 keys), mirrored in `backend/seeds/01_system_seed.sql` and migration `000011_permission_registry`; unit tests fail if they drift. The matrix above is the original subset: the registry also defines procurement, CRM, tax, reports, settings, audit, chat, promotions and further accounting/inventory/invoicing/POS keys (`pos:order:view`, `pos:order:create`, `accounting:period:lock`, ...). Two keys were renamed to the standard three-part form: `promotions:manage` -> `promotions:promotion:manage`, `invoicing:credit_note` -> `invoicing:credit_note:create`.
 
 ---
 
@@ -186,6 +188,8 @@ Any creation of a role, modification of permissions, or assignment of a role to 
 
 ## 6. Settings & RBAC REST API Reference
 
+> **Note (2026-11-30):** the permission codes in this table are the original design and several are **not** in the registry (for example `settings:system:manage`, `users:role:manage`, `system:audit:view`, `accounting:fiscal:manage`, `pos:register:manage`, `catalog:uom:manage`). The settings routes are not yet protected server-side; when they are (Task 9.8), they will use the registry keys (`settings:general:manage`, `rbac:role:manage`, `rbac:user:manage`, `audit:log:view`, `accounting:fiscal_year:manage`, `settings:register:manage`, `settings:uom:manage`, ...) and this table will be updated to match.
+
 All routes are mounted under `/api/v1/settings` and require authenticated session context:
 
 | Endpoint | Method | Permission Required | Description |
@@ -209,4 +213,32 @@ All routes are mounted under `/api/v1/settings` and require authenticated sessio
 | `/api/v1/settings/system` | `GET`, `PUT` | `settings:system:view`, `settings:system:manage` | Read or update 4-tier configuration parameters |
 | `/api/v1/settings/audit-logs` | `GET` | `system:audit:view` | View security mutation ledger & configuration audit trail |
 
+---
+
+## 7. System Roles & Default Grants
+
+Every organization gets five system roles (`is_system = TRUE`), created by seed 02, by onboarding and (for existing organizations) by migration `000011`. The grant table lives in code in `backend/pkg/rbac/roles.go` (`SystemRoles`); parity tests compare it with `seeds/02_essential_seed.sql` and the migration.
+
+| Role | Intent | Grants |
+| :--- | :--- | :--- |
+| **Organization Owner** | Full unrestricted access | Every registry permission (`AllPermissions`) |
+| **Store Manager** | POS supervision, inventory, sales reports | POS (incl. price override, void, returns, orders), catalog, inventory, reports, and the other keys listed in `roles.go` |
+| **Cashier** | Checkout counter | POS session, cart, order and return permissions, product view |
+| **Warehouse Supervisor** | Stock intake, adjustments, dispatch | Inventory, procurement receiving, product view |
+| **Staff Accountant** | Ledger, tax, financial reports | Accounting, tax, reports, invoice/bill views |
+
+The migration only adds grants and never removes them, and it never touches non-system (custom) roles. Superadmin users bypass checks with `*:*:*`.
+
+---
+
+## 8. Adding a Permission
+
+1. Add the constant and a `Registry` entry (code, domain, resource, action, name, description) in `backend/pkg/rbac/permissions.go`. Names and descriptions must not contain a single quote (the seed parity test parses the SQL).
+2. Add the row to `backend/seeds/01_system_seed.sql`.
+3. Add it to the `SystemRoles` grants in `roles.go` for the roles that should hold it, and mirror the grants in `seeds/02_essential_seed.sql`.
+4. Write a new numbered migration that inserts the permission and its system-role grants for existing organizations (copy the pattern in `000011_permission_registry`; insert-if-missing, never delete grants).
+5. Protect the route with `rbac.RequirePermission(rbac.<Constant>)` (or `RequireAny` when several keys qualify) and gate the UI with `v-can` / `usePermissions().can('<same string>')`.
+6. Run `make test-backend-db`; the registry, seed and migration parity tests must pass.
+
+Note: permissions are carried in the JWT, so a user only receives a newly granted or renamed permission after logging in again or refreshing their token.
 

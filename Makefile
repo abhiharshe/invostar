@@ -20,6 +20,11 @@ DB_NAME ?= invostar_db
 DB_SSLMODE ?= disable
 DATABASE_URL ?= postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSLMODE)
 
+# Throwaway database for `make test-backend-db` (never the dev database). Override TEST_PG_URL when your
+# local Postgres role differs, e.g. TEST_PG_URL=postgres://$$USER@localhost:5432
+TEST_PG_URL  ?= postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)
+TEST_DB_NAME ?= invostar_test
+
 REDIS_HOST ?= localhost
 REDIS_PORT ?= 6379
 REDIS_PASSWORD ?= invostar_redis_dev_2026
@@ -40,7 +45,7 @@ COLOR_CYAN    := \033[36m
         prod-build prod-up prod-down prod-logs prod-migrate prod-seed \
         migrate-up migrate-down migrate-status migrate-create \
         seed seed-system seed-essential seed-demo \
-        test test-backend test-backend-coverage test-frontend test-e2e \
+        test test-backend test-backend-db test-backend-coverage test-frontend test-e2e \
         lint lint-backend lint-frontend clean
 
 ## ── HELP ──────────────────────────────────────────────────────────────────────
@@ -161,6 +166,19 @@ test: test-backend test-frontend ## Run both backend and frontend test suites
 test-backend: ## Run all Go unit and integration tests with race detector
 	@echo -e "$(COLOR_GREEN)Running Go backend unit tests with race detection...$(COLOR_RESET)"
 	@cd backend && go test -v -race ./...
+
+test-backend-db: ## Run ALL backend tests incl. Postgres integration on a throwaway DB (set TEST_PG_URL for your local role)
+	@set -e; \
+	echo -e "$(COLOR_GREEN)Creating scratch database $(TEST_DB_NAME)...$(COLOR_RESET)"; \
+	psql "$(TEST_PG_URL)/postgres" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS $(TEST_DB_NAME)" -c "CREATE DATABASE $(TEST_DB_NAME)"; \
+	status=0; \
+	( for f in backend/migrations/*.up.sql backend/seeds/0*.sql; do \
+	    psql "$(TEST_PG_URL)/$(TEST_DB_NAME)" -v ON_ERROR_STOP=1 -q -f "$$f" >/dev/null || { echo "failed applying $$f"; exit 1; }; \
+	  done; \
+	  echo -e "$(COLOR_GREEN)Running Go tests against $(TEST_DB_NAME) with race detection...$(COLOR_RESET)"; \
+	  cd backend && DATABASE_URL="$(TEST_PG_URL)/$(TEST_DB_NAME)?sslmode=$(DB_SSLMODE)" go test -race -count=1 ./... ) || status=$$?; \
+	psql "$(TEST_PG_URL)/postgres" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS $(TEST_DB_NAME)"; \
+	exit $$status
 
 test-backend-coverage: ## Run Go tests with race detection and HTML coverage report
 	@echo -e "$(COLOR_GREEN)Running Go backend tests with coverage report...$(COLOR_RESET)"
