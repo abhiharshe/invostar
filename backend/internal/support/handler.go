@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -78,7 +79,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 func getUserID(r *http.Request) uuid.UUID {
@@ -95,16 +98,19 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/tickets", h.GetTickets)
-	r.Post("/tickets", h.CreateTicket)
-	r.Get("/tickets/{id}", h.GetTicketDetails)
-	r.Patch("/tickets/{id}/status", h.UpdateTicketStatus)
-	r.Post("/tickets/{id}/comments", h.PostComment)
+	need := rbac.RequirePermission
 
-	r.Get("/channels", h.GetChannels)
-	r.Get("/channels/{id}/messages", h.GetChannelMessages)
-	r.Post("/channels/{id}/messages", h.SendChannelMessage)
+	r.With(need(rbac.TicketsTicketView)).Get("/tickets", h.GetTickets)
+	r.With(need(rbac.TicketsTicketView)).Post("/tickets", h.CreateTicket)
+	r.With(need(rbac.TicketsTicketView)).Get("/tickets/{id}", h.GetTicketDetails)
+	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/status", h.UpdateTicketStatus)
+	r.With(need(rbac.TicketsTicketView)).Post("/tickets/{id}/comments", h.PostComment)
+
+	r.With(need(rbac.ChatMessageView)).Get("/channels", h.GetChannels)
+	r.With(need(rbac.ChatMessageView)).Get("/channels/{id}/messages", h.GetChannelMessages)
+	r.With(need(rbac.ChatMessageSend)).Post("/channels/{id}/messages", h.SendChannelMessage)
 
 	return r
 }

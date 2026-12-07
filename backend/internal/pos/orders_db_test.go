@@ -130,7 +130,7 @@ func (f *posFixture) do(t *testing.T, orgID, userID uuid.UUID, method, path stri
 	t.Helper()
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{OrganizationID: orgID, UserID: userID}))
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: orgID, UserID: userID}))
 	rr := httptest.NewRecorder()
 	f.router.ServeHTTP(rr, req)
 	return rr
@@ -257,8 +257,8 @@ func TestCheckoutPersistsOrderItemsPaymentsStockLedgerAndJournal(t *testing.T) {
 		WHERE je.organization_id=$1 AND je.reference_type='pos_order' AND je.reference_id=$2`, f.orgID, orderID).Scan(&dr, &cr, &lines); err != nil {
 		t.Fatal(err)
 	}
-	if lines != 3 || !dr.Equal(cr) || !dr.Equal(d("27.5")) {
-		t.Errorf("journal lines=%d debit=%s credit=%s, want 3 balanced at 27.50", lines, dr, cr)
+	if lines != 5 || !dr.Equal(cr) || !dr.Equal(d("35.5")) {
+		t.Errorf("journal lines=%d debit=%s credit=%s, want 5 balanced at 35.50 (27.50 sale + 8.00 COGS)", lines, dr, cr)
 	}
 }
 
@@ -512,5 +512,45 @@ func TestCheckoutRollsBackEverythingWhenJournalAccountMissing(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM stock_ledger_entries WHERE organization_id=$1`, f.orgID); n != 0 {
 		t.Errorf("ledger rows survived rollback: %d", n)
+	}
+}
+
+func TestCheckoutCardSplitTenderAndOfflineDate(t *testing.T) {
+	f := newPOSFixture(t)
+	session := f.openSession(t, "0")
+	payments := []PaymentPayload{
+		{PaymentMethod: "cash", Amount: d("10")},
+		{PaymentMethod: "card", Amount: d("15"), ReferenceCode: "CARD-99"},
+	}
+	rr := f.order(t, session, []OrderItemPayload{item(f.stdVariant, "1", "25", "0")}, payments, "25", "0", "25", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var orderID uuid.UUID
+	var env struct {
+		Data POSOrderDetail `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	orderID = env.Data.ID
+
+	var cashDeb, bankDeb, cogsDeb, invCred decimal.Decimal
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $3), 0),
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $4), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $5), 0)
+		FROM journal_entries je
+		JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE je.organization_id = $1 AND je.reference_type = 'pos_order' AND je.reference_id = $6`,
+		f.orgID, accounting.AcctCash, accounting.AcctBank, accounting.AcctCOGS, accounting.AcctInventory, orderID).
+		Scan(&cashDeb, &bankDeb, &cogsDeb, &invCred); err != nil {
+		t.Fatal(err)
+	}
+	if !cashDeb.Equal(d("10")) || !bankDeb.Equal(d("15")) || !cogsDeb.Equal(d("4")) || !invCred.Equal(d("4")) {
+		t.Fatalf("unexpected journal splits cash=%s bank=%s cogs=%s inv=%s", cashDeb, bankDeb, cogsDeb, invCred)
 	}
 }

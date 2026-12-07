@@ -91,4 +91,3 @@ func TestTemplateFormatting(t *testing.T) {
 		t.Fatalf("expected error for unknown template")
 	}
 }
-

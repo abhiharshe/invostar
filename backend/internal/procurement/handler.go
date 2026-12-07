@@ -3,6 +3,7 @@ package procurement
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -20,7 +23,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 // PurchaseOrder represents a commercial purchase agreement with a supplier.
@@ -291,21 +296,24 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/purchase-orders", h.ListPurchaseOrders)
-	r.Post("/purchase-orders", h.CreatePurchaseOrder)
-	r.Get("/purchase-orders/{id}", h.GetPurchaseOrder)
-	r.Post("/purchase-orders/{id}/grn", h.ReceiveGRN)
+	need := rbac.RequirePermission
 
-	r.Get("/grns", h.ListGRNs)
+	r.With(need(rbac.ProcurementPoView)).Get("/purchase-orders", h.ListPurchaseOrders)
+	r.With(need(rbac.ProcurementPoCreate)).Post("/purchase-orders", h.CreatePurchaseOrder)
+	r.With(need(rbac.ProcurementPoView)).Get("/purchase-orders/{id}", h.GetPurchaseOrder)
+	r.With(need(rbac.ProcurementGrnCreate)).Post("/purchase-orders/{id}/grn", h.ReceiveGRN)
 
-	r.Get("/vendor-bills", h.ListVendorBills)
-	r.Post("/vendor-bills", h.CreateVendorBill)
-	r.Post("/vendor-bills/{id}/payments", h.RecordVendorPayment)
-	r.Post("/vendor-bills/{id}/debit-notes", h.CreateDebitNote)
+	r.With(need(rbac.ProcurementGrnView)).Get("/grns", h.ListGRNs)
 
-	r.Get("/debit-notes", h.ListDebitNotes)
-	r.Get("/vendors", h.ListVendors)
+	r.With(need(rbac.ProcurementBillView)).Get("/vendor-bills", h.ListVendorBills)
+	r.With(need(rbac.ProcurementBillRecord)).Post("/vendor-bills", h.CreateVendorBill)
+	r.With(need(rbac.ProcurementBillRecord)).Post("/vendor-bills/{id}/payments", h.RecordVendorPayment)
+	r.With(need(rbac.ProcurementDebitNoteCreate)).Post("/vendor-bills/{id}/debit-notes", h.CreateDebitNote)
+
+	r.With(need(rbac.ProcurementBillView)).Get("/debit-notes", h.ListDebitNotes)
+	r.With(need(rbac.ProcurementVendorView)).Get("/vendors", h.ListVendors)
 
 	return r
 }
@@ -475,9 +483,13 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		var count int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM purchase_orders WHERE organization_id = $1`, orgID).Scan(&count)
-		poNumber := fmt.Sprintf("PO-%s-%04d-%s", time.Now().Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
+		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "purchase_order")
+		if err != nil {
+			slog.Error("allocating PO sequence", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to allocate purchase order number")
+			return
+		}
+		poNumber := fmt.Sprintf("PO-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
 		poID := uuid.New()
 		subtotal := decimal.Zero
@@ -536,7 +548,8 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		`, poID, orgID, req.VendorID, req.WarehouseID, poNumber,
 		   deliveryDate, subtotal, tax, total)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert purchase order: %v", err))
+			slog.Error("inserting purchase order", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert purchase order")
 			return
 		}
 
@@ -552,7 +565,8 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 			`, it.ID, poID, it.VariantID, it.UOMID, it.UOMConversionFactor,
 			   it.QuantityOrdered, decimal.Zero, it.UnitCost, it.LineTotal)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert PO line item: %v", err))
+				slog.Error("inserting PO line item", "error", err)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert PO line item")
 				return
 			}
 		}
@@ -912,9 +926,13 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			_ = tx.QueryRow(ctx, `SELECT id FROM users WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&userID)
 		}
 
-		var grnCount int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM goods_received_notes WHERE organization_id = $1`, orgID).Scan(&grnCount)
-		grnNumber := fmt.Sprintf("GRN-%s-%04d-%s", time.Now().Format("20060102"), grnCount+1, strings.ToUpper(uuid.New().String()[:4]))
+		grnSeq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "grn")
+		if err != nil {
+			slog.Error("allocating GRN sequence", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to allocate GRN number")
+			return
+		}
+		grnNumber := fmt.Sprintf("GRN-%s-%04d-%s", time.Now().Format("20060102"), grnSeq, strings.ToUpper(uuid.New().String()[:4]))
 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO goods_received_notes (
@@ -927,10 +945,12 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 		`, grnID, orgID, poID, warehouseID, grnNumber,
 		   userID, req.LandedCostFreight, req.LandedCostCustoms)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert GRN: %v", err))
+			slog.Error("inserting GRN", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert GRN")
 			return
 		}
 
+		grnTotalCost := decimal.Zero
 		for _, it := range grnItems {
 			_, err = tx.Exec(ctx, `
 				INSERT INTO grn_items (
@@ -946,7 +966,8 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			   it.QuantityReceived, it.BaseQuantityReceived, it.BatchNumber, it.ExpiryDate,
 			   it.UnitCostFinal)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert GRN item: %v", err))
+				slog.Error("inserting GRN item", "error", err)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert GRN item")
 				return
 			}
 
@@ -957,6 +978,18 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 				ON CONFLICT (warehouse_id, variant_id)
 				DO UPDATE SET quantity_on_hand = stock_levels.quantity_on_hand + EXCLUDED.quantity_on_hand, updated_at = NOW()
 			`, orgID, warehouseID, it.VariantID, it.BaseQuantityReceived)
+
+			grnTotalCost = grnTotalCost.Add(it.BaseQuantityReceived.Mul(it.UnitCostFinal))
+		}
+
+		if grnTotalCost.Round(2).GreaterThan(decimal.Zero) {
+			if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "grn", grnID,
+				fmt.Sprintf("GRN #%s", grnNumber), nil,
+				accounting.AcctInventory, accounting.AcctPayable, grnTotalCost); err != nil {
+				slog.Error("posting GRN journal entry", "error", err, "grn_id", grnID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post GRN to the ledger; GRN intake was not saved")
+				return
+			}
 		}
 
 		if err := tx.Commit(ctx); err != nil {
@@ -1180,10 +1213,22 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 		}
 
 		billNumber := req.BillNumber
+		tx, txErr := h.db.Begin(ctx)
+		if txErr != nil {
+			slog.Error("starting vendor bill tx", "error", txErr)
+			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
+			return
+		}
+		defer tx.Rollback(ctx)
+
 		if billNumber == "" {
-			var bCount int
-			_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM vendor_bills WHERE organization_id = $1`, orgID).Scan(&bCount)
-			billNumber = fmt.Sprintf("BILL-%s-%04d", time.Now().Format("20060102"), bCount+1)
+			bSeq, seqErr := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "vendor_bill")
+			if seqErr != nil {
+				slog.Error("allocating vendor bill sequence", "error", seqErr)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to allocate vendor bill number")
+				return
+			}
+			billNumber = fmt.Sprintf("BILL-%s-%04d", time.Now().Format("20060102"), bSeq)
 		}
 
 		days := req.PaymentTermsDays
@@ -1193,7 +1238,7 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 		dueDate := time.Now().AddDate(0, 0, days)
 
 		billID := uuid.New()
-		_, err := h.db.Exec(ctx, `
+		_, err := tx.Exec(ctx, `
 			INSERT INTO vendor_bills (
 				id, organization_id, vendor_id, purchase_order_id, bill_number,
 				due_date, total_amount, paid_amount, status, is_flagged,
@@ -1206,7 +1251,14 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 		`, billID, orgID, req.VendorID, req.PurchaseOrderID, billNumber,
 		   dueDate, req.TotalAmount, isFlagged, varianceNotes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to create vendor bill: %v", err))
+			slog.Error("inserting vendor bill", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create vendor bill")
+			return
+		}
+
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			slog.Error("committing vendor bill tx", "error", commitErr)
+			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit vendor bill")
 			return
 		}
 
@@ -1425,9 +1477,13 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var pCount int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM vendor_bill_payments WHERE organization_id = $1`, orgID).Scan(&pCount)
-		paymentNumber := fmt.Sprintf("DISB-%s-%04d-%s", time.Now().Format("20060102"), pCount+1, strings.ToUpper(uuid.New().String()[:4]))
+		pSeq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "vendor_bill_payment")
+		if err != nil {
+			slog.Error("allocating vendor payment sequence", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to allocate payment number")
+			return
+		}
+		paymentNumber := fmt.Sprintf("DISB-%s-%04d-%s", time.Now().Format("20060102"), pSeq, strings.ToUpper(uuid.New().String()[:4]))
 
 		paymentID := uuid.New()
 		paymentDate := time.Now().UTC()
@@ -1443,7 +1499,8 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 		`, paymentID, orgID, billID, paymentNumber, paymentDate,
 		   req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert vendor payment: %v", err))
+			slog.Error("inserting vendor payment", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert vendor payment")
 			return
 		}
 
@@ -1458,6 +1515,18 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3`, newPaid, newStatus, billID)
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update vendor bill status")
+			return
+		}
+
+		creditAcct := accounting.AcctBank
+		if strings.EqualFold(req.PaymentMethod, "cash") {
+			creditAcct = accounting.AcctCash
+		}
+		if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "vendor_bill_payment", paymentID,
+			fmt.Sprintf("Vendor Payment #%s", paymentNumber), nil,
+			accounting.AcctPayable, creditAcct, req.Amount); err != nil {
+			slog.Error("posting vendor payment journal entry", "error", err, "payment_id", paymentID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post vendor payment to the ledger")
 			return
 		}
 
@@ -1595,9 +1664,13 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var dnCount int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM debit_notes WHERE organization_id = $1`, orgID).Scan(&dnCount)
-		debitNoteNumber := fmt.Sprintf("DBN-%s-%04d", time.Now().Format("20060102"), dnCount+1)
+		dnSeq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "debit_note")
+		if err != nil {
+			slog.Error("allocating debit note sequence", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to allocate debit note number")
+			return
+		}
+		debitNoteNumber := fmt.Sprintf("DBN-%s-%04d", time.Now().Format("20060102"), dnSeq)
 
 		dnID := uuid.New()
 		dnStatus := "issued"
@@ -1625,8 +1698,19 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 		`, dnID, orgID, billID, vendorID, debitNoteNumber,
 		   req.TotalAmount, req.Reason, dnStatus)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to insert debit note: %v", err))
+			slog.Error("inserting debit note", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert debit note")
 			return
+		}
+
+		if req.TotalAmount.Round(2).GreaterThan(decimal.Zero) {
+			if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "debit_note", dnID,
+				fmt.Sprintf("Vendor Debit Note #%s", debitNoteNumber), nil,
+				accounting.AcctPayable, accounting.AcctInventory, req.TotalAmount); err != nil {
+				slog.Error("posting debit note journal entry", "error", err, "debit_note_id", dnID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post debit note to the ledger")
+				return
+			}
 		}
 
 		if err := tx.Commit(ctx); err != nil {

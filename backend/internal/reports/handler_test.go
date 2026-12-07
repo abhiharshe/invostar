@@ -1,20 +1,16 @@
 package reports
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestReportsHandlerMock(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	tests := []struct {
@@ -59,36 +55,15 @@ func TestReportsHandlerMock(t *testing.T) {
 }
 
 func TestReportsPostgresIntegration(t *testing.T) {
-	connStr := os.Getenv("DATABASE_URL")
-	if connStr == "" {
-		connStr = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, connStr)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: pool error: %v", err)
-	}
-	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
-	}
-
-	var orgID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
-	}
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
 
 	h := NewHandler(pool)
 	router := h.Routes()
 
-	testAuth := authctx.Identity{
-		OrganizationID: orgID,
-		UserID:         uuid.New(),
+	testAuth := authctx.Identity{IsSuperadmin: true,
+		OrganizationID: org.ID,
+		UserID:         org.UserID,
 	}
 
 	routes := []string{

@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"context"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/shopspring/decimal"
-	"context"
 )
 
 func TestCreateInvoiceAndPaymentLifecycle(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create a Commercial Tax Invoice
@@ -129,20 +129,20 @@ func TestCreateInvoiceAndPaymentLifecycle(t *testing.T) {
 }
 
 func TestQuotationCreationAndConversion(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create a Quotation
 	qt := Quotation{
-		BranchID:        uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
-		CustomerID:      uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
-		CustomerName:    "Alpha Global Retail",
-		ValidUntil:      time.Now().AddDate(0, 0, 15),
-		SubtotalAmount:  decimal.NewFromFloat(1000.00),
-		DiscountAmount:  decimal.Zero,
-		TaxAmount:       decimal.NewFromFloat(100.00),
-		TotalAmount:     decimal.NewFromFloat(1100.00),
-		Notes:           "15-day quote",
+		BranchID:       uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
+		CustomerID:     uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
+		CustomerName:   "Alpha Global Retail",
+		ValidUntil:     time.Now().AddDate(0, 0, 15),
+		SubtotalAmount: decimal.NewFromFloat(1000.00),
+		DiscountAmount: decimal.Zero,
+		TaxAmount:      decimal.NewFromFloat(100.00),
+		TotalAmount:    decimal.NewFromFloat(1100.00),
+		Notes:          "15-day quote",
 		Items: []QuotationItem{
 			{
 				VariantID:           uuid.MustParse("f1000000-0000-0000-0000-000000000001"),
@@ -232,7 +232,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 
 	body, _ := json.Marshal(invReq)
 	req := httptest.NewRequest(http.MethodPost, "/invoices", bytes.NewReader(body))
-	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         uuid.New(),
 	}))
@@ -248,7 +248,6 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	createdInv := res["data"].(map[string]interface{})
 	invoiceID := createdInv["id"].(string)
 
-
 	// Subtotal: 5 * 50 = 250. Tax: 5% of 250 = 12.50. Total: 262.50
 	if total, ok := createdInv["total_amount"].(string); !ok || (total != "262.5" && total != "262.50") {
 		t.Errorf("expected total 262.50, got %v", createdInv["total_amount"])
@@ -256,7 +255,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 
 	// 2. Fetch Invoice from PostgreSQL via GetInvoice
 	reqGet := httptest.NewRequest(http.MethodGet, "/invoices/"+invoiceID, nil)
-	reqGet = reqGet.WithContext(authctx.WithIdentity(reqGet.Context(), authctx.Identity{
+	reqGet = reqGet.WithContext(authctx.WithIdentity(reqGet.Context(), authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         uuid.New(),
 	}))
@@ -275,7 +274,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	}
 	payBody, _ := json.Marshal(payReq)
 	reqPay := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/payments", bytes.NewReader(payBody))
-	reqPay = reqPay.WithContext(authctx.WithIdentity(reqPay.Context(), authctx.Identity{
+	reqPay = reqPay.WithContext(authctx.WithIdentity(reqPay.Context(), authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         uuid.New(),
 	}))
@@ -305,7 +304,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 
 	// 4. List Invoices with tenant boundary
 	reqList := httptest.NewRequest(http.MethodGet, "/invoices", nil)
-	reqList = reqList.WithContext(authctx.WithIdentity(reqList.Context(), authctx.Identity{
+	reqList = reqList.WithContext(authctx.WithIdentity(reqList.Context(), authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         uuid.New(),
 	}))
@@ -333,7 +332,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	}
 	cnBody, _ := json.Marshal(cnReq)
 	reqCN := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/credit-notes", bytes.NewReader(cnBody))
-	reqCN = reqCN.WithContext(authctx.WithIdentity(reqCN.Context(), authctx.Identity{
+	reqCN = reqCN.WithContext(authctx.WithIdentity(reqCN.Context(), authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         uuid.New(),
 	}))

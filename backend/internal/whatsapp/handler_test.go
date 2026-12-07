@@ -6,17 +6,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestWhatsAppHandlerMock(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Get templates
@@ -58,36 +55,16 @@ func TestWhatsAppHandlerMock(t *testing.T) {
 }
 
 func TestWhatsAppPostgresIntegration(t *testing.T) {
-	connStr := os.Getenv("DATABASE_URL")
-	if connStr == "" {
-		connStr = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, connStr)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: pool error: %v", err)
-	}
-	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
-	}
-
-	var orgID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
-	}
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	ctx := context.Background()
 
 	h := NewHandler(pool)
 	router := h.Routes()
 
-	testAuth := authctx.Identity{
-		OrganizationID: orgID,
-		UserID:         uuid.New(),
+	testAuth := authctx.Identity{IsSuperadmin: true,
+		OrganizationID: org.ID,
+		UserID:         org.UserID,
 	}
 
 	// 1. Send outbound message
@@ -124,7 +101,7 @@ func TestWhatsAppPostgresIntegration(t *testing.T) {
 
 	// Verify persistence in DB
 	var dbCount int
-	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM whatsapp_messages WHERE id = $1 AND organization_id = $2", created.ID, orgID).Scan(&dbCount)
+	err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM whatsapp_messages WHERE id = $1 AND organization_id = $2", created.ID, org.ID).Scan(&dbCount)
 	if err != nil || dbCount != 1 {
 		t.Fatalf("expected message to be stored in PostgreSQL, got count %d, err: %v", dbCount, err)
 	}

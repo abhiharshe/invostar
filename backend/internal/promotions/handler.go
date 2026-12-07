@@ -56,6 +56,8 @@ func (h *Handler) Routes() http.Handler {
 		r.Use(h.authMiddleware)
 	}
 
+	r.Use(authctx.RequireOrganization)
+
 	// Read & Evaluation Endpoints
 	r.Get("/", h.ListPromotions)
 	r.Get("/{id}", h.GetPromotion)
@@ -63,19 +65,12 @@ func (h *Handler) Routes() http.Handler {
 	r.Post("/evaluate", h.EvaluateCart)
 
 	// Mutating Operations
-	if h.authMiddleware != nil {
-		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Post("/", h.CreatePromotion)
-		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Put("/{id}", h.UpdatePromotion)
-		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Delete("/{id}", h.DeletePromotion)
-		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Post("/coupons", h.CreateCoupon)
-		r.With(rbac.RequirePermission(rbac.PromotionsPromotionManage)).Delete("/coupons/{id}", h.DeleteCoupon)
-	} else {
-		r.Post("/", h.CreatePromotion)
-		r.Put("/{id}", h.UpdatePromotion)
-		r.Delete("/{id}", h.DeletePromotion)
-		r.Post("/coupons", h.CreateCoupon)
-		r.Delete("/coupons/{id}", h.DeleteCoupon)
-	}
+	manage := rbac.RequirePermission(rbac.PromotionsPromotionManage)
+	r.With(manage).Post("/", h.CreatePromotion)
+	r.With(manage).Put("/{id}", h.UpdatePromotion)
+	r.With(manage).Delete("/{id}", h.DeletePromotion)
+	r.With(manage).Post("/coupons", h.CreateCoupon)
+	r.With(manage).Delete("/coupons/{id}", h.DeleteCoupon)
 
 	return r
 }

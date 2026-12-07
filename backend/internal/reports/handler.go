@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -56,7 +57,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 // Routes registers reporting endpoints.
@@ -66,28 +69,32 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/dashboard", h.GetDashboardMetrics)
-	r.Get("/sales/daily", h.GetDailySales)
-	r.Get("/sales/cashier-z", h.GetCashierZReport)
-	r.Get("/sales/tender", h.GetTenderBreakdown)
-	r.Get("/sales/returns", h.GetReturnsReport)
-	r.Get("/sales/hourly-heatmap", h.GetHourlyHeatmap)
-	r.Get("/ar/aging", h.GetARAging)
-	r.Get("/ar/statement", h.GetCustomerStatement)
-	r.Get("/ar/funnel", h.GetSalesFunnel)
-	r.Get("/ap/aging", h.GetAPAging)
-	r.Get("/ap/3-way-match", h.Get3WayMatchDiscrepancies)
-	r.Get("/inventory/valuation", h.GetInventoryValuation)
-	r.Get("/inventory/low-stock", h.GetLowStockReport)
-	r.Get("/inventory/batch-expiry", h.GetBatchExpiryReport)
-	r.Get("/inventory/abc", h.GetABCClassification)
-	r.Get("/tax/net-liability", h.GetTaxNetLiability)
-	r.Get("/financial/pnl", h.GetProfitAndLoss)
-	r.Get("/financial/balance-sheet", h.GetBalanceSheet)
-	r.Get("/audit/overrides", h.GetManagerOverrides)
-	r.Get("/audit/cash-drawer", h.GetCashDrawerPops)
-	r.Get("/export", h.ExportReport)
+	need := rbac.RequirePermission
+	needAny := rbac.RequireAnyPermission
+
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/dashboard", h.GetDashboardMetrics)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/sales/daily", h.GetDailySales)
+	r.With(needAny(rbac.ReportsAnalyticsView, rbac.PosSessionClose)).Get("/sales/cashier-z", h.GetCashierZReport)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/sales/tender", h.GetTenderBreakdown)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/sales/returns", h.GetReturnsReport)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/sales/hourly-heatmap", h.GetHourlyHeatmap)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/ar/aging", h.GetARAging)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/ar/statement", h.GetCustomerStatement)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/ar/funnel", h.GetSalesFunnel)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/ap/aging", h.GetAPAging)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/ap/3-way-match", h.Get3WayMatchDiscrepancies)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/inventory/valuation", h.GetInventoryValuation)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/inventory/low-stock", h.GetLowStockReport)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/inventory/batch-expiry", h.GetBatchExpiryReport)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/inventory/abc", h.GetABCClassification)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/tax/net-liability", h.GetTaxNetLiability)
+	r.With(need(rbac.AccountingReportFinancial)).Get("/financial/pnl", h.GetProfitAndLoss)
+	r.With(need(rbac.AccountingReportFinancial)).Get("/financial/balance-sheet", h.GetBalanceSheet)
+	r.With(need(rbac.AuditLogView)).Get("/audit/overrides", h.GetManagerOverrides)
+	r.With(need(rbac.AuditLogView)).Get("/audit/cash-drawer", h.GetCashDrawerPops)
+	r.With(need(rbac.ReportsAnalyticsView)).Get("/export", h.ExportReport)
 
 	return r
 }

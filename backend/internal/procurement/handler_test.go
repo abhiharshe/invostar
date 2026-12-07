@@ -6,18 +6,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
 
 func TestPOLandedCostAndGRNIntake(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create Purchase Order for 100 units at $50 each = $5,000 subtotal
@@ -89,7 +88,7 @@ func TestPOLandedCostAndGRNIntake(t *testing.T) {
 }
 
 func Test3WayMatchingAndVendorDisbursements(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	poID := uuid.MustParse("b2000000-0000-0000-0000-000000000001") // Sample seeded PO with unit cost 160.00
@@ -158,43 +157,16 @@ func Test3WayMatchingAndVendorDisbursements(t *testing.T) {
 }
 
 func TestProcurementPostgresIntegration(t *testing.T) {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, dbURL)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: pool error: %v", err)
-	}
-	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
-	}
-
-	var orgID, vendorID, warehouseID, variantID, uomID, userID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
-	}
-	_ = pool.QueryRow(ctx, "SELECT id FROM users WHERE organization_id = $1 LIMIT 1", orgID).Scan(&userID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM vendors WHERE organization_id = $1 LIMIT 1", orgID).Scan(&vendorID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM warehouses WHERE organization_id = $1 LIMIT 1", orgID).Scan(&warehouseID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM product_variants LIMIT 1").Scan(&variantID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM uoms LIMIT 1").Scan(&uomID)
-
-	if vendorID == uuid.Nil || warehouseID == uuid.Nil || variantID == uuid.Nil || uomID == uuid.Nil {
-		t.Skip("skipping Postgres integration test: missing required foreign key entities")
-	}
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	orgID, warehouseID, userID := org.ID, org.WarehouseID, org.UserID
+	vendorID := org.NewVendor(t)
+	variantID, uomID := org.NewVariant(t, "COF-ARA-500")
 
 	h := NewHandler(pool)
 	router := h.Routes()
 
-	testAuth := authctx.Identity{
+	testAuth := authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         userID,
 	}
@@ -371,6 +343,30 @@ func TestProcurementPostgresIntegration(t *testing.T) {
 		t.Fatalf("expected 201 Created from CreateDebitNote, got %d: %s", rrDN.Code, rrDN.Body.String())
 	}
 
+	// Verify balanced journals for GRN (1200 Dr 1300 / Cr 2010), Payment (500 Dr 2010 / Cr 1020), Debit Note (100 Dr 2010 / Cr 1300).
+	checkJournal := func(refType, drAcct, crAcct string, want decimal.Decimal) {
+		t.Helper()
+		var dr, cr decimal.Decimal
+		err := pool.QueryRow(context.Background(), `
+			SELECT
+				COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+				COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+			FROM journal_entries je
+			JOIN journal_lines jl ON jl.journal_entry_id = je.id
+			JOIN accounts a ON a.id = jl.account_id
+			WHERE je.organization_id = $1 AND je.reference_type = $4`,
+			orgID, drAcct, crAcct, refType).Scan(&dr, &cr)
+		if err != nil {
+			t.Fatalf("querying %s journal: %v", refType, err)
+		}
+		if !dr.Equal(want) || !cr.Equal(want) {
+			t.Fatalf("%s journal: want Dr %s=%s / Cr %s=%s, got %s / %s", refType, drAcct, want, crAcct, want, dr, cr)
+		}
+	}
+	checkJournal("grn", accounting.AcctInventory, accounting.AcctPayable, decimal.NewFromInt(1200))
+	checkJournal("vendor_bill_payment", accounting.AcctPayable, accounting.AcctBank, decimal.NewFromInt(500))
+	checkJournal("debit_note", accounting.AcctPayable, accounting.AcctInventory, decimal.NewFromInt(100))
+
 	// 7. Verify Lists with tenant boundaries
 	for _, path := range []string{"/purchase-orders", "/grns", "/vendor-bills", "/debit-notes"} {
 		reqList := httptest.NewRequest(http.MethodGet, path, nil)
@@ -382,4 +378,3 @@ func TestProcurementPostgresIntegration(t *testing.T) {
 		}
 	}
 }
-

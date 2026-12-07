@@ -65,52 +65,41 @@ func (h *Handler) Routes() http.Handler {
 		r.Use(h.authMiddleware)
 	}
 
-	// Catalog Reference Lookups
+	r.Use(authctx.RequireOrganization)
+
+	need := rbac.RequirePermission
+
+	// Catalog Reference Lookups (open to every signed-in user: pickers across the app use them)
 	r.Get("/categories", h.ListCategories)
 	r.Get("/categories/{id}", h.GetCategory)
 	r.Get("/brands", h.ListBrands)
 	r.Get("/uoms", h.ListUOMs)
 
 	// Read Operations
-	r.Get("/products", h.ListProducts)
-	r.Get("/products/{id}", h.GetProduct)
-	r.Get("/barcode/{code}", h.LookupBarcode)
-	r.Get("/import/template", h.DownloadImportTemplate)
-	r.Get("/groups", h.ListProductGroups)
-	r.Get("/groups/{id}", h.GetProductGroup)
+	view := need(rbac.CatalogProductView)
+	r.With(view).Get("/products", h.ListProducts)
+	r.With(view).Get("/products/{id}", h.GetProduct)
+	r.With(view).Get("/barcode/{code}", h.LookupBarcode)
+	r.With(view).Get("/import/template", h.DownloadImportTemplate)
+	r.With(view).Get("/groups", h.ListProductGroups)
+	r.With(view).Get("/groups/{id}", h.GetProductGroup)
 
-	// Mutating Operations (RBAC guarded when auth middleware is enabled)
-	if h.authMiddleware != nil {
-		r.With(rbac.RequirePermission("catalog:product:create")).Post("/categories", h.CreateCategory)
-		r.With(rbac.RequirePermission("catalog:product:edit")).Put("/categories/{id}", h.UpdateCategory)
-		r.With(rbac.RequirePermission("catalog:product:delete")).Delete("/categories/{id}", h.DeleteCategory)
+	// Mutating Operations
+	create, edit, del := need(rbac.CatalogProductCreate), need(rbac.CatalogProductEdit), need(rbac.CatalogProductDelete)
+	r.With(create).Post("/categories", h.CreateCategory)
+	r.With(edit).Put("/categories/{id}", h.UpdateCategory)
+	r.With(del).Delete("/categories/{id}", h.DeleteCategory)
 
-		r.With(rbac.RequirePermission("catalog:product:create")).Post("/products", h.CreateProduct)
-		r.With(rbac.RequirePermission("catalog:product:create")).Post("/import", h.ImportProducts)
-		r.With(rbac.RequirePermission("catalog:product:edit")).Put("/products/{id}", h.UpdateProduct)
-		r.With(rbac.RequirePermission("catalog:product:edit")).Post("/products/{id}/uoms", h.UpsertProductUOM)
-		r.With(rbac.RequirePermission("catalog:product:edit")).Delete("/products/{id}/uoms/{uomId}", h.DeleteProductUOM)
-		r.With(rbac.RequirePermission("catalog:product:delete")).Delete("/products/{id}", h.DeleteProduct)
+	r.With(create).Post("/products", h.CreateProduct)
+	r.With(create).Post("/import", h.ImportProducts)
+	r.With(edit).Put("/products/{id}", h.UpdateProduct)
+	r.With(edit).Post("/products/{id}/uoms", h.UpsertProductUOM)
+	r.With(edit).Delete("/products/{id}/uoms/{uomId}", h.DeleteProductUOM)
+	r.With(del).Delete("/products/{id}", h.DeleteProduct)
 
-		r.With(rbac.RequirePermission("catalog:product:create")).Post("/groups", h.CreateProductGroup)
-		r.With(rbac.RequirePermission("catalog:product:edit")).Put("/groups/{id}", h.UpdateProductGroup)
-		r.With(rbac.RequirePermission("catalog:product:delete")).Delete("/groups/{id}", h.DeleteProductGroup)
-	} else {
-		r.Post("/categories", h.CreateCategory)
-		r.Put("/categories/{id}", h.UpdateCategory)
-		r.Delete("/categories/{id}", h.DeleteCategory)
-
-		r.Post("/products", h.CreateProduct)
-		r.Post("/import", h.ImportProducts)
-		r.Put("/products/{id}", h.UpdateProduct)
-		r.Post("/products/{id}/uoms", h.UpsertProductUOM)
-		r.Delete("/products/{id}/uoms/{uomId}", h.DeleteProductUOM)
-		r.Delete("/products/{id}", h.DeleteProduct)
-
-		r.Post("/groups", h.CreateProductGroup)
-		r.Put("/groups/{id}", h.UpdateProductGroup)
-		r.Delete("/groups/{id}", h.DeleteProductGroup)
-	}
+	r.With(create).Post("/groups", h.CreateProductGroup)
+	r.With(edit).Put("/groups/{id}", h.UpdateProductGroup)
+	r.With(del).Delete("/groups/{id}", h.DeleteProductGroup)
 
 	return r
 }

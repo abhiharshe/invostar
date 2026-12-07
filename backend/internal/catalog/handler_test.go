@@ -16,7 +16,7 @@ import (
 )
 
 func TestCatalogListAndSearch(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// 1. List all products
@@ -52,7 +52,7 @@ func TestCatalogListAndSearch(t *testing.T) {
 }
 
 func TestCreateProduct(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	payload := CreateProductRequest{
@@ -97,7 +97,7 @@ func TestCreateProduct(t *testing.T) {
 }
 
 func TestLookupBarcode(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// Case 1: Primary Barcode Scan (Individual T-Shirt)
@@ -149,7 +149,7 @@ func TestLookupBarcode(t *testing.T) {
 }
 
 func TestCatalogCategoriesBrandsAndUOMs(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	for _, ep := range []string{"/categories", "/brands", "/uoms"} {
@@ -172,7 +172,7 @@ func TestCatalogCategoriesBrandsAndUOMs(t *testing.T) {
 }
 
 func TestProductUpdateUOMConversionsAndArchive(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// Create product
@@ -269,7 +269,7 @@ func TestCatalogAuthAndRBACGuards(t *testing.T) {
 		OrganizationID: uuid.New(),
 		UserID:         uuid.New(),
 		Email:          "cashier@invostar.local",
-		Permissions:    []string{"pos:cart:view"},
+		Permissions:    []string{"pos:cart:view", "catalog:product:view"}, // as the system Cashier role
 	})
 
 	getReq := httptest.NewRequest(http.MethodGet, "/products", nil)
@@ -306,7 +306,7 @@ func TestCatalogAuthAndRBACGuards(t *testing.T) {
 }
 
 func TestCategoryCRUD(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// 1. List initial categories
@@ -417,7 +417,7 @@ func TestCategoryCRUD(t *testing.T) {
 }
 
 func TestProductTypeService(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create a service product
@@ -481,7 +481,7 @@ func TestProductTypeService(t *testing.T) {
 }
 
 func TestBulkImport(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Test Download Template
@@ -578,7 +578,7 @@ Valid Item,BAD-PRICE-2,,,,,standard,PCS,NotANumber,10.00,5,,Invalid price
 }
 
 func TestProductGroupsCRUD(t *testing.T) {
-	h := NewHandler(nil, nil)
+	h := NewHandler(nil, nil, mockAuth)
 	router := h.Routes()
 
 	// 1. List Product Groups

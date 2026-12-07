@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -19,7 +20,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 type CalculateRequest struct {
@@ -196,17 +199,20 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/categories", h.ListCategories)
-	r.Post("/categories", h.CreateCategory)
+	need := rbac.RequirePermission
 
-	r.Get("/rates", h.ListRates)
-	r.Post("/rates", h.CreateRate)
+	r.With(need(rbac.TaxRateView)).Get("/categories", h.ListCategories)
+	r.With(need(rbac.TaxRateManage)).Post("/categories", h.CreateCategory)
 
-	r.Get("/groups", h.ListGroups)
-	r.Post("/groups", h.CreateGroup)
+	r.With(need(rbac.TaxRateView)).Get("/rates", h.ListRates)
+	r.With(need(rbac.TaxRateManage)).Post("/rates", h.CreateRate)
 
-	r.Post("/calculate", h.Calculate)
+	r.With(need(rbac.TaxRateView)).Get("/groups", h.ListGroups)
+	r.With(need(rbac.TaxRateManage)).Post("/groups", h.CreateGroup)
+
+	r.With(need(rbac.TaxRateView)).Post("/calculate", h.Calculate)
 
 	return r
 }

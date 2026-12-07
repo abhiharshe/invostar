@@ -47,7 +47,7 @@ func (f *billingFixture) call(t *testing.T, method, path string, body any) *http
 	t.Helper()
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{OrganizationID: f.orgID, UserID: uuid.New()}))
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: f.orgID, UserID: uuid.New()}))
 	rr := httptest.NewRecorder()
 	f.router.ServeHTTP(rr, req)
 	return rr
@@ -215,5 +215,82 @@ func TestPaymentFailsAndRollsBackWhenCashAccountMissing(t *testing.T) {
 	_ = f.pool.QueryRow(context.Background(), `SELECT paid_amount FROM invoices WHERE id=$1`, invID).Scan(&paid)
 	if payments != 0 || !paid.IsZero() {
 		t.Fatalf("payment persisted without its journal: payments=%d paid_amount=%s", payments, paid)
+	}
+}
+
+func TestInvoiceCOGSPostsAndCreditNoteRestockReversesCOGS(t *testing.T) {
+	f := newBillingFixture(t)
+	// Set cost_price = 40 on fixture variant so invoice COGS = 2 * 40 = 80.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE product_variants SET cost_price = 40 WHERE id = $1`, f.variantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(context.Background(), `
+		INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 10) ON CONFLICT (warehouse_id, variant_id) DO UPDATE SET quantity_on_hand = 10
+	`, f.orgID, f.warehouse, f.variantID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, invID := f.createInvoice(t, "0")
+
+	// Verify Dr COGS 80 / Cr Inventory 80 posted under reference_type = 'invoice_cogs'.
+	var cogsDeb, invCred decimal.Decimal
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+		FROM journal_entries je
+		JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE je.organization_id = $1 AND je.reference_type = 'invoice_cogs' AND je.reference_id = $4`,
+		f.orgID, accounting.AcctCOGS, accounting.AcctInventory, invID).Scan(&cogsDeb, &invCred); err != nil {
+		t.Fatal(err)
+	}
+	if !cogsDeb.Equal(decimal.NewFromInt(200)) || !invCred.Equal(decimal.NewFromInt(200)) {
+		t.Fatalf("expected Dr COGS 200 / Cr Inventory 200, got %s / %s", cogsDeb, invCred)
+	}
+
+	// Issue credit note for 1 unit with inventory_action = 'restock'.
+	rr := f.call(t, http.MethodPost, "/invoices/"+invID+"/credit-notes", CreateCreditNoteRequest{
+		Reason: "Damaged box returned",
+		Items: []CreateCreditLineItem{
+			{
+				VariantID:       f.variantID,
+				Quantity:        decimal.NewFromInt(1),
+				UnitPrice:       decimal.NewFromInt(100),
+				TaxAmount:       decimal.Zero,
+				InventoryAction: "restock",
+			},
+		},
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create credit note: want 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Stock level should now be 11, and credit_note_restock journal should post Dr Inventory 40 / Cr COGS 40.
+	var onHand decimal.Decimal
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT quantity_on_hand FROM stock_levels WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3
+	`, f.orgID, f.warehouse, f.variantID).Scan(&onHand); err != nil {
+		t.Fatal(err)
+	}
+	if !onHand.Equal(decimal.NewFromInt(11)) {
+		t.Fatalf("expected stock_levels = 11 after restock, got %s", onHand)
+	}
+
+	var invDeb, cogsCred decimal.Decimal
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+		FROM journal_entries je
+		JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE je.organization_id = $1 AND je.reference_type = 'credit_note_restock'`,
+		f.orgID, accounting.AcctInventory, accounting.AcctCOGS).Scan(&invDeb, &cogsCred); err != nil {
+		t.Fatal(err)
+	}
+	if !invDeb.Equal(decimal.NewFromInt(40)) || !cogsCred.Equal(decimal.NewFromInt(40)) {
+		t.Fatalf("expected Dr Inventory 40 / Cr COGS 40 on restock, got %s / %s", invDeb, cogsCred)
 	}
 }

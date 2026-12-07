@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/internal/testdb"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/shopspring/decimal"
 )
 
@@ -31,7 +32,7 @@ func TestAccountingPostgresIntegration(t *testing.T) {
 
 	router := accounting.NewHandler(pool).Routes()
 	withOrg := func(r *http.Request) *http.Request {
-		return r.WithContext(testdb.WithIdentity(r.Context(), org))
+		return r.WithContext(authctx.WithIdentity(r.Context(), func() authctx.Identity { id := org.Identity(); id.IsSuperadmin = true; return id }()))
 	}
 
 	// 1. Post a balanced journal entry directly to PostgreSQL

@@ -245,3 +245,98 @@ func TestPostSettlementTx_PostsCashAgainstReceivable(t *testing.T) {
 		t.Fatalf("journal rows written despite error: %d", n)
 	}
 }
+
+func TestBuildPOSSaleLines(t *testing.T) {
+	cash, bank, rev, tax, cogs, inv := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+
+	lines, err := BuildPOSSaleLines(cash, bank, rev, tax, cogs, inv, dec("40"), dec("70"), dec("110"), dec("10"), dec("55"))
+	if err != nil {
+		t.Fatalf("BuildPOSSaleLines: %v", err)
+	}
+	if len(lines) != 6 {
+		t.Fatalf("expected 6 lines (cash, bank, rev, tax, cogs, inv), got %d", len(lines))
+	}
+	drSum, crSum := decimal.Zero, decimal.Zero
+	for _, l := range lines {
+		drSum = drSum.Add(l.Debit)
+		crSum = crSum.Add(l.Credit)
+	}
+	if !drSum.Equal(dec("165")) || !crSum.Equal(dec("165")) {
+		t.Fatalf("expected balanced 165/165, got dr=%s cr=%s", drSum, crSum)
+	}
+
+	// Zero COGS omits COGS/Inventory lines.
+	linesNoCOGS, err := BuildPOSSaleLines(uuid.Nil, bank, rev, uuid.Nil, uuid.Nil, uuid.Nil, dec("0"), dec("100"), dec("100"), dec("0"), dec("0"))
+	if err != nil {
+		t.Fatalf("BuildPOSSaleLines(no cogs): %v", err)
+	}
+	if len(linesNoCOGS) != 2 {
+		t.Fatalf("expected 2 lines (bank, rev), got %d", len(linesNoCOGS))
+	}
+}
+
+func TestPostPOSSaleAndCOGSPostgresTx(t *testing.T) {
+	tx, ctx, orgID := testTx(t)
+	svc := NewService()
+
+	// Split tender POS sale with COGS and custom offline entry date.
+	offlineDate := time.Date(2026, 4, 15, 10, 30, 0, 0, time.UTC)
+	ref1 := uuid.New()
+	entry, err := svc.PostPOSSaleAtTx(ctx, tx, orgID, "pos_order", ref1, "Split POS sale", nil,
+		dec("30.00"), dec("80.00"), dec("110.00"), dec("10.00"), dec("45.00"), offlineDate, PostOptions{})
+	if err != nil {
+		t.Fatalf("PostPOSSaleAtTx: %v", err)
+	}
+	if entry == nil || !entry.EntryDate.Equal(offlineDate) {
+		t.Fatalf("expected entry date %v, got %+v", offlineDate, entry)
+	}
+	if count := countEntries(t, ctx, tx, orgID, ref1); count != 1 {
+		t.Fatalf("expected 1 journal entry, got %d", count)
+	}
+
+	// Verify cash/bank/COGS/Inventory amounts.
+	var cashDeb, bankDeb, cogsDeb, invCred decimal.Decimal
+	err = tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $3), 0),
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $4), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $5), 0)
+		FROM journal_lines jl
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE jl.journal_entry_id = $1`,
+		entry.ID, AcctCash, AcctBank, AcctCOGS, AcctInventory).Scan(&cashDeb, &bankDeb, &cogsDeb, &invCred)
+	if err != nil {
+		t.Fatalf("querying pos lines: %v", err)
+	}
+	if !cashDeb.Equal(dec("30")) || !bankDeb.Equal(dec("80")) || !cogsDeb.Equal(dec("45")) || !invCred.Equal(dec("45")) {
+		t.Fatalf("unexpected amounts cash=%s bank=%s cogs=%s inv=%s", cashDeb, bankDeb, cogsDeb, invCred)
+	}
+
+	// Zero COGS skips posting.
+	nilCOGS, err := svc.PostCOGSAtTx(ctx, tx, orgID, "invoice", uuid.New(), "Zero COGS", nil, decimal.Zero, false, offlineDate, PostOptions{})
+	if err != nil || nilCOGS != nil {
+		t.Fatalf("expected (nil, nil) for zero COGS, got (%+v, %v)", nilCOGS, err)
+	}
+
+	// Reverse COGS for credit note restock posts Dr Inventory / Cr COGS.
+	revEntry, err := svc.PostCOGSAtTx(ctx, tx, orgID, "credit_note_restock", uuid.New(), "Restock", nil, dec("25.50"), true, offlineDate, PostOptions{})
+	if err != nil {
+		t.Fatalf("PostCOGSAtTx(reverse): %v", err)
+	}
+	var invDeb, cogsCred decimal.Decimal
+	err = tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+		FROM journal_lines jl
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE jl.journal_entry_id = $1`,
+		revEntry.ID, AcctInventory, AcctCOGS).Scan(&invDeb, &cogsCred)
+	if err != nil {
+		t.Fatalf("querying reverse cogs lines: %v", err)
+	}
+	if !invDeb.Equal(dec("25.50")) || !cogsCred.Equal(dec("25.50")) {
+		t.Fatalf("expected Dr Inventory 25.50 / Cr COGS 25.50, got %s / %s", invDeb, cogsCred)
+	}
+}

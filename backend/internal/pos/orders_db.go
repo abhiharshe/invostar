@@ -349,12 +349,19 @@ func (h *Handler) createOrderTx(ctx context.Context, tx pgx.Tx, id authctx.Ident
 
 	// Change is handed back out of cash, so cash payments store the amount actually kept.
 	changeLeft := change
+	cashPaid := decimal.Zero
+	bankPaid := decimal.Zero
 	for _, p := range req.Payments {
 		applied := p.Amount
 		if p.PaymentMethod == "cash" && changeLeft.GreaterThan(decimal.Zero) {
 			take := decimal.Min(changeLeft, p.Amount)
 			applied = p.Amount.Sub(take)
 			changeLeft = changeLeft.Sub(take)
+		}
+		if p.PaymentMethod == "cash" {
+			cashPaid = cashPaid.Add(applied)
+		} else {
+			bankPaid = bankPaid.Add(applied)
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO pos_order_payments (pos_order_id, payment_method, amount, tendered_amount, reference_code)
@@ -370,17 +377,19 @@ func (h *Handler) createOrderTx(ctx context.Context, tx pgx.Tx, id authctx.Ident
 	}
 	allowNegative := offline || !prevent
 	overdraft := decimal.Zero
+	totalCOGS := decimal.Zero
 	for _, d := range plan {
 		od, err := deductStock(ctx, tx, orgID, session.WarehouseID, orderID, d, allowNegative)
 		if err != nil {
 			return nil, false, err
 		}
 		overdraft = overdraft.Add(od)
+		totalCOGS = totalCOGS.Add(d.qty.Mul(d.unitCost))
 	}
 
-	if _, err := ledger.PostSaleTx(ctx, tx, orgID, "pos_order", orderID,
+	if _, err := ledger.PostPOSSaleAtTx(ctx, tx, orgID, "pos_order", orderID,
 		fmt.Sprintf("POS Checkout Sale Order #%s", orderNumber), &session.BranchID,
-		accounting.AcctCash, accounting.AcctPOSRevenue, req.TotalDue, req.TaxAmount); err != nil {
+		cashPaid, bankPaid, req.TotalDue, req.TaxAmount, totalCOGS, createdAt, accounting.PostOptions{}); err != nil {
 		slog.Error("posting pos sale journal entry", "error", err, "order_id", orderID, "organization_id", orgID)
 		return nil, false, newAPIError(http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the sale to the ledger; the sale was not saved")
 	}

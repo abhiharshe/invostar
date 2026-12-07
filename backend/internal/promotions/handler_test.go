@@ -13,7 +13,7 @@ import (
 )
 
 func TestEvaluatePercentageDiscount(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	variantID := uuid.New().String()
@@ -64,7 +64,7 @@ func TestEvaluatePercentageDiscount(t *testing.T) {
 }
 
 func TestEvaluateFlatDiscount(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// Clear out coupon so automatic storewide $5 applies
@@ -109,7 +109,7 @@ func TestEvaluateFlatDiscount(t *testing.T) {
 }
 
 func TestEvaluateBXGYDiscount(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 3 units of $20 item -> Buy 2 Get 1 Free -> 1 free ($20 discount)
@@ -158,7 +158,7 @@ func TestEvaluateBXGYDiscount(t *testing.T) {
 }
 
 func TestInvalidCouponCode(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	cartReq := ValidateCartPromotionsRequest{
@@ -192,7 +192,7 @@ func TestInvalidCouponCode(t *testing.T) {
 }
 
 func TestPromotionsCRUD(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. List Promotions

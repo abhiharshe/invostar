@@ -12,7 +12,7 @@ import (
 )
 
 func TestOpenAndCloseCashierSession(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Open Session
@@ -62,7 +62,7 @@ func TestOpenAndCloseCashierSession(t *testing.T) {
 }
 
 func TestCreateOrderAndChangeCalculation(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	regID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
@@ -118,7 +118,7 @@ func TestCreateOrderAndChangeCalculation(t *testing.T) {
 }
 
 func TestBatchSyncIdempotency(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	syncUUID := "sync-test-uuid-9999"

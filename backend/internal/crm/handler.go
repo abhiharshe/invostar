@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 )
 
@@ -35,32 +36,35 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
+
+	need := rbac.RequirePermission
 
 	// Metrics
-	r.Get("/metrics", h.GetCRMMetrics)
+	r.With(need(rbac.CrmCustomerView)).Get("/metrics", h.GetCRMMetrics)
 
 	// Customer Management
-	r.Get("/customers", h.ListCustomers)
-	r.Post("/customers", h.CreateCustomer)
-	r.Get("/customers/{id}", h.GetCustomer)
-	r.Put("/customers/{id}", h.UpdateCustomer)
-	r.Delete("/customers/{id}", h.DeleteCustomer)
+	r.With(need(rbac.CrmCustomerView)).Get("/customers", h.ListCustomers)
+	r.With(need(rbac.CrmCustomerManage)).Post("/customers", h.CreateCustomer)
+	r.With(need(rbac.CrmCustomerView)).Get("/customers/{id}", h.GetCustomer)
+	r.With(need(rbac.CrmCustomerManage)).Put("/customers/{id}", h.UpdateCustomer)
+	r.With(need(rbac.CrmCustomerManage)).Delete("/customers/{id}", h.DeleteCustomer)
 
 	// Quotations & Estimates
-	r.Get("/quotations", h.ListQuotations)
-	r.Post("/quotations", h.CreateQuotation)
-	r.Get("/quotations/{id}", h.GetQuotation)
-	r.Put("/quotations/{id}", h.UpdateQuotation)
-	r.Patch("/quotations/{id}/status", h.UpdateQuotationStatus)
-	r.Post("/quotations/{id}/convert-proforma", h.ConvertQuotationToProforma)
-	r.Post("/quotations/{id}/convert-invoice", h.ConvertQuotationToInvoice)
+	r.With(need(rbac.InvoicingQuoteView)).Get("/quotations", h.ListQuotations)
+	r.With(need(rbac.InvoicingQuoteCreate)).Post("/quotations", h.CreateQuotation)
+	r.With(need(rbac.InvoicingQuoteView)).Get("/quotations/{id}", h.GetQuotation)
+	r.With(need(rbac.InvoicingQuoteUpdate)).Put("/quotations/{id}", h.UpdateQuotation)
+	r.With(need(rbac.InvoicingQuoteUpdate)).Patch("/quotations/{id}/status", h.UpdateQuotationStatus)
+	r.With(need(rbac.InvoicingProformaManage)).Post("/quotations/{id}/convert-proforma", h.ConvertQuotationToProforma)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/quotations/{id}/convert-invoice", h.ConvertQuotationToInvoice)
 
 	// Proforma Invoices
-	r.Get("/proforma", h.ListProformas)
-	r.Post("/proforma", h.CreateProforma)
-	r.Get("/proforma/{id}", h.GetProforma)
-	r.Post("/proforma/{id}/advance-payment", h.RecordAdvancePayment)
-	r.Post("/proforma/{id}/finalize", h.FinalizeProforma)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/proforma", h.ListProformas)
+	r.With(need(rbac.InvoicingProformaManage)).Post("/proforma", h.CreateProforma)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/proforma/{id}", h.GetProforma)
+	r.With(need(rbac.InvoicingProformaManage)).Post("/proforma/{id}/advance-payment", h.RecordAdvancePayment)
+	r.With(need(rbac.InvoicingProformaManage)).Post("/proforma/{id}/finalize", h.FinalizeProforma)
 
 	return r
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/rbac"
@@ -71,23 +73,20 @@ func (h *Handler) Routes() http.Handler {
 		r.Use(h.authMiddleware)
 	}
 
-	// Read routes (tenant-authenticated when authMiddleware is configured)
-	r.Get("/stock-matrix", h.GetStockMatrix)
-	r.Get("/ledger", h.GetLedger)
-	r.Get("/transfers", h.ListTransfers)
+	r.Use(authctx.RequireOrganization)
 
-	// Mutating routes (RBAC guarded when authMiddleware is enabled)
-	if h.authMiddleware != nil {
-		r.With(rbac.RequirePermission("inventory:adjust:create")).Post("/adjustments", h.CreateAdjustment)
-		r.With(rbac.RequirePermission("inventory:transfer:create")).Post("/transfers", h.CreateTransfer)
-		r.With(rbac.RequirePermission("inventory:transfer:approve")).Post("/transfers/{id}/dispatch", h.DispatchTransfer)
-		r.With(rbac.RequirePermission("inventory:transfer:receive")).Post("/transfers/{id}/receive", h.ReceiveTransfer)
-	} else {
-		r.Post("/adjustments", h.CreateAdjustment)
-		r.Post("/transfers", h.CreateTransfer)
-		r.Post("/transfers/{id}/dispatch", h.DispatchTransfer)
-		r.Post("/transfers/{id}/receive", h.ReceiveTransfer)
-	}
+	need := rbac.RequirePermission
+
+	// Read routes
+	r.With(need(rbac.InventoryStockView)).Get("/stock-matrix", h.GetStockMatrix)
+	r.With(need(rbac.InventoryLedgerView)).Get("/ledger", h.GetLedger)
+	r.With(rbac.RequireAnyPermission(rbac.InventoryStockView, rbac.InventoryTransferCreate, rbac.InventoryTransferApprove, rbac.InventoryTransferReceive)).Get("/transfers", h.ListTransfers)
+
+	// Mutating routes
+	r.With(need(rbac.InventoryAdjustCreate)).Post("/adjustments", h.CreateAdjustment)
+	r.With(need(rbac.InventoryTransferCreate)).Post("/transfers", h.CreateTransfer)
+	r.With(need(rbac.InventoryTransferApprove)).Post("/transfers/{id}/dispatch", h.DispatchTransfer)
+	r.With(need(rbac.InventoryTransferReceive)).Post("/transfers/{id}/receive", h.ReceiveTransfer)
 
 	return r
 }
@@ -284,7 +283,8 @@ func (h *Handler) GetStockMatrix(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, sqlQuery, args...)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to query stock matrix: %v", err))
+			slog.Error("querying stock matrix", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query stock matrix")
 			return
 		}
 		defer rows.Close()
@@ -450,7 +450,8 @@ func (h *Handler) GetLedger(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, sqlQuery, args...)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to query stock ledger: %v", err))
+			slog.Error("querying stock ledger", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query stock ledger")
 			return
 		}
 		defer rows.Close()
@@ -632,6 +633,19 @@ func (h *Handler) CreateAdjustment(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("inserting stock ledger entry: %w", err)
 			}
 
+			adjValue := req.QuantityAdjusted.Abs().Mul(unitCost).Round(2)
+			if adjValue.GreaterThan(decimal.Zero) {
+				debitAcct, creditAcct := accounting.AcctInventory, accounting.AcctInventoryShrinkage
+				if req.QuantityAdjusted.IsNegative() {
+					debitAcct, creditAcct = accounting.AcctInventoryShrinkage, accounting.AcctInventory
+				}
+				if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "stock_adjustment", adjID,
+					fmt.Sprintf("Stock Adjustment %s (%s)", adjNumber, req.ReasonCode), nil,
+					debitAcct, creditAcct, adjValue); err != nil {
+					return fmt.Errorf("posting stock adjustment journal: %w", err)
+				}
+			}
+
 			finalBalance = newBalance
 			return nil
 		})
@@ -645,7 +659,8 @@ func (h *Handler) CreateAdjustment(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, ErrInvalidVariant):
 				response.Error(w, http.StatusNotFound, "VARIANT_NOT_FOUND", err.Error())
 			default:
-				response.Error(w, http.StatusInternalServerError, "ADJUSTMENT_FAILED", fmt.Sprintf("Failed to adjust stock: %v", err))
+				slog.Error("adjusting stock", "error", err)
+				response.Error(w, http.StatusInternalServerError, "ADJUSTMENT_FAILED", "Failed to adjust stock")
 			}
 			return
 		}
@@ -818,7 +833,8 @@ func (h *Handler) ListTransfers(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, sqlQuery, args...)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to list stock transfers: %v", err))
+			slog.Error("listing stock transfers", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to list stock transfers")
 			return
 		}
 		defer rows.Close()
@@ -844,7 +860,8 @@ func (h *Handler) ListTransfers(w http.ResponseWriter, r *http.Request) {
 
 		if len(transferIDs) > 0 {
 			if err := h.hydrateTransferItems(ctx, orgID, transferIDs, transferMap); err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to load transfer items: %v", err))
+				slog.Error("loading transfer items", "error", err)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load transfer items")
 				return
 			}
 		}
@@ -1011,14 +1028,16 @@ func (h *Handler) CreateTransfer(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, ErrInvalidQuantity):
 				response.Error(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 			default:
-				response.Error(w, http.StatusInternalServerError, "TRANSFER_CREATE_FAILED", fmt.Sprintf("Failed to create transfer: %v", err))
+				slog.Error("creating transfer", "error", err)
+				response.Error(w, http.StatusInternalServerError, "TRANSFER_CREATE_FAILED", "Failed to create transfer")
 			}
 			return
 		}
 
 		created, err := h.loadTransferByID(ctx, orgID, transferID)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Transfer created but failed to reload: %v", err))
+			slog.Error("reloading created transfer", "error", err)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Transfer created but failed to reload")
 			return
 		}
 		response.JSON(w, http.StatusCreated, created)
@@ -1189,7 +1208,8 @@ func (h *Handler) DispatchTransfer(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, ErrInsufficientStock):
 				response.Error(w, http.StatusConflict, "INSUFFICIENT_STOCK", err.Error())
 			default:
-				response.Error(w, http.StatusInternalServerError, "DISPATCH_FAILED", fmt.Sprintf("Failed to dispatch transfer: %v", err))
+				slog.Error("dispatching transfer", "error", err)
+				response.Error(w, http.StatusInternalServerError, "DISPATCH_FAILED", "Failed to dispatch transfer")
 			}
 			return
 		}
@@ -1445,7 +1465,8 @@ func (h *Handler) ReceiveTransfer(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, ErrTransferNotSent):
 				response.Error(w, http.StatusConflict, "INVALID_STATUS", err.Error())
 			default:
-				response.Error(w, http.StatusInternalServerError, "RECEIVE_FAILED", fmt.Sprintf("Failed to receive transfer: %v", err))
+				slog.Error("receiving transfer", "error", err)
+				response.Error(w, http.StatusInternalServerError, "RECEIVE_FAILED", "Failed to receive transfer")
 			}
 			return
 		}

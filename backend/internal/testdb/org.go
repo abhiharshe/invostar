@@ -181,6 +181,7 @@ var deleteOrder = []string{
 	"stock_transfers",
 	"product_group_items",
 	"product_groups",
+	"tax_groups",
 	"registers",
 }
 

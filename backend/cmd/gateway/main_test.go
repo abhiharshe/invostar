@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/internal/procurement"
@@ -14,6 +15,7 @@ import (
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/internal/whatsapp"
+	"github.com/invostar/invostar/pkg/authctx"
 )
 
 func TestCORSMiddlewarePreflightWithCustomHeaders(t *testing.T) {
@@ -93,7 +95,9 @@ func TestGatewayEnforcesAuthOnAllCoreModules(t *testing.T) {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 				return
 			}
-			next.ServeHTTP(w, r)
+			// Like the real middleware, a valid token carries an organization.
+			identity := authctx.Identity{OrganizationID: uuid.New(), UserID: uuid.New()}
+			next.ServeHTTP(w, r.WithContext(authctx.WithIdentity(r.Context(), identity)))
 		})
 	}
 

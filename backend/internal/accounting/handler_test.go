@@ -11,7 +11,7 @@ import (
 )
 
 func TestAccountingHandlerMock(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. List Accounts

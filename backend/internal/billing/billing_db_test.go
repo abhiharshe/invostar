@@ -26,7 +26,7 @@ func (f *billingFixture) callAs(t *testing.T, orgID uuid.UUID, method, path stri
 	t.Helper()
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(b))
-	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{OrganizationID: orgID, UserID: uuid.New()}))
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: orgID, UserID: uuid.New()}))
 	rr := httptest.NewRecorder()
 	f.router.ServeHTTP(rr, req)
 	return rr

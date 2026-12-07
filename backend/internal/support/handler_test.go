@@ -6,17 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestSupportHandlerMock(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Get Tickets
@@ -101,31 +99,10 @@ func TestSupportHandlerMock(t *testing.T) {
 }
 
 func TestSupportPostgresIntegration(t *testing.T) {
-	connStr := os.Getenv("DATABASE_URL")
-	if connStr == "" {
-		connStr = "postgres://ninethree:@localhost:5432/db_invostar?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, connStr)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: pool error: %v", err)
-	}
-	defer pool.Close()
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("skipping Postgres integration test: ping failed: %v", err)
-	}
-
-	var orgID, branchID, userID uuid.UUID
-	err = pool.QueryRow(ctx, "SELECT id FROM organizations LIMIT 1").Scan(&orgID)
-	if err != nil {
-		t.Skipf("skipping Postgres integration test: no organizations found: %v", err)
-	}
-	_ = pool.QueryRow(ctx, "SELECT id FROM branches WHERE organization_id = $1 LIMIT 1", orgID).Scan(&branchID)
-	_ = pool.QueryRow(ctx, "SELECT id FROM users WHERE organization_id = $1 LIMIT 1", orgID).Scan(&userID)
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	ctx := context.Background()
+	orgID, branchID, userID := org.ID, org.BranchID, org.UserID
 
 	// Ensure a chat channel exists in DB for this org
 	channelID := uuid.New()
@@ -138,7 +115,7 @@ func TestSupportPostgresIntegration(t *testing.T) {
 	h := NewHandler(pool)
 	router := h.Routes()
 
-	testAuth := authctx.Identity{
+	testAuth := authctx.Identity{IsSuperadmin: true,
 		OrganizationID: orgID,
 		UserID:         userID,
 	}

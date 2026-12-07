@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,7 +29,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 // Quotation represents a non-binding sales quotation / estimate.
@@ -339,20 +343,23 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/invoices", h.ListInvoices)
-	r.Post("/invoices", h.CreateInvoice)
-	r.Get("/invoices/{id}", h.GetInvoice)
-	r.Post("/invoices/{id}/payments", h.RecordPayment)
-	r.Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
-	r.Get("/invoices/{id}/pdf-data", h.GetInvoicePdfData)
+	need := rbac.RequirePermission
 
-	r.Get("/quotations", h.ListQuotations)
-	r.Post("/quotations", h.CreateQuotation)
-	r.Post("/quotations/{id}/convert", h.ConvertQuotationToInvoice)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices", h.ListInvoices)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/invoices", h.CreateInvoice)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}", h.GetInvoice)
+	r.With(need(rbac.InvoicingPaymentRecord)).Post("/invoices/{id}/payments", h.RecordPayment)
+	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}/pdf-data", h.GetInvoicePdfData)
 
-	r.Get("/credit-notes", h.ListCreditNotes)
-	r.Post("/credit-notes", h.CreateCreditNote)
+	r.With(need(rbac.InvoicingQuoteView)).Get("/quotations", h.ListQuotations)
+	r.With(need(rbac.InvoicingQuoteCreate)).Post("/quotations", h.CreateQuotation)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/quotations/{id}/convert", h.ConvertQuotationToInvoice)
+
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/credit-notes", h.ListCreditNotes)
+	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/credit-notes", h.CreateCreditNote)
 
 	return r
 }
@@ -595,6 +602,19 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmount, taxTotal); err != nil {
 			slog.Error("posting invoice journal entry", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the invoice was not saved")
+			return
+		}
+		cogsTotal, err := computeInvoiceCOGSTx(ctx, tx, orgID, req.WarehouseID, invoiceID)
+		if err != nil {
+			slog.Error("computing invoice COGS", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to compute invoice cost of goods sold")
+			return
+		}
+		if _, err := ledger.PostCOGSAtTx(ctx, tx, orgID, "invoice_cogs", invoiceID,
+			fmt.Sprintf("COGS for Commercial Tax Invoice #%s", invoiceNumber), jBranch,
+			cogsTotal, false, time.Now().UTC(), accounting.PostOptions{}); err != nil {
+			slog.Error("posting invoice COGS journal entry", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice COGS to the ledger; the invoice was not saved")
 			return
 		}
 
@@ -1003,13 +1023,14 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			customerID  uuid.UUID
 			status      string
 			branchID    uuid.UUID
+			warehouseID uuid.UUID
 		)
 		err = tx.QueryRow(ctx, `
-			SELECT total_amount, balance_due, customer_id, status, branch_id
+			SELECT total_amount, balance_due, customer_id, status, branch_id, warehouse_id
 			FROM invoices
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status, &branchID)
+		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status, &branchID, &warehouseID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
 			return
@@ -1120,6 +1141,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		restockCOGS := decimal.Zero
 		for _, item := range items {
 			_, err = tx.Exec(ctx, `
 				INSERT INTO credit_note_items (
@@ -1133,6 +1155,15 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the credit note items")
 				return
 			}
+			if item.InventoryAction == "restock" {
+				itemCost, err := restockCreditNoteItemTx(ctx, tx, orgID, warehouseID, creditNoteID, item)
+				if err != nil {
+					slog.Error("restocking credit note item", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to restock returned credit note items")
+					return
+				}
+				restockCOGS = restockCOGS.Add(itemCost)
+			}
 		}
 
 		// Reverse the sale in the same transaction: Dr revenue, Dr sales tax payable, Cr AR.
@@ -1143,6 +1174,13 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalCredit, creditTax); err != nil {
 			slog.Error("posting credit note journal entry", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note to the ledger; the credit note was not saved")
+			return
+		}
+		if _, err := ledger.PostCOGSAtTx(ctx, tx, orgID, "credit_note_restock", creditNoteID,
+			fmt.Sprintf("COGS Reversal (Restock) for Credit Note #%s", cnNumber), &branchID,
+			restockCOGS, true, time.Now().UTC(), accounting.PostOptions{}); err != nil {
+			slog.Error("posting credit note restock COGS journal", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note restock COGS to the ledger")
 			return
 		}
 
@@ -1560,6 +1598,19 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the quotation was not converted")
 			return
 		}
+		cogsTotal, err := computeInvoiceCOGSTx(ctx, tx, orgID, warehouseID, invID)
+		if err != nil {
+			slog.Error("computing converted invoice COGS", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to compute converted invoice cost of goods sold")
+			return
+		}
+		if _, err := ledger.PostCOGSAtTx(ctx, tx, orgID, "invoice_cogs", invID,
+			fmt.Sprintf("COGS for Commercial Tax Invoice #%s", invoiceNumber), &jBranch,
+			cogsTotal, false, time.Now().UTC(), accounting.PostOptions{}); err != nil {
+			slog.Error("posting converted invoice COGS journal entry", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the converted invoice COGS to the ledger")
+			return
+		}
 
 		if err := tx.Commit(ctx); err != nil {
 			slog.Error("committing quotation conversion", "error", err, "quotation_id", qID, "organization_id", orgID)
@@ -1657,6 +1708,76 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 	h.mockInvoices[inv.ID.String()] = inv
 
 	response.JSON(w, http.StatusCreated, inv)
+}
+
+func computeInvoiceCOGSTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, invoiceID uuid.UUID) (decimal.Decimal, error) {
+	var total decimal.Decimal
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(ii.base_quantity * COALESCE(pv.cost_price, 0)), 0)
+		FROM invoice_items ii
+		JOIN product_variants pv ON pv.id = ii.variant_id AND pv.organization_id = $1
+		JOIN products p ON p.id = pv.product_id AND p.organization_id = $1
+		WHERE ii.invoice_id = $2 AND p.product_type <> 'service'
+	`, orgID, invoiceID).Scan(&total)
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("computing invoice COGS: %w", err)
+	}
+	return total, nil
+}
+
+func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, creditNoteID uuid.UUID, item CreditNoteItem) (decimal.Decimal, error) {
+	var productType string
+	var unitCost decimal.Decimal
+	if err := tx.QueryRow(ctx, `
+		SELECT p.product_type, COALESCE(pv.cost_price, 0)
+		FROM product_variants pv
+		JOIN products p ON p.id = pv.product_id AND p.organization_id = $1
+		WHERE pv.id = $2 AND pv.organization_id = $1
+	`, orgID, item.VariantID).Scan(&productType, &unitCost); err != nil {
+		return decimal.Zero, fmt.Errorf("loading variant cost for credit note restock: %w", err)
+	}
+	if productType == "service" {
+		return decimal.Zero, nil
+	}
+
+	convFactor := decimal.NewFromInt(1)
+	if item.InvoiceItemID != nil {
+		if err := tx.QueryRow(ctx, `
+			SELECT uom_conversion_factor FROM invoice_items WHERE id = $1
+		`, *item.InvoiceItemID).Scan(&convFactor); err != nil {
+			return decimal.Zero, fmt.Errorf("loading invoice item conversion factor: %w", err)
+		}
+	}
+	restockQty := item.Quantity.Mul(convFactor)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 0) ON CONFLICT (warehouse_id, variant_id) DO NOTHING
+	`, orgID, warehouseID, item.VariantID); err != nil {
+		return decimal.Zero, fmt.Errorf("initializing stock level for restock: %w", err)
+	}
+	var onHand decimal.Decimal
+	if err := tx.QueryRow(ctx, `
+		SELECT quantity_on_hand FROM stock_levels
+		WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3 FOR UPDATE
+	`, orgID, warehouseID, item.VariantID).Scan(&onHand); err != nil {
+		return decimal.Zero, fmt.Errorf("locking stock level for restock: %w", err)
+	}
+	newBalance := onHand.Add(restockQty)
+	if _, err := tx.Exec(ctx, `
+		UPDATE stock_levels SET quantity_on_hand = $1, updated_at = NOW()
+		WHERE organization_id = $2 AND warehouse_id = $3 AND variant_id = $4
+	`, newBalance, orgID, warehouseID, item.VariantID); err != nil {
+		return decimal.Zero, fmt.Errorf("updating stock level for restock: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_ledger_entries (
+			organization_id, warehouse_id, variant_id, quantity_change, balance_after, unit_cost, reference_type, reference_id
+		) VALUES ($1, $2, $3, $4, $5, $6, 'credit_note', $7)
+	`, orgID, warehouseID, item.VariantID, restockQty, newBalance, unitCost, creditNoteID); err != nil {
+		return decimal.Zero, fmt.Errorf("writing stock ledger for credit note restock: %w", err)
+	}
+	return restockQty.Mul(unitCost), nil
 }
 
 // ListCreditNotes returns all credit notes.

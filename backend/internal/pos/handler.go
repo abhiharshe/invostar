@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,24 +54,19 @@ func (h *Handler) Routes() http.Handler {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	// Shift mutations are permission-gated when auth is enabled (the Cashier role holds all pos:* permissions).
-	guard := func(permission string) func(http.Handler) http.Handler {
-		if h.authMiddleware == nil {
-			return func(next http.Handler) http.Handler { return next }
-		}
-		return rbac.RequirePermission(permission)
-	}
-	r.With(guard("pos:session:open")).Post("/sessions/open", h.OpenSession)
-	r.With(guard("pos:session:close")).Post("/sessions/close", h.CloseSession)
-	r.With(guard("pos:session:safe_drop")).Post("/sessions/safe-drop", h.SafeDrop)
-	r.Get("/sessions/active", h.GetActiveSession)
+	need := rbac.RequirePermission
+	r.With(need(rbac.PosSessionOpen)).Post("/sessions/open", h.OpenSession)
+	r.With(need(rbac.PosSessionClose)).Post("/sessions/close", h.CloseSession)
+	r.With(need(rbac.PosSessionSafeDrop)).Post("/sessions/safe-drop", h.SafeDrop)
+	r.With(need(rbac.PosCartView)).Get("/sessions/active", h.GetActiveSession)
 
-	r.Post("/orders", h.CreateOrder)
-	r.Get("/orders/{id}", h.GetOrder)
+	r.With(need(rbac.PosOrderCreate)).Post("/orders", h.CreateOrder)
+	r.With(need(rbac.PosOrderView)).Get("/orders/{id}", h.GetOrder)
 
 	// Offline batch synchronization endpoint
-	r.Post("/sync/batch", h.SyncBatch)
+	r.With(need(rbac.PosOrderCreate)).Post("/sync/batch", h.SyncBatch)
 
 	return r
 }

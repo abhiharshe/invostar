@@ -111,3 +111,58 @@ func TestUnauthenticatedAccess(t *testing.T) {
 		t.Errorf("expected status 401 Unauthorized for unauthenticated request, got %d", w.Code)
 	}
 }
+
+func TestRolePrivilegeEscalationGuard(t *testing.T) {
+	roleManagerMW := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id := authctx.Identity{
+				OrganizationID: uuid.MustParse("151ab9cd-c2ae-4c05-97c5-cc2f2a66d85f"),
+				UserID:         uuid.MustParse("d32bb8e2-c9ed-4dba-a8b4-6f7be573e0eb"),
+				Email:          "rolemanager@invostar.local",
+				IsSuperadmin:   false,
+				Permissions:    []string{"rbac:role:manage", "pos:cart:view"},
+			}
+			ctx := authctx.WithIdentity(r.Context(), id)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+
+	h := settings.NewHandler(nil, roleManagerMW)
+	router := h.Routes()
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		url    string
+		body   string
+	}{
+		{
+			name:   "CreateRole rejects unheld permission",
+			method: "POST",
+			url:    "/roles",
+			body:   `{"name":"Escalated","permissions":["pos:cart:view","accounting:journal:post"]}`,
+		},
+		{
+			name:   "CreateRole rejects wildcard escalation",
+			method: "POST",
+			url:    "/roles",
+			body:   `{"name":"Wildcard","permissions":["*:*:*"]}`,
+		},
+		{
+			name:   "UpdateRole rejects unheld permission",
+			method: "PUT",
+			url:    "/roles/11111111-1111-1111-1111-111111111111",
+			body:   `{"name":"Escalated","permissions":["accounting:journal:post"]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("expected 403 Forbidden, got %d: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -20,7 +21,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 type PostJournalEntryRequest struct {
@@ -169,21 +172,24 @@ func (h *Handler) Routes() chi.Router {
 	if h.authMiddleware != nil {
 		r.Use(h.authMiddleware)
 	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/accounts", h.ListAccounts)
-	r.Post("/accounts", h.CreateAccount)
+	need := rbac.RequirePermission
 
-	r.Get("/journal-entries", h.ListJournalEntries)
-	r.Post("/journal-entries", h.PostJournalEntry)
-	r.Post("/journal-entries/{id}/reverse", h.ReverseJournalEntry)
+	r.With(need(rbac.AccountingJournalView)).Get("/accounts", h.ListAccounts)
+	r.With(need(rbac.AccountingAccountManage)).Post("/accounts", h.CreateAccount)
 
-	r.Get("/trial-balance", h.GetTrialBalance)
+	r.With(need(rbac.AccountingJournalView)).Get("/journal-entries", h.ListJournalEntries)
+	r.With(need(rbac.AccountingJournalPost)).Post("/journal-entries", h.PostJournalEntry)
+	r.With(need(rbac.AccountingJournalPost)).Post("/journal-entries/{id}/reverse", h.ReverseJournalEntry)
 
-	r.Get("/fiscal-years", h.ListFiscalYears)
-	r.Post("/fiscal-years/{id}/close", h.CloseFiscalYear)
+	r.With(need(rbac.AccountingReportFinancial)).Get("/trial-balance", h.GetTrialBalance)
 
-	r.Get("/fixed-assets", h.ListFixedAssets)
-	r.Post("/fixed-assets/{id}/depreciate", h.DepreciateFixedAsset)
+	r.With(need(rbac.AccountingJournalView)).Get("/fiscal-years", h.ListFiscalYears)
+	r.With(need(rbac.AccountingFiscalYearManage)).Post("/fiscal-years/{id}/close", h.CloseFiscalYear)
+
+	r.With(need(rbac.AccountingAssetView)).Get("/fixed-assets", h.ListFixedAssets)
+	r.With(need(rbac.AccountingAssetManage)).Post("/fixed-assets/{id}/depreciate", h.DepreciateFixedAsset)
 
 	return r
 }

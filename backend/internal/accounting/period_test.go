@@ -527,7 +527,8 @@ func TestCloseFiscalYearHandler_HTTP(t *testing.T) {
 	}
 
 	h := NewHandler(pool)
-	id := authctx.Identity{OrganizationID: orgID, UserID: uuid.New(), Permissions: []string{"accounting:period:lock"}}
+	// Closing a year needs the route key plus the period-lock key the handler checks for soft-closed periods.
+	id := authctx.Identity{OrganizationID: orgID, UserID: uuid.New(), Permissions: []string{"accounting:fiscal_year:manage", "accounting:period:lock"}}
 	rr := serve(t, h, id, http.MethodPost, "/fiscal-years/"+fy.String()+"/close", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("close: want 200, got %d %s", rr.Code, rr.Body.String())
@@ -559,7 +560,7 @@ func TestCloseFiscalYearHandler_HTTP(t *testing.T) {
 		VALUES ($1,'FY2026','FY2026','2026-01-01','2026-12-31','open') RETURNING id`, orgID).Scan(&fy2); err != nil {
 		t.Fatal(err)
 	}
-	foreign := authctx.Identity{OrganizationID: uuid.New(), UserID: uuid.New()}
+	foreign := authctx.Identity{OrganizationID: uuid.New(), UserID: uuid.New(), Permissions: id.Permissions}
 	if rr := serve(t, h, foreign, http.MethodPost, "/fiscal-years/"+fy2.String()+"/close", nil); rr.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant close: want 404, got %d %s", rr.Code, rr.Body.String())
 	}

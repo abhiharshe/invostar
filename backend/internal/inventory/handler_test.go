@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,13 +10,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/internal/auth"
+	"github.com/invostar/invostar/internal/testdb"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/shopspring/decimal"
 )
 
 func TestGetStockMatrix(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	req := httptest.NewRequest(http.MethodGet, "/stock-matrix", nil)
@@ -38,7 +42,7 @@ func TestGetStockMatrix(t *testing.T) {
 }
 
 func TestStockAdjustmentAndOverdraftPrevention(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	whID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
@@ -93,7 +97,7 @@ func TestStockAdjustmentAndOverdraftPrevention(t *testing.T) {
 }
 
 func TestStockTransferLifecycle(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	whSource := uuid.MustParse("00000000-0000-0000-0000-000000000001")
@@ -157,7 +161,7 @@ func TestStockTransferLifecycle(t *testing.T) {
 }
 
 func TestStockMatrixAndLedgerFilters(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Low-stock filter
@@ -220,7 +224,7 @@ func TestStockMatrixAndLedgerFilters(t *testing.T) {
 }
 
 func TestStockTransferPartialReceiveDiscrepancy(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	whSource := uuid.MustParse("00000000-0000-0000-0000-000000000001")
@@ -339,6 +343,119 @@ func TestInventoryAuthAndRBACGuards(t *testing.T) {
 	router.ServeHTTP(supRr, supReq)
 	if supRr.Code != http.StatusCreated {
 		t.Fatalf("expected 201 for supervisor POST /adjustments, got %d: %s", supRr.Code, supRr.Body.String())
+	}
+}
+
+func TestStockAdjustmentPostsBalancedJournalAndRollsBackOnMissingAccount(t *testing.T) {
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	variantID, _ := org.NewVariant(t, "ADJ-SKU-1")
+	if _, err := pool.Exec(context.Background(), `UPDATE product_variants SET cost_price = 12 WHERE id = $1`, variantID); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(pool, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authctx.WithIdentity(r.Context(), authctx.Identity{
+				IsSuperadmin:   true,
+				OrganizationID: org.ID,
+				UserID:         uuid.New(),
+			})))
+		})
+	})
+	router := h.Routes()
+
+	postAdj := func(qty int64, reason string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(CreateAdjustmentRequest{
+			WarehouseID:      org.WarehouseID,
+			VariantID:        variantID,
+			QuantityAdjusted: decimal.NewFromInt(qty),
+			ReasonCode:       reason,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/adjustments", bytes.NewReader(body))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// +5 units at 12 = 60 -> Dr 1300 Inventory 60 / Cr 6030 Shrinkage 60.
+	if rr := postAdj(5, "count_surplus"); rr.Code != http.StatusCreated {
+		t.Fatalf("positive adjustment: want 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var invDr, shrinkCr decimal.Decimal
+	if err := pool.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+		FROM journal_entries je
+		JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE je.organization_id = $1 AND je.reference_type = 'stock_adjustment'`,
+		org.ID, accounting.AcctInventory, accounting.AcctInventoryShrinkage).Scan(&invDr, &shrinkCr); err != nil {
+		t.Fatal(err)
+	}
+	if !invDr.Equal(decimal.NewFromInt(60)) || !shrinkCr.Equal(decimal.NewFromInt(60)) {
+		t.Fatalf("positive adj journal: want Dr 1300=60 / Cr 6030=60, got %s / %s", invDr, shrinkCr)
+	}
+
+	// -2 units at 12 = 24 -> Dr 6030 Shrinkage 24 / Cr 1300 Inventory 24.
+	if rr := postAdj(-2, "damaged"); rr.Code != http.StatusCreated {
+		t.Fatalf("negative adjustment: want 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var shrinkDr, invCr decimal.Decimal
+	if err := pool.QueryRow(context.Background(), `
+		SELECT
+			COALESCE(SUM(jl.debit) FILTER (WHERE a.account_number = $2), 0),
+			COALESCE(SUM(jl.credit) FILTER (WHERE a.account_number = $3), 0)
+		FROM journal_entries je
+		JOIN journal_lines jl ON jl.journal_entry_id = je.id
+		JOIN accounts a ON a.id = jl.account_id
+		WHERE je.organization_id = $1 AND je.reference_type = 'stock_adjustment'`,
+		org.ID, accounting.AcctInventoryShrinkage, accounting.AcctInventory).Scan(&shrinkDr, &invCr); err != nil {
+		t.Fatal(err)
+	}
+	if !shrinkDr.Equal(decimal.NewFromInt(24)) || !invCr.Equal(decimal.NewFromInt(24)) {
+		t.Fatalf("negative adj journal: want Dr 6030=24 / Cr 1300=24, got %s / %s", shrinkDr, invCr)
+	}
+
+	// Removing shrinkage account on a fresh org rolls back adjustment and preserves stock_levels.
+	org2 := testdb.NewOrg(t, pool)
+	v2, _ := org2.NewVariant(t, "ADJ-SKU-2")
+	if _, err := pool.Exec(context.Background(), `UPDATE product_variants SET cost_price = 12 WHERE id = $1`, v2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `DELETE FROM accounts WHERE organization_id = $1 AND account_number = $2`, org2.ID, accounting.AcctInventoryShrinkage); err != nil {
+		t.Fatal(err)
+	}
+	h2 := NewHandler(pool, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authctx.WithIdentity(r.Context(), authctx.Identity{
+				IsSuperadmin:   true,
+				OrganizationID: org2.ID,
+				UserID:         uuid.New(),
+			})))
+		})
+	})
+	body2, _ := json.Marshal(CreateAdjustmentRequest{
+		WarehouseID:      org2.WarehouseID,
+		VariantID:        v2,
+		QuantityAdjusted: decimal.NewFromInt(1),
+		ReasonCode:       "count_surplus",
+	})
+	req2 := httptest.NewRequest(http.MethodPost, "/adjustments", bytes.NewReader(body2))
+	rr2 := httptest.NewRecorder()
+	h2.Routes().ServeHTTP(rr2, req2)
+	if rr2.Code != http.StatusInternalServerError {
+		t.Fatalf("missing account adjustment: want 500, got %d: %s", rr2.Code, rr2.Body.String())
+	}
+	var ledgerCount int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM stock_ledger_entries WHERE organization_id = $1
+	`, org2.ID).Scan(&ledgerCount); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 0 {
+		t.Fatalf("expected 0 stock_ledger_entries after rollback, got %d", ledgerCount)
 	}
 }
 

@@ -1,15 +1,24 @@
 package whatsapp
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -32,7 +41,11 @@ type MetaWebhookPayload struct {
 		Changes []struct {
 			Value struct {
 				MessagingProduct string `json:"messaging_product"`
-				Contacts         []struct {
+				Metadata         struct {
+					DisplayPhoneNumber string `json:"display_phone_number"`
+					PhoneNumberID      string `json:"phone_number_id"`
+				} `json:"metadata"`
+				Contacts []struct {
 					Profile struct {
 						Name string `json:"name"`
 					} `json:"profile"`
@@ -57,6 +70,7 @@ type Handler struct {
 	db             *pgxpool.Pool
 	authMiddleware func(http.Handler) http.Handler
 	service        *Service
+	appSecret      string
 	mockMu         sync.RWMutex
 	messages       map[string]*WhatsAppMessage
 }
@@ -72,9 +86,16 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 		db:             db,
 		authMiddleware: mw,
 		service:        svc,
+		appSecret:      strings.TrimSpace(os.Getenv("WHATSAPP_APP_SECRET")),
 		messages:       make(map[string]*WhatsAppMessage),
 	}
 	h.seedMockMessages()
+	return h
+}
+
+// WithAppSecret sets the Meta App Secret used to verify X-Hub-Signature-256 on webhooks.
+func (h *Handler) WithAppSecret(secret string) *Handler {
+	h.appSecret = strings.TrimSpace(secret)
 	return h
 }
 
@@ -82,7 +103,9 @@ func getOrganizationID(r *http.Request) uuid.UUID {
 	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
 		return id.OrganizationID
 	}
-	return uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	// No identity: never default to a real tenant. The protected routes reject such requests
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
 }
 
 // Routes registers the WhatsApp API routes.
@@ -98,9 +121,12 @@ func (h *Handler) Routes() chi.Router {
 		if h.authMiddleware != nil {
 			protected.Use(h.authMiddleware)
 		}
-		protected.Get("/templates", h.GetTemplates)
-		protected.Get("/messages", h.GetMessages)
-		protected.Post("/send", h.SendMessage)
+		protected.Use(authctx.RequireOrganization)
+		need := rbac.RequirePermission
+		needAny := rbac.RequireAnyPermission
+		protected.With(needAny(rbac.WhatsappMessageSend, rbac.WhatsappTemplateManage)).Get("/templates", h.GetTemplates)
+		protected.With(need(rbac.WhatsappMessageSend)).Get("/messages", h.GetMessages)
+		protected.With(need(rbac.WhatsappMessageSend)).Post("/send", h.SendMessage)
 	})
 
 	return r
@@ -179,29 +205,96 @@ func (h *Handler) VerifyWebhook(w http.ResponseWriter, r *http.Request) {
 	response.Error(w, http.StatusForbidden, "FORBIDDEN", "webhook verification failed")
 }
 
-// HandleWebhook ingests incoming events from Meta Cloud API.
+// channelOrganization maps the WhatsApp phone number a webhook event was addressed to onto the
+// organization that owns it. It only answers when exactly one active channel claims the number:
+// an unknown or ambiguous number must never be attributed to a tenant.
+func (h *Handler) channelOrganization(ctx context.Context, phoneNumberID string) (orgID uuid.UUID, branchID *uuid.UUID, ok bool) {
+	if h.db == nil || phoneNumberID == "" {
+		return uuid.Nil, nil, false
+	}
+	rows, err := h.db.Query(ctx, `
+		SELECT organization_id, branch_id
+		FROM whatsapp_channels
+		WHERE phone_number_id = $1 AND is_active = TRUE
+		LIMIT 2
+	`, phoneNumberID)
+	if err != nil {
+		slog.Error("resolving whatsapp channel", "error", err)
+		return uuid.Nil, nil, false
+	}
+	defer rows.Close()
+	matches := 0
+	for rows.Next() {
+		if err := rows.Scan(&orgID, &branchID); err != nil {
+			slog.Error("scanning whatsapp channel", "error", err)
+			return uuid.Nil, nil, false
+		}
+		matches++
+	}
+	if rows.Err() != nil || matches != 1 {
+		return uuid.Nil, nil, false
+	}
+	return orgID, branchID, true
+}
+
+func verifyMetaSignature(body []byte, sigHeader, secret string) bool {
+	const prefix = "sha256="
+	if !strings.HasPrefix(sigHeader, prefix) {
+		return false
+	}
+	gotSig, err := hex.DecodeString(strings.TrimPrefix(sigHeader, prefix))
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := mac.Sum(nil)
+	return hmac.Equal(gotSig, expected)
+}
+
+// HandleWebhook ingests incoming events from Meta Cloud API. The endpoint is public, so the
+// organization is never taken from the request identity: each event is attributed to the owner of
+// the WhatsApp number it was addressed to, and events for unknown numbers are dropped.
 func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
-	var payload MetaWebhookPayload
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "invalid meta webhook payload: "+err.Error())
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "Failed to read webhook body")
 		return
 	}
 
-	orgID := getOrganizationID(r)
+	if h.appSecret != "" && !verifyMetaSignature(body, r.Header.Get("X-Hub-Signature-256"), h.appSecret) {
+		response.Error(w, http.StatusUnauthorized, "INVALID_SIGNATURE", "Invalid webhook signature")
+		return
+	}
+
+	var payload MetaWebhookPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "The webhook payload is not valid JSON")
+		return
+	}
+
 	ctx := r.Context()
 
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	// Parse incoming message events
 	for _, entry := range payload.Entry {
 		for _, change := range entry.Changes {
+			phoneNumberID := change.Value.Metadata.PhoneNumberID
+			orgID, branchID, ok := h.channelOrganization(ctx, phoneNumberID)
+			if !ok {
+				if len(change.Value.Messages) > 0 {
+					slog.Warn("dropping whatsapp webhook event for unknown or ambiguous channel", "phone_number_id", phoneNumberID)
+				}
+				continue
+			}
 			for _, msg := range change.Value.Messages {
 				inboundMsg := &WhatsAppMessage{
 					ID:             uuid.New(),
 					OrganizationID: orgID,
+					BranchID:       branchID,
 					Direction:      DirectionInbound,
-					RecipientPhone: "+15559876543", // store number
+					RecipientPhone: change.Value.Metadata.DisplayPhoneNumber,
 					SenderPhone:    "+" + msg.From,
 					WAMessageID:    msg.ID,
 					MessageBody:    msg.Text.Body,
@@ -210,16 +303,19 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 					UpdatedAt:      time.Now().UTC(),
 				}
 
-				if h.db != nil {
-					_, _ = h.db.Exec(ctx, `
-						INSERT INTO whatsapp_messages (
-							id, organization_id, direction, recipient_phone, sender_phone,
-							wa_message_id, message_body, status, created_at, updated_at
-						) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-						ON CONFLICT (wa_message_id) DO NOTHING
-					`, inboundMsg.ID, inboundMsg.OrganizationID, inboundMsg.Direction,
-						inboundMsg.RecipientPhone, inboundMsg.SenderPhone, inboundMsg.WAMessageID,
-						inboundMsg.MessageBody, inboundMsg.Status, inboundMsg.CreatedAt, inboundMsg.UpdatedAt)
+				if _, err := h.db.Exec(ctx, `
+					INSERT INTO whatsapp_messages (
+						id, organization_id, branch_id, direction, recipient_phone, sender_phone,
+						wa_message_id, message_body, status, created_at, updated_at
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+					ON CONFLICT (wa_message_id) DO NOTHING
+				`, inboundMsg.ID, inboundMsg.OrganizationID, inboundMsg.BranchID, inboundMsg.Direction,
+					inboundMsg.RecipientPhone, inboundMsg.SenderPhone, inboundMsg.WAMessageID,
+					inboundMsg.MessageBody, inboundMsg.Status, inboundMsg.CreatedAt, inboundMsg.UpdatedAt); err != nil {
+					// Non-2xx makes Meta redeliver the event.
+					slog.Error("storing inbound whatsapp message", "error", err, "organization_id", orgID)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to store the message")
+					return
 				}
 
 				h.messages[inboundMsg.ID.String()] = inboundMsg

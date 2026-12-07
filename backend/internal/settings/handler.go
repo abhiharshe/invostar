@@ -16,6 +16,7 @@ import (
 
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/password"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 )
 
@@ -38,56 +39,65 @@ func (h *Handler) Routes() chi.Router {
 		r.Use(h.authMiddleware)
 	}
 
+	r.Use(authctx.RequireOrganization)
+
+	// Reads of the shared lookups (organization, branches, warehouses, registers, units) stay open
+	// to every signed-in user of the organization: the POS, sales, inventory and procurement
+	// screens fill their pickers from them. Everything that changes configuration, roles or
+	// users, and the admin-only reads, is gated by the registry keys in pkg/rbac.
+	need := rbac.RequirePermission
+	needAny := rbac.RequireAnyPermission
+
 	// Organization Profile
 	r.Get("/organization", h.GetOrganization)
-	r.Put("/organization", h.UpdateOrganization)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/organization", h.UpdateOrganization)
 
 	// Branches
 	r.Get("/branches", h.ListBranches)
-	r.Post("/branches", h.CreateBranch)
-	r.Put("/branches/{id}", h.UpdateBranch)
-	r.Delete("/branches/{id}", h.DeleteBranch)
+	r.With(need(rbac.SettingsBranchManage)).Post("/branches", h.CreateBranch)
+	r.With(need(rbac.SettingsBranchManage)).Put("/branches/{id}", h.UpdateBranch)
+	r.With(need(rbac.SettingsBranchManage)).Delete("/branches/{id}", h.DeleteBranch)
 
 	// Warehouses
 	r.Get("/warehouses", h.ListWarehouses)
-	r.Post("/warehouses", h.CreateWarehouse)
-	r.Put("/warehouses/{id}", h.UpdateWarehouse)
-	r.Delete("/warehouses/{id}", h.DeleteWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Post("/warehouses", h.CreateWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Put("/warehouses/{id}", h.UpdateWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Delete("/warehouses/{id}", h.DeleteWarehouse)
 
 	// Registers / POS Terminals
 	r.Get("/registers", h.ListRegisters)
-	r.Post("/registers", h.CreateRegister)
-	r.Put("/registers/{id}", h.UpdateRegister)
-	r.Delete("/registers/{id}", h.DeleteRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Post("/registers", h.CreateRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Put("/registers/{id}", h.UpdateRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Delete("/registers/{id}", h.DeleteRegister)
 
-	// Dynamic RBAC Roles & Permissions
-	r.Get("/roles", h.ListRoles)
-	r.Post("/roles", h.CreateRole)
-	r.Put("/roles/{id}", h.UpdateRole)
-	r.Delete("/roles/{id}", h.DeleteRole)
-	r.Get("/permissions", h.ListPermissions)
+	// Dynamic RBAC Roles & Permissions (the user form lists roles, so user managers may read them)
+	r.With(needAny(rbac.RbacRoleManage, rbac.RbacUserManage)).Get("/roles", h.ListRoles)
+	r.With(need(rbac.RbacRoleManage)).Post("/roles", h.CreateRole)
+	r.With(need(rbac.RbacRoleManage)).Put("/roles/{id}", h.UpdateRole)
+	r.With(need(rbac.RbacRoleManage)).Delete("/roles/{id}", h.DeleteRole)
+	r.With(need(rbac.RbacRoleManage)).Get("/permissions", h.ListPermissions)
 
 	// Staff / Users Management
-	r.Get("/users", h.ListUsers)
-	r.Post("/users", h.CreateUser)
-	r.Put("/users/{id}", h.UpdateUser)
-	r.Delete("/users/{id}", h.DeleteUser)
+	r.With(need(rbac.RbacUserManage)).Get("/users", h.ListUsers)
+	r.With(need(rbac.RbacUserManage)).Post("/users", h.CreateUser)
+	r.With(need(rbac.RbacUserManage)).Put("/users/{id}", h.UpdateUser)
+	r.With(need(rbac.RbacUserManage)).Delete("/users/{id}", h.DeleteUser)
 
 	// Units of Measure (UOM)
 	r.Get("/uoms", h.ListUOMs)
-	r.Post("/uoms", h.CreateUOM)
+	r.With(need(rbac.SettingsUomManage)).Post("/uoms", h.CreateUOM)
 
 	// Fiscal Years & Periods
-	r.Get("/fiscal-years", h.ListFiscalYears)
-	r.Post("/fiscal-years", h.CreateFiscalYear)
-	r.Patch("/fiscal-periods/{id}/lock", h.TogglePeriodLock)
+	r.With(needAny(rbac.AccountingFiscalYearManage, rbac.AccountingPeriodLock)).Get("/fiscal-years", h.ListFiscalYears)
+	r.With(need(rbac.AccountingFiscalYearManage)).Post("/fiscal-years", h.CreateFiscalYear)
+	r.With(need(rbac.AccountingPeriodLock)).Patch("/fiscal-periods/{id}/lock", h.TogglePeriodLock)
 
 	// System Preferences & 4-tier Settings
-	r.Get("/system", h.GetSystemSettings)
-	r.Put("/system", h.UpdateSystemSettings)
+	r.With(need(rbac.SettingsGeneralManage)).Get("/system", h.GetSystemSettings)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/system", h.UpdateSystemSettings)
 
 	// Security Audit Logs
-	r.Get("/audit-logs", h.ListAuditLogs)
+	r.With(need(rbac.AuditLogView)).Get("/audit-logs", h.ListAuditLogs)
 
 	return r
 }
@@ -703,6 +713,18 @@ func (h *Handler) ListRoles(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, roles)
 }
 
+func validateGrantablePermissions(id authctx.Identity, requested []string) (string, bool) {
+	if id.IsSuperadmin {
+		return "", true
+	}
+	for _, perm := range requested {
+		if !rbac.Match(perm, id.Permissions) {
+			return perm, false
+		}
+	}
+	return "", true
+}
+
 func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 	id, ok := authctx.FromContext(r.Context())
 	if !ok || id.OrganizationID == uuid.Nil {
@@ -723,6 +745,13 @@ func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 
 	if req.Name == "" {
 		response.Error(w, http.StatusBadRequest, "VALIDATION_FAILED", "Role name is required")
+		return
+	}
+
+	if disallowed, ok := validateGrantablePermissions(id, req.Permissions); !ok {
+		response.Error(w, http.StatusForbidden, "FORBIDDEN", "Cannot grant a permission you do not hold", map[string]string{
+			"disallowed_permission": disallowed,
+		})
 		return
 	}
 
@@ -788,6 +817,13 @@ func (h *Handler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "Malformed request body")
+		return
+	}
+
+	if disallowed, ok := validateGrantablePermissions(id, req.Permissions); !ok {
+		response.Error(w, http.StatusForbidden, "FORBIDDEN", "Cannot grant a permission you do not hold", map[string]string{
+			"disallowed_permission": disallowed,
+		})
 		return
 	}
 
