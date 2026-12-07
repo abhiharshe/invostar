@@ -75,7 +75,7 @@
                 </div>
 
                 <div
-                  v-if="can('settings:general:manage')"
+                  v-if="can('settings:branch:manage')"
                   class="pt-2 border-t border-neutral-100 dark:border-neutral-800"
                 >
                   <NuxtLink
@@ -179,7 +179,7 @@
                 <span>My Profile</span>
               </NuxtLink>
               <NuxtLink
-                v-if="canAny(['settings:general:manage', 'rbac:role:manage', 'rbac:user:manage'])"
+                v-if="canAny(['settings:general:manage', 'settings:branch:manage', 'settings:warehouse:manage', 'settings:register:manage', 'settings:uom:manage', 'tax:rate:view', 'tax:rate:manage', 'accounting:fiscal_year:manage', 'accounting:period:lock', 'audit:log:view', 'rbac:role:manage', 'rbac:user:manage'])"
                 to="/settings"
                 class="w-full flex items-center gap-2 px-4 py-2 text-xs font-normal text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
                 @click="close"

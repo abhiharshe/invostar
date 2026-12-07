@@ -7,6 +7,7 @@
     >
       <template #actions>
         <BaseButton
+          v-if="can('reports:analytics:view')"
           variant="outline"
           size="sm"
           icon="ri-download-2-line"
@@ -14,7 +15,7 @@
         >
           Export Summary
         </BaseButton>
-        <NuxtLink to="/pos">
+        <NuxtLink v-if="can('pos:cart:view')" to="/pos">
           <BaseButton
             variant="filled"
             size="sm"
@@ -199,8 +200,10 @@ import BaseCard from '~/components/common/BaseCard.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
+import { usePermissions } from '~/composables/usePermissions'
 
 const api = useApi()
+const { can } = usePermissions()
 
 interface KPI {
   label: string
@@ -377,6 +380,7 @@ const peripherals = [
 ]
 
 async function fetchDashboardData() {
+  if (!can('reports:analytics:view')) return
   try {
     const res = await api.get<any>('/reports/dashboard')
     if (res?.success && res.data) {
@@ -406,8 +410,8 @@ async function fetchDashboardData() {
 async function fetchRecentTransactions() {
   try {
     const [posRes, invRes] = await Promise.allSettled([
-      api.get<any[]>('/pos/orders'),
-      api.get<any[]>('/billing/invoices'),
+      can('pos:order:view') ? api.get<any[]>('/pos/orders') : Promise.resolve(null),
+      can('invoicing:invoice:view') ? api.get<any[]>('/billing/invoices') : Promise.resolve(null),
     ])
     const list: any[] = []
     if (posRes.status === 'fulfilled' && posRes.value?.success && Array.isArray(posRes.value.data)) {
