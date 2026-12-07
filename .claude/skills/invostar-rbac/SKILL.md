@@ -23,8 +23,7 @@ description: >-
 
 ## 3. Enforcement status (PROJECT_STATE.md §7.1, TASKS 8.1)
 
-- Enforced server-side: `catalog`, `inventory`, `promotions` (partially).
-- **Only authenticated, not authorized:** `billing`, `procurement`, `accounting`, `tax`, `reports`, `settings`, `pos`, `crm`, `whatsapp`, `support`. Any logged-in cashier can call these APIs directly. When you touch one of these domains, add the middleware to the routes you touch; the full sweep is a tracked task, so do not silently widen scope, but never ship a *new* route unprotected.
+- Enforced server-side on every domain router (`catalog`, `inventory`, `promotions`, `pos`, `settings`, `billing`, `procurement`, `accounting`, `tax`, `reports`, `crm`, `support`, `whatsapp`): each `Routes()` mounts `authctx.RequireOrganization` and `rbac.RequirePermission` / `RequireAnyPermission` with registry constants, and `routes_permissions_test.go` (`pkg/rbac/rbactest`) fails on any route that is not classified Gated, Open or Public. Open reads are deliberate (shared lookups, promotions). When you add a route, add it to that test. Remaining gaps: frontend `v-can` keys vs registry, `CreateRole` escalation check.
 - Seeded strings that map to these domains: use them (`invoicing:invoice:create`, `procurement:po:create`, `accounting:journal:post`, `reports:analytics:view`, `settings:general:manage`, `rbac:user:manage`…). Where no string exists for an action (e.g. tax-rate edit, CRM customer delete), add one to the seed rather than reusing an unrelated key.
 
 ## 4. Adding a protected action: checklist
