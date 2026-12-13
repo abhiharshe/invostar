@@ -61,15 +61,17 @@ func loadSession(ctx context.Context, q querier, orgID, sessionID uuid.UUID, for
 
 // sessionTotals computes running totals from persisted orders and safe drops. Cash is net of
 // change given, because change is deducted from the cash payment when the order is stored.
-func sessionTotals(ctx context.Context, q querier, orgID, sessionID uuid.UUID) (cashSales, cardSales, drops decimal.Decimal, err error) {
+func sessionTotals(ctx context.Context, q querier, orgID, sessionID uuid.UUID) (cashSales, cardSales, drops, cashRefunds decimal.Decimal, err error) {
 	err = q.QueryRow(ctx, `
 		SELECT
 		  COALESCE((SELECT SUM(p.amount) FROM pos_order_payments p JOIN pos_orders o ON o.id = p.pos_order_id
 		            WHERE o.session_id = $1 AND o.organization_id = $2 AND o.status = 'completed' AND p.payment_method = 'cash'), 0),
 		  COALESCE((SELECT SUM(p.amount) FROM pos_order_payments p JOIN pos_orders o ON o.id = p.pos_order_id
 		            WHERE o.session_id = $1 AND o.organization_id = $2 AND o.status = 'completed' AND p.payment_method <> 'cash'), 0),
-		  COALESCE((SELECT SUM(amount) FROM pos_safe_drops WHERE session_id = $1 AND organization_id = $2), 0)
-	`, sessionID, orgID).Scan(&cashSales, &cardSales, &drops)
+		  COALESCE((SELECT SUM(amount) FROM pos_safe_drops WHERE session_id = $1 AND organization_id = $2), 0),
+		  COALESCE((SELECT SUM(total_refund_amount) FROM pos_returns
+		            WHERE session_id = $1 AND organization_id = $2 AND refund_method = 'cash'), 0)
+	`, sessionID, orgID).Scan(&cashSales, &cardSales, &drops, &cashRefunds)
 	if err != nil {
 		err = fmt.Errorf("computing session totals: %w", err)
 	}
@@ -77,14 +79,14 @@ func sessionTotals(ctx context.Context, q querier, orgID, sessionID uuid.UUID) (
 }
 
 func sessionDetail(ctx context.Context, q querier, orgID uuid.UUID, s *sessionRow) (*CashierSessionDetail, error) {
-	cash, card, drops, err := sessionTotals(ctx, q, orgID, s.ID)
+	cash, card, drops, refunds, err := sessionTotals(ctx, q, orgID, s.ID)
 	if err != nil {
 		return nil, err
 	}
 	out := &CashierSessionDetail{
 		ID: s.ID, RegisterID: s.RegisterID, RegisterName: s.RegisterName, CashierID: s.CashierID,
 		CashierName: s.CashierName, Status: s.Status, OpeningFloat: s.OpeningFloat,
-		TotalCashSales: cash, TotalCardSales: card, TotalSafeDrops: drops,
+		TotalCashSales: cash, TotalCardSales: card, TotalSafeDrops: drops, TotalRefunds: refunds,
 		OpenedAt: s.OpenedAt, ClosedAt: s.ClosedAt,
 	}
 	if s.Counted.Valid {
@@ -187,11 +189,11 @@ func (h *Handler) closeSessionDB(w http.ResponseWriter, r *http.Request, req Clo
 			return newAPIError(http.StatusConflict, "SESSION_CLOSED", "This shift is already closed")
 		}
 
-		cash, _, drops, err := sessionTotals(ctx, tx, orgID, s.ID)
+		cash, _, drops, refunds, err := sessionTotals(ctx, tx, orgID, s.ID)
 		if err != nil {
 			return err
 		}
-		expected := s.OpeningFloat.Add(cash).Sub(drops).Round(2)
+		expected := s.OpeningFloat.Add(cash).Sub(refunds).Sub(drops).Round(2)
 		counted := req.CountedCash.Round(2)
 		if _, err := tx.Exec(ctx, `
 			UPDATE pos_sessions

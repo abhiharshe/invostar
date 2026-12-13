@@ -45,6 +45,7 @@ type resolvedLine struct {
 	item    OrderItemPayload
 	uomID   uuid.UUID
 	baseQty decimal.Decimal
+	stock   []lineStock
 }
 
 func validateOrderRequest(req CreateOrderRequest) (change decimal.Decimal, err error) {
@@ -121,6 +122,8 @@ func resolveLines(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, items []Order
 	lines := make([]resolvedLine, 0, len(items))
 	plan := map[uuid.UUID]*stockDeduction{}
 	add := func(variantID uuid.UUID, qty, cost decimal.Decimal) {
+		line := &lines[len(lines)-1]
+		line.stock = append(line.stock, lineStock{VariantID: variantID, Quantity: qty, UnitCost: cost})
 		if p, ok := plan[variantID]; ok {
 			p.qty = p.qty.Add(qty)
 			return
@@ -209,6 +212,16 @@ func resolveLines(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, items []Order
 	// Lock stock rows in a stable order so concurrent checkouts cannot deadlock.
 	sort.Slice(out, func(i, j int) bool { return out[i].variantID.String() < out[j].variantID.String() })
 	return lines, out, nil
+}
+
+// sortedStock orders restocked variants the same way checkout locks them.
+func sortedStock(m map[uuid.UUID]*lineStock) []lineStock {
+	out := make([]lineStock, 0, len(m))
+	for _, s := range m {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].VariantID.String() < out[j].VariantID.String() })
+	return out
 }
 
 // deductStock locks the stock row, applies the deduction, and appends a ledger entry. It returns
@@ -337,12 +350,17 @@ func (h *Handler) createOrderTx(ctx context.Context, tx pgx.Tx, id authctx.Ident
 	}
 
 	for _, l := range lines {
+		// An empty list (a service) is stored as [], so NULL only ever means "not recorded".
+		used, err := json.Marshal(append([]lineStock{}, l.stock...))
+		if err != nil {
+			return nil, false, fmt.Errorf("encoding line stock: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO pos_order_items (pos_order_id, variant_id, uom_id, uom_conversion_factor, quantity, base_quantity,
-			                             unit_price, line_discount, tax_amount, line_total)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			                             unit_price, line_discount, tax_amount, line_total, stock_deductions)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			orderID, l.item.VariantID, l.uomID, l.item.ConversionFactor, l.item.Quantity, l.baseQty,
-			l.item.UnitPrice, l.item.DiscountAmount.Round(2), l.item.TaxAmount.Round(2), l.item.LineTotal.Round(2)); err != nil {
+			l.item.UnitPrice, l.item.DiscountAmount.Round(2), l.item.TaxAmount.Round(2), l.item.LineTotal.Round(2), used); err != nil {
 			return nil, false, fmt.Errorf("inserting pos order item: %w", err)
 		}
 	}
@@ -446,7 +464,8 @@ func loadOrderDetail(ctx context.Context, q querier, orgID, orderID uuid.UUID) (
 
 	itemRows, err := q.Query(ctx, `
 		SELECT i.variant_id, v.sku, p.name, v.variant_name, i.quantity, COALESCE(u.code, ''), i.uom_conversion_factor,
-		       i.unit_price, i.line_discount, i.tax_amount, i.line_total
+		       i.unit_price, i.line_discount, i.tax_amount, i.line_total, i.id,
+		       COALESCE((SELECT SUM(ri.quantity_returned) FROM pos_return_items ri WHERE ri.original_order_item_id = i.id), 0)
 		FROM pos_order_items i
 		JOIN product_variants v ON v.id = i.variant_id
 		JOIN products p ON p.id = v.product_id
@@ -458,7 +477,7 @@ func loadOrderDetail(ctx context.Context, q querier, orgID, orderID uuid.UUID) (
 	for itemRows.Next() {
 		var it OrderItemPayload
 		if err := itemRows.Scan(&it.VariantID, &it.SKU, &it.ProductName, &it.VariantName, &it.Quantity, &it.UOMCode,
-			&it.ConversionFactor, &it.UnitPrice, &it.DiscountAmount, &it.TaxAmount, &it.LineTotal); err != nil {
+			&it.ConversionFactor, &it.UnitPrice, &it.DiscountAmount, &it.TaxAmount, &it.LineTotal, &it.ID, &it.ReturnedQuantity); err != nil {
 			itemRows.Close()
 			return nil, fmt.Errorf("scanning order item: %w", err)
 		}
@@ -467,6 +486,18 @@ func loadOrderDetail(ctx context.Context, q querier, orgID, orderID uuid.UUID) (
 	itemRows.Close()
 	if err := itemRows.Err(); err != nil {
 		return nil, fmt.Errorf("reading order items: %w", err)
+	}
+	charged, err := loadSoldLines(ctx, q, orderID, o.TotalDue, o.TaxAmount)
+	if err != nil {
+		return nil, err
+	}
+	chargedByID := make(map[uuid.UUID]decimal.Decimal, len(charged))
+	for _, l := range charged {
+		chargedByID[l.id] = l.total
+	}
+	for i := range o.Items {
+		total := chargedByID[*o.Items[i].ID]
+		o.Items[i].ChargedTotal = &total
 	}
 
 	payRows, err := q.Query(ctx, `

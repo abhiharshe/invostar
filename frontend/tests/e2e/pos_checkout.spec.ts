@@ -216,7 +216,29 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
     await page.unroute('**/api/v1/pos/orders')
   })
 
-  test('7. Closing the shift reports variance and the open-shift prompt returns', async ({ page }) => {
+  test('7. A sale can be found in Receipts and refunded', async ({ page }) => {
+    await openPos(page)
+
+    await page.locator('input[placeholder*="Scan barcode"]').fill('Classic')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('F9')
+    await page.getByRole('button', { name: /exact cash/i }).click()
+    await page.getByRole('button', { name: /complete checkout/i }).click()
+    await page.getByRole('button', { name: /new sale/i }).click()
+
+    await page.getByRole('button', { name: /receipts/i }).click()
+    const drawer = page.getByRole('dialog')
+    await drawer.getByRole('button', { name: /POS-/ }).first().click()
+    await drawer.locator('input[type="number"]').first().fill('1')
+    await drawer.getByPlaceholder(/coming back/i).fill('Wrong size')
+    await drawer.getByRole('button', { name: /refund$/i }).click()
+
+    await expect(page.getByText(/Refunded \$/)).toBeVisible({ timeout: 10000 })
+    await expect(drawer.getByText(/returned 1/)).toBeVisible()
+    await expect(drawer.getByRole('button', { name: /refund$/i })).toHaveCount(0)
+  })
+
+  test('8. Closing the shift reports variance and the open-shift prompt returns', async ({ page }) => {
     await openPos(page)
 
     await page.locator('button:has-text("Shift")').first().click()

@@ -14,6 +14,7 @@ export interface CashierSession {
   totalCashSales: number
   totalCardSales: number
   totalSafeDrops: number
+  totalCashRefunds: number
 }
 
 export interface ShiftSummary {
@@ -21,6 +22,7 @@ export interface ShiftSummary {
   totalCashSales: number
   totalCardSales: number
   totalSafeDrops: number
+  totalCashRefunds: number
   countedCash: number
   expectedCash: number
   variance: number
@@ -36,6 +38,7 @@ interface ApiSession {
   total_cash_sales: number | string
   total_card_sales: number | string
   total_safe_drops: number | string
+  total_cash_refunds?: number | string
   counted_cash?: number | string
   variance?: number | string
   opened_at: string
@@ -53,6 +56,7 @@ function emptySession(): CashierSession {
     totalCashSales: 0,
     totalCardSales: 0,
     totalSafeDrops: 0,
+    totalCashRefunds: 0,
   }
 }
 
@@ -68,12 +72,13 @@ function mapSession(d: ApiSession): CashierSession {
     totalCashSales: Number(d.total_cash_sales),
     totalCardSales: Number(d.total_card_sales),
     totalSafeDrops: Number(d.total_safe_drops),
+    totalCashRefunds: Number(d.total_cash_refunds ?? 0),
   }
 }
 
-/** Cash that should be in the drawer: float plus cash sales, less safe drops. */
+/** Cash that should be in the drawer: float plus cash sales, less cash refunds and safe drops. */
 function drawerCash(s: CashierSession): number {
-  return fromCents(toCents(s.openingFloat) + toCents(s.totalCashSales) - toCents(s.totalSafeDrops))
+  return fromCents(toCents(s.openingFloat) + toCents(s.totalCashSales) - toCents(s.totalCashRefunds ?? 0) - toCents(s.totalSafeDrops))
 }
 
 /** The cashier's shift on this register. */
@@ -139,6 +144,7 @@ export const useRegisterStore = defineStore('register', () => {
         totalCashSales: closed.totalCashSales,
         totalCardSales: closed.totalCardSales,
         totalSafeDrops: closed.totalSafeDrops,
+        totalCashRefunds: closed.totalCashRefunds,
         countedCash: Number(res.data.counted_cash ?? countedCash),
         expectedCash: drawerCash(closed),
         variance: Number(res.data.variance ?? 0),

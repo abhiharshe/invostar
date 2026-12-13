@@ -19,6 +19,9 @@ func TestRoutePermissions(t *testing.T) {
 			"POST /orders":             any(rbac.PosOrderCreate),
 			"GET /orders/{id}":         any(rbac.PosOrderView),
 			"POST /sync/batch":         any(rbac.PosOrderCreate),
+
+			"GET /orders":              any(rbac.PosOrderView),
+			"POST /orders/{id}/return": any(rbac.PosReturnProcess),
 		},
 	}.Check(t, NewHandler(nil, func(next http.Handler) http.Handler { return next }).Routes())
 }

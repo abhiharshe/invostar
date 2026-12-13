@@ -17,6 +17,7 @@ function giveOpenShift() {
     totalCashSales: 0,
     totalCardSales: 0,
     totalSafeDrops: 0,
+    totalCashRefunds: 0,
   }
 }
 

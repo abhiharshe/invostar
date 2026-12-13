@@ -73,6 +73,17 @@
           <span class="hidden lg:inline text-white/60">[F10]</span>
         </button>
 
+        <!-- Order history and returns -->
+        <button
+          v-can="'pos:order:view'"
+          type="button"
+          class="flex items-center gap-2 px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
+          @click="showReturnsDrawer = true"
+        >
+          <i class="ri-history-line text-base" />
+          <span class="hidden sm:inline">Receipts</span>
+        </button>
+
         <!-- Cashier Shift / Safe Drop / Z-Report -->
         <button
           type="button"
@@ -956,6 +967,12 @@
                 ${{ register.session.totalSafeDrops.toFixed(2) }}
               </span>
             </div>
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Cash Refunds</span>
+              <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                ${{ register.session.totalCashRefunds.toFixed(2) }}
+              </span>
+            </div>
           </div>
 
           <!-- Safe Drop Trigger -->
@@ -1231,6 +1248,8 @@
         </div>
       </div>
     </div>
+
+    <PosReturnsDrawer v-model="showReturnsDrawer" @returned="fetchCatalog" />
   </div>
 </template>
 
@@ -1242,6 +1261,7 @@ import { useRegisterStore, type ShiftSummary } from '~/stores/register'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
+import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
 
 export interface POSProductItem {
   variantId: string
@@ -1279,6 +1299,7 @@ const showShiftModal = ref(false)
 const showCustomerModal = ref(false)
 const showDiscountModal = ref(false)
 const showHelpModal = ref(false)
+const showReturnsDrawer = ref(false)
 
 // Payment State
 const selectedTenderMethod = ref<'cash' | 'card' | 'qr' | 'credit'>('cash')
@@ -1837,7 +1858,7 @@ function handleGlobalKeys(e: KeyboardEvent) {
       showParkedModal.value = true
       break
     case 'Escape':
-      if (showPaymentModal.value || showReceiptModal.value || showParkedModal.value || showShiftModal.value || showCustomerModal.value || showDiscountModal.value || showHelpModal.value) {
+      if (showPaymentModal.value || showReceiptModal.value || showParkedModal.value || showShiftModal.value || showCustomerModal.value || showDiscountModal.value || showHelpModal.value || showReturnsDrawer.value) {
         showPaymentModal.value = false
         showReceiptModal.value = false
         showParkedModal.value = false
@@ -1845,6 +1866,7 @@ function handleGlobalKeys(e: KeyboardEvent) {
         showCustomerModal.value = false
         showDiscountModal.value = false
         showHelpModal.value = false
+        showReturnsDrawer.value = false
       } else if (isInputFocused) {
         ;(e.target as HTMLElement)?.blur()
       }

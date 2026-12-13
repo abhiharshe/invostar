@@ -28,6 +28,15 @@ export function percentOfCents(cents: number, percent: number): number {
   return roundHalfAway((cents * percent) / 100)
 }
 
+/**
+ * The part of `totalCents` for `qty` more units after `before` of `of` units. Cumulative rounding,
+ * as the returns API does it, so partial refunds add up exactly to the total.
+ */
+export function proportionCents(totalCents: number, before: number, qty: number, of: number): number {
+  const upTo = (n: number) => roundHalfAway((totalCents * n) / of)
+  return upTo(before + qty) - upTo(before)
+}
+
 /** Splits `total` cents in proportion to `weights`; the shares always add up to `total`. */
 export function allocateCents(total: number, weights: number[]): number[] {
   const weightSum = weights.reduce((a, b) => a + b, 0)

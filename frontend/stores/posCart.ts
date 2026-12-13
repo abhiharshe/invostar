@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { useAuthStore } from './auth'
 import { useRegisterStore } from './register'
-import { authHeaders, failureOf, type ApiEnvelope } from '../utils/posApi'
+import { authHeaders, failureOf, newUuid, type ApiEnvelope } from '../utils/posApi'
 import { fromCents, roundMoney, sumCents, toCents } from '../utils/money'
 import { lineAmounts, priceCart } from '../utils/cartPricing'
 import { useToast } from '../composables/useToast'
@@ -126,16 +126,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export function isUuid(value: string | undefined | null): boolean {
   return !!value && UUID_PATTERN.test(value)
-}
-
-function newUuid(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID()
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = Math.floor(Math.random() * 16)
-    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
-  })
 }
 
 /** One order as the API expects it, used for both live checkout and offline sync. */

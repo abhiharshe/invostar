@@ -63,7 +63,9 @@ func (h *Handler) Routes() http.Handler {
 	r.With(need(rbac.PosCartView)).Get("/sessions/active", h.GetActiveSession)
 
 	r.With(need(rbac.PosOrderCreate)).Post("/orders", h.CreateOrder)
+	r.With(need(rbac.PosOrderView)).Get("/orders", h.ListOrders)
 	r.With(need(rbac.PosOrderView)).Get("/orders/{id}", h.GetOrder)
+	r.With(need(rbac.PosReturnProcess)).Post("/orders/{id}/return", h.CreateReturn)
 
 	// Offline batch synchronization endpoint
 	r.With(need(rbac.PosOrderCreate)).Post("/sync/batch", h.SyncBatch)
@@ -83,6 +85,7 @@ type CashierSessionDetail struct {
 	TotalCashSales decimal.Decimal `json:"total_cash_sales"`
 	TotalCardSales decimal.Decimal `json:"total_card_sales"`
 	TotalSafeDrops decimal.Decimal `json:"total_safe_drops"`
+	TotalRefunds   decimal.Decimal `json:"total_cash_refunds"` // cash paid out of the drawer
 	CountedCash    decimal.Decimal `json:"counted_cash"`
 	Variance       decimal.Decimal `json:"variance"`
 	OpenedAt       time.Time       `json:"opened_at"`
@@ -103,6 +106,11 @@ type OrderItemPayload struct {
 	TaxRate          decimal.Decimal `json:"tax_rate"` // e.g. 0.10 for 10% VAT
 	TaxAmount        decimal.Decimal `json:"tax_amount"`
 	LineTotal        decimal.Decimal `json:"line_total"`
+
+	// Set on stored orders only, for returns.
+	ID               *uuid.UUID       `json:"id,omitempty"`
+	ReturnedQuantity *decimal.Decimal `json:"returned_quantity,omitempty"`
+	ChargedTotal     *decimal.Decimal `json:"charged_total,omitempty"` // the line's share of what was paid
 }
 
 // PaymentPayload represents a tender slice in multi-tender payment.

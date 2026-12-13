@@ -71,6 +71,7 @@ func newPOSFixture(t *testing.T) *posFixture {
 		for _, q := range []string{
 			`DELETE FROM journal_entries WHERE organization_id=$1`,
 			`DELETE FROM pos_offline_sync_logs WHERE organization_id=$1`,
+			`DELETE FROM pos_returns WHERE organization_id=$1`,
 			`DELETE FROM pos_orders WHERE organization_id=$1`,
 			`DELETE FROM pos_sessions WHERE organization_id=$1`,
 			`DELETE FROM stock_ledger_entries WHERE organization_id=$1`,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { allocateCents, percentOfCents, roundMoney, sumCents, toCents } from '../../utils/money'
+import { allocateCents, percentOfCents, proportionCents, roundMoney, sumCents, toCents } from '../../utils/money'
 import { priceCart } from '../../utils/cartPricing'
 
 describe('money', () => {
@@ -11,6 +11,11 @@ describe('money', () => {
     expect(roundMoney(0.1 * 3)).toBe(0.3)
     expect(sumCents([0.1, 0.2])).toBe(30)
     expect(percentOfCents(1010, 15)).toBe(152)
+  })
+
+  it('splits partial refunds so they add up to what was charged', () => {
+    const parts = [0, 1, 2].map(before => proportionCents(1000, before, 1, 3))
+    expect(parts).toEqual([333, 334, 333])
   })
 
   it('allocates every cent', () => {

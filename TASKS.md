@@ -304,4 +304,5 @@ Cross-cutting fixes that sit under Groups 4-7; details and open items are in `PR
 | **POS persistence (backend)** | DB-backed shifts, orders, payments, stock ledger, idempotent sync, migration `000009` | 10 new Postgres tests, mutation-checked | **COMPLETED** ✅ |
 | **POS persistence (frontend)** | Real shifts, honest checkout errors, safe sync | 36 Vitest + 7/7 Playwright | **COMPLETED** ✅ |
 | **Dev DB hygiene, remaining journals, period close, RBAC sweep** | See Priority 9 (9.5-9.8) | - | **Mostly done**, open items listed there ⏳ |
+| **POS history and returns (8.2)** | Order list, refunds with stock and journal reversal, Receipts drawer, migration `000014` | Go Postgres, Vitest, Playwright 8/8 | **COMPLETED** ✅ |
 | **POS frontend follow-ups (9.9)** | Register store, shift cache, integer-cent money math, per-product tax, toasts | Vitest, Go Postgres, Playwright 7/7 | **COMPLETED** ✅ |
