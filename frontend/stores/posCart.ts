@@ -1,5 +1,10 @@
 import { defineStore } from 'pinia'
 import { useAuthStore } from './auth'
+import { useRegisterStore } from './register'
+import { authHeaders, failureOf, type ApiEnvelope } from '../utils/posApi'
+import { fromCents, roundMoney, sumCents, toCents } from '../utils/money'
+import { lineAmounts, priceCart } from '../utils/cartPricing'
+import { useToast } from '../composables/useToast'
 import {
   getStoredOfflineOrders,
   saveStoredOfflineOrder,
@@ -8,6 +13,9 @@ import {
   saveStoredParkedCart,
   removeStoredParkedCart,
 } from '../utils/posIndexedDB'
+
+/** Applied to products that have no tax category configured. */
+export const DEFAULT_TAX_RATE = 10
 
 export interface PackagingUnitOption {
   id: string
@@ -73,19 +81,6 @@ export interface ParkedCart {
   totalDue: number
 }
 
-export interface CashierSession {
-  id: string
-  registerId: string
-  registerCode: string
-  cashierName: string
-  openingFloat: number
-  status: 'open' | 'closed'
-  openedAt: string
-  totalCashSales: number
-  totalCardSales: number
-  totalSafeDrops: number
-}
-
 export interface OfflineOrder {
   syncId: string
   receiptNumber: string
@@ -107,32 +102,6 @@ export interface OfflineOrder {
 // API plumbing (the store talks to the POS API with the global $fetch so it can run in tests)
 // ---------------------------------------------------------------------------------------------
 
-interface ApiSession {
-  id: string
-  register_id: string
-  register_name?: string
-  cashier_name?: string
-  status: 'open' | 'closed'
-  opening_float: number | string
-  total_cash_sales: number | string
-  total_card_sales: number | string
-  total_safe_drops: number | string
-  counted_cash?: number | string
-  variance?: number | string
-  opened_at: string
-}
-
-interface ApiEnvelope<T> {
-  success: boolean
-  data?: T
-}
-
-interface ApiFailure {
-  status?: number
-  code?: string
-  message: string
-}
-
 interface OrderApiResult {
   id: string
   order_number: string
@@ -153,16 +122,6 @@ export interface CheckoutResult {
   error?: string
 }
 
-export interface ShiftSummary {
-  openingFloat: number
-  totalCashSales: number
-  totalCardSales: number
-  totalSafeDrops: number
-  countedCash: number
-  expectedCash: number
-  variance: number
-}
-
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function isUuid(value: string | undefined | null): boolean {
@@ -177,74 +136,6 @@ function newUuid(): string {
     const r = Math.floor(Math.random() * 16)
     return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
   })
-}
-
-/** Round to cents so floating point artifacts (0.1 * 3) never reach the API's exact-decimal checks. */
-function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100
-}
-
-function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  try {
-    const authStore = useAuthStore()
-    if (authStore.tokens?.access_token) {
-      headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
-    }
-    if (authStore.activeBranch?.id) {
-      headers['X-Branch-ID'] = authStore.activeBranch.id
-    }
-  } catch {
-    // Auth store unavailable (standalone / test context)
-  }
-  return headers
-}
-
-/** A failure with no HTTP status is a network failure; anything with a status is a server answer. */
-function failureOf(err: unknown): ApiFailure {
-  const e = err as {
-    statusCode?: number
-    status?: number
-    message?: string
-    data?: { error?: { code?: string; message?: string } }
-    response?: { status?: number; _data?: { error?: { code?: string; message?: string } } }
-  }
-  const body = e?.response?._data?.error ?? e?.data?.error
-  return {
-    status: e?.response?.status ?? e?.statusCode ?? e?.status,
-    code: body?.code,
-    message: body?.message ?? e?.message ?? 'Request failed',
-  }
-}
-
-function emptySession(): CashierSession {
-  return {
-    id: '',
-    registerId: '',
-    registerCode: '',
-    cashierName: '',
-    openingFloat: 0,
-    status: 'closed',
-    openedAt: '',
-    totalCashSales: 0,
-    totalCardSales: 0,
-    totalSafeDrops: 0,
-  }
-}
-
-function mapSession(d: ApiSession): CashierSession {
-  return {
-    id: d.id,
-    registerId: d.register_id,
-    registerCode: d.register_name || '',
-    cashierName: d.cashier_name || '',
-    openingFloat: Number(d.opening_float),
-    status: d.status,
-    openedAt: d.opened_at,
-    totalCashSales: Number(d.total_cash_sales),
-    totalCardSales: Number(d.total_card_sales),
-    totalSafeDrops: Number(d.total_safe_drops),
-  }
 }
 
 /** One order as the API expects it, used for both live checkout and offline sync. */
@@ -265,25 +156,26 @@ function buildOrderBody(o: OfflineOrder) {
       quantity: it.quantity,
       uom_code: it.uomCode || 'PCS',
       conversion_factor: it.uomConversionFactor || 1,
-      unit_price: round2(it.price),
-      discount_amount: round2(it.lineDiscount),
+      unit_price: roundMoney(it.price),
+      discount_amount: roundMoney(it.lineDiscount),
       tax_rate: (it.taxRate ?? 0) / 100,
-      tax_amount: round2(it.taxAmount),
-      line_total: round2(it.total),
+      tax_amount: roundMoney(it.taxAmount),
+      line_total: roundMoney(it.total),
     })),
     payments: o.payments.map(p => ({
       payment_method: p.method,
-      amount: round2(p.amount),
+      amount: roundMoney(p.amount),
       reference_code: p.reference || '',
     })),
-    subtotal: round2(o.subtotal),
-    tax_amount: round2(o.taxTotal),
-    discount_amount: round2(o.discountTotal),
-    total_due: round2(o.totalDue),
+    subtotal: roundMoney(o.subtotal),
+    tax_amount: roundMoney(o.taxTotal),
+    discount_amount: roundMoney(o.discountTotal),
+    total_due: roundMoney(o.totalDue),
   }
 }
 
 export const usePosCartStore = defineStore('posCart', () => {
+  const register = useRegisterStore()
   const items = ref<CartLineItem[]>([])
   const customer = ref<CustomerInfo>({
     name: 'Guest / Walk-In Customer',
@@ -299,11 +191,6 @@ export const usePosCartStore = defineStore('posCart', () => {
   const parkedCarts = ref<ParkedCart[]>([])
   const offlineQueue = ref<OfflineOrder[]>([])
   const isOnline = ref<boolean>(true)
-
-  // No shift is open until the cashier opens one (or the server reports an active one).
-  const session = ref<CashierSession>(emptySession())
-  const sessionError = ref<string>('')
-  const hasOpenSession = computed(() => session.value.status === 'open' && !!session.value.id)
 
   // Offline & Parked Carts Storage Hydration
   async function loadOfflineQueue(): Promise<void> {
@@ -344,44 +231,23 @@ export const usePosCartStore = defineStore('posCart', () => {
 
   // Helper calculation for a single line item
   function recalculateLine(item: CartLineItem) {
-    const rawSubtotal = item.price * item.quantity
-    item.subtotal = Math.max(0, rawSubtotal - item.lineDiscount)
-    item.taxAmount = (item.subtotal * item.taxRate) / 100
-    item.total = item.subtotal + item.taxAmount
+    const [priced] = priceCart([item], 0, 0).lines
+    item.subtotal = fromCents(lineAmounts(item).netCents)
+    item.taxAmount = fromCents(priced.taxCents)
+    item.total = fromCents(priced.totalCents)
   }
 
-  // Computed Totals
-  const subtotal = computed(() => {
-    return items.value.reduce((acc, it) => acc + (it.price * it.quantity - it.lineDiscount), 0)
-  })
+  // Computed Totals (worked out in integer cents, see utils/cartPricing)
+  const pricing = computed(() => priceCart(items.value, orderDiscountPercent.value, promotionalDiscountAmount.value))
+  const subtotal = computed(() => fromCents(pricing.value.subtotalCents))
+  const discountTotal = computed(() => fromCents(pricing.value.discountCents))
+  const taxTotal = computed(() => fromCents(pricing.value.taxCents))
+  const totalDue = computed(() => fromCents(pricing.value.totalCents))
 
-  const discountTotal = computed(() => {
-    const orderDisc = (subtotal.value * orderDiscountPercent.value) / 100
-    const lineDisc = items.value.reduce((acc, it) => acc + it.lineDiscount, 0)
-    return orderDisc + lineDisc + promotionalDiscountAmount.value
-  })
-
-  const taxTotal = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - discountTotal.value)
-    return (effectiveBase * 10) / 100 // Standard 10% VAT
-  })
-
-  const totalDue = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - discountTotal.value)
-    return effectiveBase + taxTotal.value
-  })
-
-  const totalPaid = computed(() => {
-    return payments.value.reduce((acc, p) => acc + p.amount, 0)
-  })
-
-  const remainingDue = computed(() => {
-    return Math.max(0, totalDue.value - totalPaid.value)
-  })
-
-  const changeDue = computed(() => {
-    return Math.max(0, totalPaid.value - totalDue.value)
-  })
+  const paidCents = computed(() => sumCents(payments.value.map(p => p.amount)))
+  const totalPaid = computed(() => fromCents(paidCents.value))
+  const remainingDue = computed(() => fromCents(Math.max(0, pricing.value.totalCents - paidCents.value)))
+  const changeDue = computed(() => fromCents(Math.max(0, paidCents.value - pricing.value.totalCents)))
 
   const totalItemCount = computed(() => {
     return items.value.reduce((acc, it) => acc + it.quantity, 0)
@@ -397,6 +263,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     barcode: string
     basePrice: number
     packagingUnits?: PackagingUnitOption[]
+    taxRate?: number
   }, selectedUomCode?: string, qty: number = 1) {
     const packagingUnits = product.packagingUnits && product.packagingUnits.length > 0
       ? product.packagingUnits
@@ -434,7 +301,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         uomConversionFactor: selectedUom.conversionFactor,
         packagingUnits,
         lineDiscount: 0,
-        taxRate: 10,
+        taxRate: product.taxRate ?? DEFAULT_TAX_RATE,
         subtotal: 0,
         taxAmount: 0,
         total: 0,
@@ -589,7 +456,7 @@ export const usePosCartStore = defineStore('posCart', () => {
           unit_price: it.price,
           line_total: it.subtotal,
         })),
-        subtotal: subtotal.value,
+        subtotal: fromCents(sumCents(items.value.map(it => it.subtotal))),
       }
 
       const headers: Record<string, string> = {
@@ -700,8 +567,8 @@ export const usePosCartStore = defineStore('posCart', () => {
 
   // Split Tender Payments
   function addPayment(method: 'cash' | 'card' | 'qr' | 'credit', amount: number, reference?: string) {
-    if (amount <= 0) return
-    payments.value.push({ method, amount, reference })
+    if (toCents(amount) <= 0) return
+    payments.value.push({ method, amount: roundMoney(amount), reference })
   }
 
   function removePayment(index: number) {
@@ -714,96 +581,36 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments.value = []
   }
 
-  // Cashier Session Operations (all persisted by the POS API)
-  async function loadActiveSession(): Promise<void> {
-    sessionError.value = ''
-    try {
-      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/active', { headers: authHeaders() })
-      session.value = res?.data ? mapSession(res.data) : emptySession()
-    } catch (err) {
-      const f = failureOf(err)
-      if (f.status === 404) {
-        session.value = emptySession()
-        return
-      }
-      // Network or server trouble: keep whatever shift we already know about and tell the page.
-      sessionError.value = f.message
-    }
-  }
-
-  async function openSession(registerId: string, floatAmount: number): Promise<void> {
-    try {
-      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/open', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: { register_id: registerId, opening_float: round2(floatAmount) },
-      })
-      if (!res?.data) throw new Error('Unexpected response while opening the shift')
-      session.value = mapSession(res.data)
-    } catch (err) {
-      throw new Error(failureOf(err).message)
-    }
-  }
-
-  async function closeSession(countedCash: number): Promise<ShiftSummary> {
-    try {
-      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/close', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: { session_id: session.value.id, counted_cash: round2(countedCash) },
-      })
-      if (!res?.data) throw new Error('Unexpected response while closing the shift')
-      const closed = mapSession(res.data)
-      session.value = closed
-      return {
-        openingFloat: closed.openingFloat,
-        totalCashSales: closed.totalCashSales,
-        totalCardSales: closed.totalCardSales,
-        totalSafeDrops: closed.totalSafeDrops,
-        countedCash: Number(res.data.counted_cash ?? countedCash),
-        expectedCash: closed.openingFloat + closed.totalCashSales - closed.totalSafeDrops,
-        variance: Number(res.data.variance ?? 0),
-      }
-    } catch (err) {
-      throw new Error(failureOf(err).message)
-    }
-  }
-
-  async function recordSafeDrop(amount: number, reason?: string): Promise<void> {
-    try {
-      const res = await $fetch<ApiEnvelope<ApiSession>>('/api/v1/pos/sessions/safe-drop', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: { session_id: session.value.id, amount: round2(amount), reason },
-      })
-      if (!res?.data) throw new Error('Unexpected response while recording the safe drop')
-      session.value = mapSession(res.data)
-    } catch (err) {
-      throw new Error(failureOf(err).message)
-    }
-  }
-
   // Finalize Sale & Checkout
   async function completeCheckout(): Promise<CheckoutResult> {
     const finalChange = changeDue.value
-    if (!hasOpenSession.value) {
+    if (!register.hasOpenSession) {
       return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: 'Open a shift before selling.' }
     }
 
-    const totalCashPaid = payments.value.filter(p => p.method === 'cash').reduce((acc, p) => acc + p.amount, 0)
-    const netCash = Math.max(0, totalCashPaid - finalChange)
-    const cardPaid = payments.value.filter(p => p.method !== 'cash').reduce((acc, p) => acc + p.amount, 0)
+    const cashCents = sumCents(payments.value.filter(p => p.method === 'cash').map(p => p.amount))
+    const netCash = fromCents(Math.max(0, cashCents - toCents(finalChange)))
+    const cardPaid = fromCents(sumCents(payments.value.filter(p => p.method !== 'cash').map(p => p.amount)))
 
     // The sync id is generated once per sale and reused if the sale has to be queued, so the
     // server can recognise a retry of a sale it already recorded and never double-count it.
     const order: OfflineOrder = {
       syncId: newUuid(),
       receiptNumber: '',
-      sessionId: session.value.id,
-      registerId: session.value.registerId,
+      sessionId: register.session.id,
+      registerId: register.session.registerId,
       customerId: customer.value.id || undefined,
       customerName: customer.value.name,
-      items: JSON.parse(JSON.stringify(items.value)),
+      // Each line is sent as charged: its share of order-wide discounts and the tax on the rest.
+      items: items.value.map((it, i) => {
+        const line = pricing.value.lines[i]
+        return {
+          ...JSON.parse(JSON.stringify(it)),
+          lineDiscount: fromCents(line.discountCents),
+          taxAmount: fromCents(line.taxCents),
+          total: fromCents(line.totalCents),
+        }
+      }),
       payments: JSON.parse(JSON.stringify(payments.value)),
       subtotal: subtotal.value,
       discountTotal: discountTotal.value,
@@ -814,14 +621,13 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
 
     const recordSale = () => {
-      session.value.totalCashSales += netCash
-      session.value.totalCardSales += cardPaid
+      register.addSaleTotals(netCash, cardPaid)
       clearCart()
     }
 
     const queueOffline = async (): Promise<CheckoutResult> => {
       const day = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-      order.receiptNumber = `OFF-${session.value.registerCode || 'REG'}-${day}-${Math.floor(100 + Math.random() * 900)}`
+      order.receiptNumber = `OFF-${register.session.registerCode || 'REG'}-${day}-${Math.floor(100 + Math.random() * 900)}`
       offlineQueue.value.push(order)
       await saveStoredOfflineOrder(order)
       recordSale()
@@ -860,6 +666,10 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
   }
 
+  function warnStillQueued(count: number): void {
+    useToast().warning(`${count} offline sale(s) could not be synced and are still queued.`)
+  }
+
   async function syncOfflineQueue(): Promise<{ synced: number; failed: number }> {
     if (offlineQueue.value.length === 0) {
       await loadOfflineQueue()
@@ -872,6 +682,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     // Orders captured before real shifts existed carry placeholder ids the API can never accept.
     const sendable = queued.filter(o => isUuid(o.sessionId) && isUuid(o.registerId))
     if (sendable.length === 0) {
+      warnStillQueued(queued.length)
       return { synced: 0, failed: queued.length }
     }
 
@@ -888,6 +699,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
     if (!result) {
       // The request itself failed: keep everything queued for the next attempt.
+      warnStillQueued(queued.length)
       return { synced: 0, failed: queued.length }
     }
 
@@ -898,6 +710,12 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
     const acceptedIds = new Set(accepted.map(o => o.syncId))
     offlineQueue.value = queued.filter(o => !acceptedIds.has(o.syncId))
+    if (accepted.length > 0) {
+      useToast().success(`${accepted.length} offline sale(s) synced.`)
+    }
+    if (offlineQueue.value.length > 0) {
+      warnStillQueued(offlineQueue.value.length)
+    }
     return { synced: accepted.length, failed: offlineQueue.value.length }
   }
 
@@ -914,9 +732,6 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments,
     parkedCarts,
     offlineQueue,
-    session,
-    sessionError,
-    hasOpenSession,
     isOnline,
     subtotal,
     discountTotal,
@@ -944,10 +759,6 @@ export const usePosCartStore = defineStore('posCart', () => {
     addPayment,
     removePayment,
     clearPayments,
-    loadActiveSession,
-    openSession,
-    closeSession,
-    recordSafeDrop,
     completeCheckout,
     syncOfflineQueue,
     loadOfflineQueue,

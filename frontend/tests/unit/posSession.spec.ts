@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { usePosCartStore } from '../../stores/posCart'
+import { useRegisterStore } from '../../stores/register'
+import { useAuthStore } from '../../stores/auth'
 import { getStoredOfflineOrders, resetStorageForTesting } from '../../utils/posIndexedDB'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -55,7 +57,7 @@ function addSampleItem(cart: ReturnType<typeof usePosCartStore>) {
 
 async function withOpenSession(cart: ReturnType<typeof usePosCartStore>) {
   ;(globalThis as any).$fetch = vi.fn().mockResolvedValue({ success: true, data: apiSession() })
-  await cart.openSession(REGISTER_ID, 100)
+  await useRegisterStore().openSession(REGISTER_ID, 100)
 }
 
 describe('POS shift (cashier session)', () => {
@@ -67,8 +69,8 @@ describe('POS shift (cashier session)', () => {
 
   it('starts with no open shift', () => {
     const cart = usePosCartStore()
-    expect(cart.hasOpenSession).toBe(false)
-    expect(cart.session.id).toBe('')
+    expect(useRegisterStore().hasOpenSession).toBe(false)
+    expect(useRegisterStore().session.id).toBe('')
   })
 
   it('opens a shift through the API and stores the real ids', async () => {
@@ -76,36 +78,36 @@ describe('POS shift (cashier session)', () => {
     const fetchMock = vi.fn().mockResolvedValue({ success: true, data: apiSession() })
     ;(globalThis as any).$fetch = fetchMock
 
-    await cart.openSession(REGISTER_ID, 100)
+    await useRegisterStore().openSession(REGISTER_ID, 100)
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/pos/sessions/open',
       expect.objectContaining({ method: 'POST', body: { register_id: REGISTER_ID, opening_float: 100 } }),
     )
-    expect(cart.hasOpenSession).toBe(true)
-    expect(cart.session.id).toBe(SESSION_ID)
-    expect(cart.session.registerId).toBe(REGISTER_ID)
-    expect(cart.session.openingFloat).toBe(100)
+    expect(useRegisterStore().hasOpenSession).toBe(true)
+    expect(useRegisterStore().session.id).toBe(SESSION_ID)
+    expect(useRegisterStore().session.registerId).toBe(REGISTER_ID)
+    expect(useRegisterStore().session.openingFloat).toBe(100)
   })
 
   it('surfaces the server message when opening a shift fails and stays closed', async () => {
     const cart = usePosCartStore()
     ;(globalThis as any).$fetch = vi.fn().mockRejectedValue(fetchError(409, 'SESSION_ALREADY_OPEN', 'This register already has an open shift'))
 
-    await expect(cart.openSession(REGISTER_ID, 100)).rejects.toThrow('This register already has an open shift')
-    expect(cart.hasOpenSession).toBe(false)
+    await expect(useRegisterStore().openSession(REGISTER_ID, 100)).rejects.toThrow('This register already has an open shift')
+    expect(useRegisterStore().hasOpenSession).toBe(false)
   })
 
   it('loads the active shift on startup, and treats 404 as no shift', async () => {
     const cart = usePosCartStore()
     ;(globalThis as any).$fetch = vi.fn().mockResolvedValue({ success: true, data: apiSession({ total_cash_sales: '45.5' }) })
-    await cart.loadActiveSession()
-    expect(cart.hasOpenSession).toBe(true)
-    expect(cart.session.totalCashSales).toBe(45.5)
+    await useRegisterStore().loadActiveSession()
+    expect(useRegisterStore().hasOpenSession).toBe(true)
+    expect(useRegisterStore().session.totalCashSales).toBe(45.5)
 
     ;(globalThis as any).$fetch = vi.fn().mockRejectedValue(fetchError(404, 'NO_ACTIVE_SESSION', 'No active cashier session found'))
-    await cart.loadActiveSession()
-    expect(cart.hasOpenSession).toBe(false)
+    await useRegisterStore().loadActiveSession()
+    expect(useRegisterStore().hasOpenSession).toBe(false)
   })
 
   it('records a safe drop through the API and takes totals from the server', async () => {
@@ -114,13 +116,13 @@ describe('POS shift (cashier session)', () => {
     const fetchMock = vi.fn().mockResolvedValue({ success: true, data: apiSession({ total_safe_drops: '20' }) })
     ;(globalThis as any).$fetch = fetchMock
 
-    await cart.recordSafeDrop(20)
+    await useRegisterStore().recordSafeDrop(20)
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/pos/sessions/safe-drop',
       expect.objectContaining({ body: { session_id: SESSION_ID, amount: 20, reason: undefined } }),
     )
-    expect(cart.session.totalSafeDrops).toBe(20)
+    expect(useRegisterStore().session.totalSafeDrops).toBe(20)
   })
 
   it('closes the shift and returns the server variance', async () => {
@@ -131,12 +133,98 @@ describe('POS shift (cashier session)', () => {
       data: apiSession({ status: 'closed', counted_cash: '85', variance: '-5', total_cash_sales: '10', total_safe_drops: '20' }),
     })
 
-    const summary = await cart.closeSession(85)
+    const summary = await useRegisterStore().closeSession(85)
 
-    expect(cart.hasOpenSession).toBe(false)
+    expect(useRegisterStore().hasOpenSession).toBe(false)
     expect(summary.expectedCash).toBe(90)
     expect(summary.variance).toBe(-5)
     expect(summary.countedCash).toBe(85)
+  })
+})
+
+describe('POS shift saved on the device', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    resetStorageForTesting()
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  function signIn(userId = 'u1') {
+    useAuthStore().user = {
+      id: userId, organization_id: 'org1', email: 'c@example.com', full_name: 'Cashier',
+      is_superadmin: false, roles: [], permissions: [],
+    }
+  }
+
+  // A reload is a fresh Pinia: only what was saved on the device survives.
+  async function reload(failure: Error, userId = 'u1') {
+    setActivePinia(createPinia())
+    signIn(userId)
+    ;(globalThis as any).$fetch = vi.fn().mockRejectedValue(failure)
+    await useRegisterStore().loadActiveSession()
+    return useRegisterStore()
+  }
+
+  async function openShiftAsCashier() {
+    signIn()
+    await withOpenSession(usePosCartStore())
+  }
+
+  it('restores the shift after a reload when the server cannot be reached', async () => {
+    await openShiftAsCashier()
+
+    const register = await reload(networkError())
+
+    expect(register.hasOpenSession).toBe(true)
+    expect(register.session.id).toBe(SESSION_ID)
+    expect(register.session.registerId).toBe(REGISTER_ID)
+    expect(register.sessionError).toBe('fetch failed')
+  })
+
+  it('keeps sale totals made since the shift was opened', async () => {
+    await openShiftAsCashier()
+    useRegisterStore().addSaleTotals(55, 10)
+
+    const register = await reload(fetchError(502, 'BAD_GATEWAY', 'Bad gateway'))
+
+    expect(register.session.totalCashSales).toBe(55)
+    expect(register.session.totalCardSales).toBe(10)
+  })
+
+  it('never gives one cashier the shift saved by another', async () => {
+    await openShiftAsCashier()
+
+    const register = await reload(networkError(), 'u2')
+
+    expect(register.hasOpenSession).toBe(false)
+  })
+
+  it('does not restore when the server refuses the request', async () => {
+    await openShiftAsCashier()
+
+    const register = await reload(fetchError(403, 'FORBIDDEN', 'Not allowed'))
+
+    expect(register.hasOpenSession).toBe(false)
+  })
+
+  it('forgets the shift once the server says there is none', async () => {
+    await openShiftAsCashier()
+    await reload(fetchError(404, 'NO_ACTIVE_SESSION', 'No active cashier session found'))
+
+    const register = await reload(networkError())
+
+    expect(register.hasOpenSession).toBe(false)
+  })
+
+  it('forgets the shift once it is closed', async () => {
+    await openShiftAsCashier()
+    ;(globalThis as any).$fetch = vi.fn().mockResolvedValue({ success: true, data: apiSession({ status: 'closed' }) })
+    await useRegisterStore().closeSession(100)
+
+    const register = await reload(networkError())
+
+    expect(register.hasOpenSession).toBe(false)
   })
 })
 
@@ -202,7 +290,7 @@ describe('POS checkout against the real API', () => {
     await withOpenSession(cart)
     ;(globalThis as any).$fetch = vi.fn().mockRejectedValue(fetchError(409, 'INSUFFICIENT_STOCK', 'Insufficient stock for variant X'))
     addSampleItem(cart)
-    const cashBefore = cart.session.totalCashSales
+    const cashBefore = useRegisterStore().session.totalCashSales
 
     const res = await cart.completeCheckout()
 
@@ -211,7 +299,7 @@ describe('POS checkout against the real API', () => {
     expect(cart.items).toHaveLength(1)
     expect(cart.payments).toHaveLength(1)
     expect(cart.offlineQueue).toHaveLength(0)
-    expect(cart.session.totalCashSales).toBe(cashBefore)
+    expect(useRegisterStore().session.totalCashSales).toBe(cashBefore)
   })
 
   it('queues the sale under the same sync id when the network fails, so a retry cannot duplicate it', async () => {
@@ -241,7 +329,7 @@ describe('POS checkout against the real API', () => {
 
     await cart.completeCheckout()
 
-    expect(cart.session.totalCashSales).toBe(55)
+    expect(useRegisterStore().session.totalCashSales).toBe(55)
   })
 })
 

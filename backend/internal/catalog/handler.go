@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/tax"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/cache"
 	"github.com/invostar/invostar/pkg/database"
@@ -189,7 +190,8 @@ type ProductDetail struct {
 	BrandName      string                    `json:"brand_name,omitempty"`
 	Name           string                    `json:"name"`
 	Description    string                    `json:"description,omitempty"`
-	ProductType    string                    `json:"product_type"` // 'standard', 'service', 'composite'
+	ProductType    string                    `json:"product_type"`       // 'standard', 'service', 'composite'
+	TaxRate        *decimal.Decimal          `json:"tax_rate,omitempty"` // percent; absent when no tax category is set
 	BaseUOM        string                    `json:"base_uom"`
 	IsActive       bool                      `json:"is_active"`
 	Variants       []VariantDetail           `json:"variants"`
@@ -246,7 +248,7 @@ type BarcodeLookupResult struct {
 type CreateProductRequest struct {
 	Name           string               `json:"name"`
 	Description    string               `json:"description"`
-	ProductType    string               `json:"product_type"` // 'standard', 'service', 'composite'
+	ProductType    string               `json:"product_type"`       // 'standard', 'service', 'composite'
 	CategoryID     *uuid.UUID           `json:"category_id"`
 	BrandID        *uuid.UUID           `json:"brand_id"`
 	BaseUOM        string               `json:"base_uom"` // 'PCS', 'KG', etc.
@@ -2145,6 +2147,42 @@ func (h *Handler) hydrateProductsRelations(
 	}
 	uRows.Close()
 
+	return h.hydrateTaxRates(ctx, orgID, productIDs, productMap)
+}
+
+// hydrateTaxRates sets each product's combined rate from the rates of its tax category.
+// A product without a category, or whose category has no rates, keeps a nil TaxRate.
+func (h *Handler) hydrateTaxRates(ctx context.Context, orgID uuid.UUID, productIDs []uuid.UUID, productMap map[uuid.UUID]*ProductDetail) error {
+	rows, err := h.db.Query(ctx, `
+		SELECT p.id, r.rate, r.is_compound
+		FROM products p
+		JOIN tax_rates r ON r.tax_category_id = p.tax_category_id AND r.organization_id = p.organization_id
+		WHERE p.organization_id = $1 AND p.id = ANY($2)
+		ORDER BY p.id, r.compound_priority, r.code
+	`, orgID, productIDs)
+	if err != nil {
+		return fmt.Errorf("loading tax rates: %w", err)
+	}
+	defer rows.Close()
+
+	byProduct := make(map[uuid.UUID][]tax.TaxRate)
+	for rows.Next() {
+		var productID uuid.UUID
+		var rate tax.TaxRate
+		if err := rows.Scan(&productID, &rate.Rate, &rate.IsCompound); err != nil {
+			return fmt.Errorf("scanning tax rate: %w", err)
+		}
+		byProduct[productID] = append(byProduct[productID], rate)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading tax rates: %w", err)
+	}
+	for productID, rates := range byProduct {
+		if p, ok := productMap[productID]; ok {
+			effective := tax.EffectiveRate(rates)
+			p.TaxRate = &effective
+		}
+	}
 	return nil
 }
 

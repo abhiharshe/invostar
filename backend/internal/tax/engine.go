@@ -197,6 +197,25 @@ func (e *Engine) calculateInclusive(gross decimal.Decimal, group TaxGroup) TaxCa
 	}
 }
 
+// EffectiveRate is the single percentage equivalent to applying rates on top of a net price:
+// non-compound rates add up, then each compound rate applies to the price plus the tax so far.
+// Compound rates must already be in priority order.
+func EffectiveRate(rates []TaxRate) decimal.Decimal {
+	total := decimal.Zero
+	for _, r := range rates {
+		if !r.IsCompound {
+			total = total.Add(r.Rate)
+		}
+	}
+	hundred := decimal.NewFromInt(100)
+	for _, r := range rates {
+		if r.IsCompound {
+			total = total.Add(hundred.Add(total).Mul(r.Rate).Div(hundred))
+		}
+	}
+	return total
+}
+
 // ResolveJurisdiction determines the appropriate TaxGroup code based on customer and geography.
 func (e *Engine) ResolveJurisdiction(
 	isCustomerExempt bool,

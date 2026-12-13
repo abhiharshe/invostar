@@ -18,12 +18,12 @@
         <div class="hidden md:flex items-center gap-4 text-xs">
           <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
             <i class="ri-computer-line text-white/70" />
-            <span class="font-medium text-white">{{ posCart.session.registerCode }}</span>
+            <span class="font-medium text-white">{{ register.session.registerCode }}</span>
           </div>
 
           <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
             <i class="ri-user-smile-line text-white/70" />
-            <span class="font-normal text-white">{{ posCart.session.cashierName }}</span>
+            <span class="font-normal text-white">{{ register.session.cashierName }}</span>
           </div>
         </div>
       </div>
@@ -391,9 +391,9 @@
             </div>
           </div>
 
-          <!-- Tax (VAT 10%) -->
+          <!-- Tax -->
           <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
-            <span>Tax (VAT 10%)</span>
+            <span>Tax</span>
             <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.taxTotal.toFixed(2) }}</span>
           </div>
 
@@ -684,8 +684,8 @@
           <div class="space-y-0">
             <div>Receipt: {{ latestOrderReceipt.receiptNumber }}</div>
             <div>Date: {{ new Date().toLocaleString() }}</div>
-            <div>Cashier: {{ posCart.session.cashierName }}</div>
-            <div>Register: {{ posCart.session.registerCode }}</div>
+            <div>Cashier: {{ register.session.cashierName }}</div>
+            <div>Register: {{ register.session.registerCode }}</div>
             <div>Customer: {{ latestOrderReceipt.customerName }}</div>
           </div>
 
@@ -714,7 +714,7 @@
               <span>-${{ latestOrderReceipt.discountTotal.toFixed(2) }}</span>
             </div>
             <div class="flex justify-between">
-              <span>VAT (10%):</span>
+              <span>Tax:</span>
               <span>${{ latestOrderReceipt.taxTotal.toFixed(2) }}</span>
             </div>
             <div class="flex justify-between font-semibold text-sm pt-2">
@@ -860,8 +860,8 @@
             </div>
           </div>
 
-          <p v-if="posCart.sessionError" role="alert" class="px-4 py-2 rounded-md border border-status-warning/40 bg-status-warning/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
-            Could not check for an open shift: {{ posCart.sessionError }}
+          <p v-if="register.sessionError" role="alert" class="px-4 py-2 rounded-md border border-status-warning/40 bg-status-warning/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            Could not check for an open shift: {{ register.sessionError }}
           </p>
 
           <BaseSelect
@@ -935,25 +935,25 @@
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Opening Float</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ posCart.session.openingFloat.toFixed(2) }}
+                ${{ register.session.openingFloat.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash In Drawer</span>
               <span class="text-base font-semibold font-mono text-emerald-600 dark:text-emerald-400">
-                ${{ (posCart.session.openingFloat + posCart.session.totalCashSales - posCart.session.totalSafeDrops).toFixed(2) }}
+                ${{ register.expectedCash.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash Sales</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ posCart.session.totalCashSales.toFixed(2) }}
+                ${{ register.session.totalCashSales.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Safe Drops (Transfers)</span>
               <span class="text-base font-semibold font-mono text-amber-600 dark:text-amber-400">
-                ${{ posCart.session.totalSafeDrops.toFixed(2) }}
+                ${{ register.session.totalSafeDrops.toFixed(2) }}
               </span>
             </div>
           </div>
@@ -1237,9 +1237,11 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
-import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption, type ShiftSummary } from '~/stores/posCart'
+import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
+import { useRegisterStore, type ShiftSummary } from '~/stores/register'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
+import { useToast } from '~/composables/useToast'
 
 export interface POSProductItem {
   variantId: string
@@ -1252,6 +1254,7 @@ export interface POSProductItem {
   basePrice: number
   stock: number
   packagingUnits?: PackagingUnitOption[]
+  taxRate?: number
 }
 
 definePageMeta({
@@ -1259,7 +1262,9 @@ definePageMeta({
 })
 
 const api = useApi()
+const toast = useToast()
 const posCart = usePosCartStore()
+const register = useRegisterStore()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const activeCategory = ref('all')
@@ -1304,7 +1309,7 @@ interface RegisterRow {
 }
 
 // Sales are blocked until a real shift exists on the server.
-const needsShift = computed(() => sessionChecked.value && !posCart.hasOpenSession)
+const needsShift = computed(() => sessionChecked.value && !register.hasOpenSession)
 
 // Customer & Discount State
 const customerSearchQuery = ref('')
@@ -1437,6 +1442,7 @@ const customersList = ref<CustomerInfo[]>(initialCustomers)
 function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
   const list: POSProductItem[] = []
   for (const p of rawProducts) {
+    const taxRate = p.tax_rate == null ? undefined : Number(p.tax_rate)
     if (Array.isArray(p.variants) && p.variants.length > 0) {
       for (const v of p.variants) {
         const barcode = (v.barcodes && v.barcodes.length > 0) ? v.barcodes[0] : (v.barcode || '')
@@ -1456,6 +1462,7 @@ function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
           sku: v.sku || p.sku || '',
           name: v.variant_name && v.variant_name !== 'Standard' ? `${p.name} - ${v.variant_name}` : p.name,
           productType: p.product_type || 'standard',
+          taxRate,
           category: (p.category_name || 'general').toLowerCase(),
           barcode,
           basePrice: Number(v.retail_price || 0),
@@ -1470,6 +1477,7 @@ function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
         sku: p.sku || '',
         name: p.name,
         productType: p.product_type || 'standard',
+        taxRate,
         category: (p.category_name || 'general').toLowerCase(),
         barcode: p.barcode || '',
         basePrice: Number(p.retail_price || p.base_price || 0),
@@ -1655,8 +1663,8 @@ async function loadRegisters() {
 
 async function retryShiftCheck() {
   shiftError.value = ''
-  await posCart.loadActiveSession()
-  if (!posCart.hasOpenSession) {
+  await register.loadActiveSession()
+  if (!register.hasOpenSession) {
     await loadRegisters()
   }
 }
@@ -1670,8 +1678,9 @@ async function openShift() {
   isOpeningShift.value = true
   shiftError.value = ''
   try {
-    await posCart.openSession(String(selectedRegisterId.value), openingFloatInput.value)
+    await register.openSession(String(selectedRegisterId.value), openingFloatInput.value)
     lastZReport.value = null
+    toast.success('Shift opened.')
   } catch (err) {
     shiftError.value = err instanceof Error ? err.message : 'Could not open the shift'
   } finally {
@@ -1706,6 +1715,11 @@ async function runFinalizeSale() {
     return
   }
   if (res.success) {
+    if (res.isOffline) {
+      toast.warning(`Sale ${res.receiptNumber} saved on this device. It will sync when back online.`)
+    } else {
+      toast.success(`Sale ${res.receiptNumber} recorded.`)
+    }
     latestOrderReceipt.value = {
       receiptNumber: res.receiptNumber,
       customerName: custNameSnapshot,
@@ -1735,8 +1749,9 @@ async function performSafeDrop() {
   if (!(safeDropAmount.value && safeDropAmount.value > 0)) return
   shiftError.value = ''
   try {
-    await posCart.recordSafeDrop(safeDropAmount.value)
+    await register.recordSafeDrop(safeDropAmount.value)
     safeDropAmount.value = undefined
+    toast.success('Safe drop recorded.')
   } catch (err) {
     shiftError.value = err instanceof Error ? err.message : 'Could not record the safe drop'
   }
@@ -1746,9 +1761,10 @@ async function performCloseSession() {
   const counted = countedCashAmount.value ?? 0
   shiftError.value = ''
   try {
-    lastZReport.value = await posCart.closeSession(counted)
+    lastZReport.value = await register.closeSession(counted)
     countedCashAmount.value = undefined
     showShiftModal.value = false
+    toast.success('Shift closed.')
   } catch (err) {
     shiftError.value = err instanceof Error ? err.message : 'Could not close the shift'
   }
@@ -1782,10 +1798,7 @@ function applyQuickDiscount(pct: number) {
 }
 
 async function syncOfflineOrders() {
-  const res = await posCart.syncOfflineQueue()
-  if (res.failed > 0) {
-    shiftError.value = `${res.failed} offline sale(s) could not be synced and are still queued.`
-  }
+  await posCart.syncOfflineQueue()
 }
 
 // Global Keyboard Navigation Listener (F1 - F10, Esc)
@@ -1847,15 +1860,15 @@ onMounted(async () => {
   }
   fetchCatalog()
   fetchCustomers()
-  await posCart.loadActiveSession()
+  await register.loadActiveSession()
   sessionChecked.value = true
-  if (!posCart.hasOpenSession) {
+  if (!register.hasOpenSession) {
     await loadRegisters()
   }
 })
 
 // After a shift closes, the prompt reappears and needs the register list again.
-watch(() => posCart.hasOpenSession, (open) => {
+watch(() => register.hasOpenSession, (open) => {
   if (!open && sessionChecked.value && registerOptions.value.length === 0) {
     loadRegisters()
   }

@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { usePosCartStore } from '../../stores/posCart'
+import { useRegisterStore } from '../../stores/register'
 import { getStoredOfflineOrders, resetStorageForTesting } from '../../utils/posIndexedDB'
 
 // Checkout requires an open shift; these tests are about checkout itself, so start with one.
-function giveOpenShift(cart: ReturnType<typeof usePosCartStore>) {
-  cart.session = {
+function giveOpenShift() {
+  useRegisterStore().session = {
     id: '0b9f2c47-5a1e-4c55-8a39-2f7e1d9b0002',
     registerId: '7a3f6a52-6c1f-4f0e-9d0e-0d3d6f1c0001',
     registerCode: 'REG-01',
@@ -196,6 +197,21 @@ describe('usePosCartStore', () => {
     expect(cart.couponValid).toBe(false)
   })
 
+  it('uses each product tax rate and pays an exact split without leftover cents', () => {
+    const cart = usePosCartStore()
+    cart.addItem({ variantId: 'a', productId: 'a', sku: 'A', name: 'A', barcode: '1', basePrice: 0.1, taxRate: 0 }, 'PCS', 3)
+    cart.addItem({ variantId: 'b', productId: 'b', sku: 'B', name: 'B', barcode: '2', basePrice: 10, taxRate: 15 })
+    expect(cart.taxTotal).toBe(1.5)
+    expect(cart.totalDue).toBe(11.8)
+
+    cart.addPayment('cash', 0.1)
+    cart.addPayment('cash', 0.2)
+    cart.addPayment('card', 11.5)
+    expect(cart.totalPaid).toBe(11.8)
+    expect(cart.remainingDue).toBe(0)
+    expect(cart.changeDue).toBe(0)
+  })
+
   it('handles cart parking and recall operations seamlessly', () => {
     const cart = usePosCartStore()
 
@@ -250,7 +266,7 @@ describe('usePosCartStore', () => {
 
   it('handles offline checkout and queues order for sync and persistent storage', async () => {
     const cart = usePosCartStore()
-    giveOpenShift(cart)
+    giveOpenShift()
     cart.isOnline = false
 
     cart.addItem({
@@ -304,7 +320,7 @@ describe('usePosCartStore', () => {
 
   it('syncs offline queue with backend and clears persistent storage', async () => {
     const cart = usePosCartStore()
-    giveOpenShift(cart)
+    giveOpenShift()
     cart.isOnline = false
 
     cart.addItem({
@@ -337,7 +353,7 @@ describe('usePosCartStore', () => {
 
   it('handles online checkout and sends order to POS API', async () => {
     const cart = usePosCartStore()
-    giveOpenShift(cart)
+    giveOpenShift()
     cart.isOnline = true
 
     const fetchMock = vi.fn().mockResolvedValue({
