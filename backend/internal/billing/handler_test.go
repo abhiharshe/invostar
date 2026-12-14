@@ -202,7 +202,11 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	orgID, branchID, warehouseID := org.ID, org.BranchID, org.WarehouseID
 	customerID := org.NewCustomer(t)
 	variantID, uomID := org.NewVariant(t, "COF-ARA-500")
-	var err error
+	_, err := pool.Exec(context.Background(), `INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 100)`, orgID, warehouseID, variantID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	h := NewHandler(pool)
 	router := h.Routes()

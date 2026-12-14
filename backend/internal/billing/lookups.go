@@ -19,6 +19,7 @@ type rowQuerier interface {
 // refError is a client-facing problem with a referenced record (missing, or not in the caller's
 // organization). It maps to a 4xx and never carries database text.
 type refError struct {
+	Status  int // zero means 422
 	Code    string
 	Message string
 }
@@ -30,7 +31,11 @@ func (e *refError) Error() string { return e.Code + ": " + e.Message }
 func writeLookupError(w http.ResponseWriter, err error, what string, args ...any) {
 	var re *refError
 	if errors.As(err, &re) {
-		response.Error(w, http.StatusUnprocessableEntity, re.Code, re.Message)
+		status := re.Status
+		if status == 0 {
+			status = http.StatusUnprocessableEntity
+		}
+		response.Error(w, status, re.Code, re.Message)
 		return
 	}
 	slog.Error(what, append(args, "error", err)...)

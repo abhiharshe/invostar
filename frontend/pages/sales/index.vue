@@ -1575,10 +1575,8 @@ async function convertQuoteToInvoice(quoteId: string) {
   if (!quote) return
   pageError.value = ''
 
-  let res = await api.post(`/billing/quotations/${quoteId}/convert`, {})
-  if (!res.success) {
-    res = await api.post(`/crm/quotations/${quoteId}/convert-invoice`, {})
-  }
+  // No fallback to the CRM conversion: it would skip the stock check and the ledger.
+  const res = await api.post(`/billing/quotations/${quoteId}/convert`, {})
   if (!res.success) {
     pageError.value = res.error?.message || 'The quotation was not converted'
     return

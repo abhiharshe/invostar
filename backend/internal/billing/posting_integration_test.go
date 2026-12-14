@@ -39,6 +39,10 @@ func newBillingFixture(t *testing.T) *billingFixture {
 	f := &billingFixture{pool: pool, org: org, orgID: org.ID, branchID: org.BranchID, warehouse: org.WarehouseID}
 	f.customerID = org.NewCustomer(t)
 	f.variantID, f.uomID = org.NewVariant(t, "SKU-1")
+	if _, err := pool.Exec(context.Background(), `INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 1000)`, org.ID, org.WarehouseID, f.variantID); err != nil {
+		t.Fatal(err)
+	}
 	f.router = NewHandler(pool).Routes()
 	return f
 }
@@ -267,15 +271,15 @@ func TestInvoiceCOGSPostsAndCreditNoteRestockReversesCOGS(t *testing.T) {
 		t.Fatalf("create credit note: want 201, got %d: %s", rr.Code, rr.Body.String())
 	}
 
-	// Stock level should now be 11, and credit_note_restock journal should post Dr Inventory 40 / Cr COGS 40.
+	// The sale took 5 of 10 and the return puts 1 back; and credit_note_restock journal should post Dr Inventory 40 / Cr COGS 40.
 	var onHand decimal.Decimal
 	if err := f.pool.QueryRow(context.Background(), `
 		SELECT quantity_on_hand FROM stock_levels WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3
 	`, f.orgID, f.warehouse, f.variantID).Scan(&onHand); err != nil {
 		t.Fatal(err)
 	}
-	if !onHand.Equal(decimal.NewFromInt(11)) {
-		t.Fatalf("expected stock_levels = 11 after restock, got %s", onHand)
+	if !onHand.Equal(decimal.NewFromInt(6)) {
+		t.Fatalf("expected stock_levels = 6 after the sale and restock, got %s", onHand)
 	}
 
 	var invDeb, cogsCred decimal.Decimal

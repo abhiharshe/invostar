@@ -272,6 +272,7 @@ func TestCreateInvoiceDefaultsAreDeterministicAndTenantScoped(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `INSERT INTO warehouses (organization_id, name, code, created_at) VALUES ($1,'Old','OLD', NOW() - INTERVAL '2 days') RETURNING id`, f.orgID).Scan(&oldestWarehouse); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(t, `INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand) VALUES ($1,$2,$3,10)`, f.orgID, oldestWarehouse, f.variantID)
 	// Another organization owns an even older branch; it must never be chosen.
 	other := testdb.NewOrg(t, f.pool)
 	if _, err := f.pool.Exec(ctx, `UPDATE branches SET created_at = NOW() - INTERVAL '30 days' WHERE id=$1`, other.BranchID); err != nil {

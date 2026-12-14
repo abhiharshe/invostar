@@ -476,6 +476,13 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]InvoiceItem, len(req.Items))
 	for i, it := range req.Items {
+		if !it.Quantity.IsPositive() {
+			response.Error(w, http.StatusBadRequest, "INVALID_QUANTITY", "Every line needs a positive quantity")
+			return
+		}
+		if !it.UOMConversionFactor.IsPositive() {
+			it.UOMConversionFactor = decimal.NewFromInt(1)
+		}
 		lineGross := it.UnitPrice.Mul(it.Quantity)
 		lineSubtotal := lineGross.Sub(it.DiscountAmount)
 		lineTax := lineSubtotal.Mul(it.TaxRatePercent).Div(decimal.NewFromInt(100))
@@ -605,10 +612,9 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the invoice was not saved")
 			return
 		}
-		cogsTotal, err := computeInvoiceCOGSTx(ctx, tx, orgID, req.WarehouseID, invoiceID)
+		cogsTotal, err := issueInvoiceStockTx(ctx, tx, orgID, req.BranchID, req.WarehouseID, invoiceID)
 		if err != nil {
-			slog.Error("computing invoice COGS", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to compute invoice cost of goods sold")
+			writeLookupError(w, err, "issuing invoice stock", "invoice_id", invoiceID, "organization_id", orgID)
 			return
 		}
 		if _, err := ledger.PostCOGSAtTx(ctx, tx, orgID, "invoice_cogs", invoiceID,
@@ -1609,10 +1615,9 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the quotation was not converted")
 			return
 		}
-		cogsTotal, err := computeInvoiceCOGSTx(ctx, tx, orgID, warehouseID, invID)
+		cogsTotal, err := issueInvoiceStockTx(ctx, tx, orgID, branchID, warehouseID, invID)
 		if err != nil {
-			slog.Error("computing converted invoice COGS", "error", err, "invoice_id", invID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to compute converted invoice cost of goods sold")
+			writeLookupError(w, err, "issuing converted invoice stock", "invoice_id", invID, "organization_id", orgID)
 			return
 		}
 		if _, err := ledger.PostCOGSAtTx(ctx, tx, orgID, "invoice_cogs", invID,
@@ -1721,36 +1726,8 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 	response.JSON(w, http.StatusCreated, inv)
 }
 
-func computeInvoiceCOGSTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, invoiceID uuid.UUID) (decimal.Decimal, error) {
-	var total decimal.Decimal
-	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(ii.base_quantity * COALESCE(pv.cost_price, 0)), 0)
-		FROM invoice_items ii
-		JOIN product_variants pv ON pv.id = ii.variant_id AND pv.organization_id = $1
-		JOIN products p ON p.id = pv.product_id AND p.organization_id = $1
-		WHERE ii.invoice_id = $2 AND p.product_type <> 'service'
-	`, orgID, invoiceID).Scan(&total)
-	if err != nil {
-		return decimal.Zero, fmt.Errorf("computing invoice COGS: %w", err)
-	}
-	return total, nil
-}
-
+// restockCreditNoteItemTx puts a returned line back on the shelf and returns its cost.
 func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, creditNoteID uuid.UUID, item CreditNoteItem) (decimal.Decimal, error) {
-	var productType string
-	var unitCost decimal.Decimal
-	if err := tx.QueryRow(ctx, `
-		SELECT p.product_type, COALESCE(pv.cost_price, 0)
-		FROM product_variants pv
-		JOIN products p ON p.id = pv.product_id AND p.organization_id = $1
-		WHERE pv.id = $2 AND pv.organization_id = $1
-	`, orgID, item.VariantID).Scan(&productType, &unitCost); err != nil {
-		return decimal.Zero, fmt.Errorf("loading variant cost for credit note restock: %w", err)
-	}
-	if productType == "service" {
-		return decimal.Zero, nil
-	}
-
 	convFactor := decimal.NewFromInt(1)
 	if item.InvoiceItemID != nil {
 		if err := tx.QueryRow(ctx, `
@@ -1759,36 +1736,19 @@ func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID,
 			return decimal.Zero, fmt.Errorf("loading invoice item conversion factor: %w", err)
 		}
 	}
-	restockQty := item.Quantity.Mul(convFactor)
 
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
-		VALUES ($1, $2, $3, 0) ON CONFLICT (warehouse_id, variant_id) DO NOTHING
-	`, orgID, warehouseID, item.VariantID); err != nil {
-		return decimal.Zero, fmt.Errorf("initializing stock level for restock: %w", err)
+	moves, err := explodeStock(ctx, tx, orgID, item.VariantID, item.Quantity.Mul(convFactor))
+	if err != nil {
+		return decimal.Zero, err
 	}
-	var onHand decimal.Decimal
-	if err := tx.QueryRow(ctx, `
-		SELECT quantity_on_hand FROM stock_levels
-		WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3 FOR UPDATE
-	`, orgID, warehouseID, item.VariantID).Scan(&onHand); err != nil {
-		return decimal.Zero, fmt.Errorf("locking stock level for restock: %w", err)
+	cost := decimal.Zero
+	for _, m := range sortedMoves(moves) {
+		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, "credit_note", creditNoteID); err != nil {
+			return decimal.Zero, err
+		}
+		cost = cost.Add(m.qty.Mul(m.unitCost))
 	}
-	newBalance := onHand.Add(restockQty)
-	if _, err := tx.Exec(ctx, `
-		UPDATE stock_levels SET quantity_on_hand = $1, updated_at = NOW()
-		WHERE organization_id = $2 AND warehouse_id = $3 AND variant_id = $4
-	`, newBalance, orgID, warehouseID, item.VariantID); err != nil {
-		return decimal.Zero, fmt.Errorf("updating stock level for restock: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO stock_ledger_entries (
-			organization_id, warehouse_id, variant_id, quantity_change, balance_after, unit_cost, reference_type, reference_id
-		) VALUES ($1, $2, $3, $4, $5, $6, 'credit_note', $7)
-	`, orgID, warehouseID, item.VariantID, restockQty, newBalance, unitCost, creditNoteID); err != nil {
-		return decimal.Zero, fmt.Errorf("writing stock ledger for credit note restock: %w", err)
-	}
-	return restockQty.Mul(unitCost), nil
+	return cost, nil
 }
 
 // ListCreditNotes returns all credit notes.

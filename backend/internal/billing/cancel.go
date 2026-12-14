@@ -20,8 +20,8 @@ import (
 const statusCancelled = "cancelled"
 
 // CancelInvoice voids an invoice that has no payments and no credit notes. In one transaction it
-// reverses the journals the invoice posted, sets the balance to zero and writes an audit row.
-// Stock is left alone because issuing a B2B invoice does not deduct any.
+// reverses the journals the invoice posted, returns the stock it took out, sets the balance to
+// zero and writes an audit row.
 func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 	invID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -52,14 +52,15 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 		status   string
 		paid     decimal.Decimal
 		total    decimal.Decimal
-		branchID uuid.UUID
+		branchID    uuid.UUID
+		warehouseID uuid.UUID
 	)
 	// The row lock serialises this with payments and credit notes on the same invoice.
 	err = tx.QueryRow(ctx, `
-		SELECT invoice_number, status, paid_amount, total_amount, branch_id
+		SELECT invoice_number, status, paid_amount, total_amount, branch_id, warehouse_id
 		FROM invoices WHERE id = $1 AND organization_id = $2
 		FOR UPDATE
-	`, invID, orgID).Scan(&number, &status, &paid, &total, &branchID)
+	`, invID, orgID).Scan(&number, &status, &paid, &total, &branchID, &warehouseID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
 		return
@@ -105,6 +106,11 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to reverse the invoice in the ledger; the invoice was not voided")
 			return
 		}
+	}
+
+	if err := restoreInvoiceStockTx(ctx, tx, orgID, warehouseID, invID); err != nil {
+		fail("restoring invoice stock", err)
+		return
 	}
 
 	if _, err := tx.Exec(ctx, `
