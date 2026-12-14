@@ -763,88 +763,16 @@
           </div>
 
           <div class="space-y-2">
-            <div
+            <SalesLineEditor
               v-for="(it, idx) in invoiceForm.items"
               :key="idx"
-              class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-800/30 space-y-3"
-            >
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div class="sm:col-span-2">
-                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Product / SKU</label>
-                  <input
-                    v-model="it.product_name"
-                    type="text"
-                    required
-                    placeholder="Item description or SKU..."
-                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Packaging UOM</label>
-                  <select
-                    v-model="it.uom_code"
-                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-                  >
-                    <option value="PCS">Piece (PCS)</option>
-                    <option value="BOX">Box (BOX)</option>
-                    <option value="CTN">Carton (CTN)</option>
-                    <option value="KG">Kilogram (KG)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
-                <div>
-                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Qty</label>
-                  <input
-                    v-model.number="it.quantity"
-                    type="number"
-                    step="1"
-                    min="1"
-                    required
-                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Unit Price ($)</label>
-                  <input
-                    v-model.number="it.unit_price"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label class="block text-2xs font-medium text-neutral-500 mb-1">Discount ($)</label>
-                  <input
-                    v-model.number="it.discount_amount"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-hidden"
-                  />
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex-1">
-                    <label class="block text-2xs font-medium text-neutral-500 mb-1">Line Total</label>
-                    <span class="block px-2 py-2 text-xs font-mono font-medium text-neutral-800 dark:text-neutral-200">
-                      ${{ calculateLineTotal(it).toFixed(2) }}
-                    </span>
-                  </div>
-                  <button
-                    v-if="invoiceForm.items.length > 1"
-                    type="button"
-                    class="p-2 text-neutral-400 hover:text-rose-500 transition-colors"
-                    title="Remove item"
-                    @click="removeInvoiceItem(idx)"
-                  >
-                    <i class="ri-delete-bin-line text-base" />
-                  </button>
-                </div>
-              </div>
-            </div>
+              :line="it"
+              :options="productChoices"
+              :can-remove="invoiceForm.items.length > 1"
+              @select="(id: string) => selectProduct(it, id)"
+              @search="searchProducts"
+              @remove="removeInvoiceItem(idx)"
+            />
           </div>
         </div>
 
@@ -872,7 +800,7 @@
             <span class="font-mono">-${{ invoiceDiscountTotal.toFixed(2) }}</span>
           </div>
           <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
-            <span>Tax (10% VAT):</span>
+            <span>Tax:</span>
             <span class="font-mono">${{ invoiceTaxTotal.toFixed(2) }}</span>
           </div>
           <div class="flex justify-between text-sm font-semibold text-neutral-900 dark:text-neutral-100 pt-2 border-t border-neutral-200 dark:border-neutral-700">
@@ -928,6 +856,7 @@
           </div>
 
           <form class="space-y-4" @submit.prevent="submitCreateQuotation">
+            <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
             <!-- Customer Selector -->
             <div>
               <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -1005,65 +934,16 @@
                 </button>
               </div>
 
-              <div
+              <SalesLineEditor
                 v-for="(it, idx) in quoteForm.items"
                 :key="idx"
-                class="p-3 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50 space-y-2 text-xs"
-              >
-                <div class="flex items-center justify-between">
-                  <span class="font-medium text-neutral-700 dark:text-neutral-300">Item #{{ idx + 1 }}</span>
-                  <button
-                    v-if="quoteForm.items.length > 1"
-                    type="button"
-                    class="text-red-500 hover:text-red-700 p-1"
-                    @click="removeQuoteItem(idx)"
-                  >
-                    <i class="ri-delete-bin-line" />
-                  </button>
-                </div>
-                <div class="grid grid-cols-2 gap-2">
-                  <input
-                    v-model="it.sku"
-                    type="text"
-                    placeholder="Product SKU"
-                    class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 font-mono"
-                  />
-                  <input
-                    v-model="it.product_name"
-                    type="text"
-                    placeholder="Item Description"
-                    class="px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100"
-                  />
-                </div>
-                <div class="grid grid-cols-3 gap-2">
-                  <div>
-                    <label class="block text-2xs text-neutral-500 mb-0.5">Quantity</label>
-                    <input
-                      v-model.number="it.quantity"
-                      type="number"
-                      step="1"
-                      min="1"
-                      class="w-full px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-2xs text-neutral-500 mb-0.5">Unit Price ($)</label>
-                    <input
-                      v-model.number="it.unit_price"
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      class="w-full px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-2xs text-neutral-500 mb-0.5">Line Total</label>
-                    <div class="px-2 py-1 font-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                      ${{ (it.quantity * it.unit_price).toFixed(2) }}
-                    </div>
-                  </div>
-                </div>
-              </div>
+                :line="it"
+                :options="productChoices"
+                :can-remove="quoteForm.items.length > 1"
+                @select="(id: string) => selectProduct(it, id)"
+                @search="searchProducts"
+                @remove="removeQuoteItem(idx)"
+              />
 
               <!-- Summary calculation -->
               <div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 text-xs space-y-1">
@@ -1071,9 +951,17 @@
                   <span>Subtotal:</span>
                   <span class="font-mono">${{ quoteSubtotal.toFixed(2) }}</span>
                 </div>
+                <div v-if="quoteDiscountTotal > 0" class="flex justify-between text-neutral-500">
+                  <span>Discount:</span>
+                  <span class="font-mono">-${{ quoteDiscountTotal.toFixed(2) }}</span>
+                </div>
+                <div class="flex justify-between text-neutral-500">
+                  <span>Tax:</span>
+                  <span class="font-mono">${{ quoteTaxTotal.toFixed(2) }}</span>
+                </div>
                 <div class="flex justify-between font-semibold text-sm pt-1 border-t border-neutral-200 dark:border-neutral-800">
                   <span>Grand Total:</span>
-                  <span class="font-mono text-primary">${{ quoteSubtotal.toFixed(2) }}</span>
+                  <span class="font-mono text-primary">${{ quoteGrandTotal.toFixed(2) }}</span>
                 </div>
               </div>
             </div>
@@ -1107,6 +995,12 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
+import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
+import { sumCents, fromCents } from '~/utils/money'
+import {
+  applyVariant, blankLine, lineAmounts, variantLabel,
+  type CatalogProduct, type SalesLine,
+} from '~/utils/salesLines'
 
 interface InvoiceItem {
   id: string
@@ -1183,26 +1077,15 @@ const savingQuote = ref(false)
 const selectedInvoice = ref<Invoice | null>(null)
 const customerList = ref<any[]>([])
 const branchList = ref<any[]>([])
-const catalogProducts = ref<any[]>([])
+const catalogProducts = ref<CatalogProduct[]>([])
+const uomIds = ref<Record<string, string>>({})
 
 const invoiceForm = reactive({
   customer_id: '',
   branch_id: '',
   payment_terms_days: 30,
   notes: '',
-  items: [
-    {
-      variant_id: '',
-      sku: 'COMM-TEE-01',
-      product_name: 'Classic Crewneck Tee - Wholesale Pack',
-      uom_id: '',
-      uom_code: 'BOX',
-      quantity: 10,
-      unit_price: 250.00,
-      discount_amount: 0,
-      tax_rate_percent: 10,
-    },
-  ],
+  items: [blankLine()],
 })
 
 const quoteForm = reactive({
@@ -1210,14 +1093,7 @@ const quoteForm = reactive({
   branch_id: '',
   valid_until: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   notes: '',
-  items: [
-    {
-      sku: 'AP-TEE-BLK-XL',
-      product_name: 'Classic Crewneck Tee - XL (Wholesale Pack)',
-      quantity: 10,
-      unit_price: 250.00,
-    },
-  ],
+  items: [blankLine()],
 })
 
 // Form inputs
@@ -1296,47 +1172,52 @@ const calculatedDueDate = computed(() => {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
 })
 
-function calculateLineTotal(it: any): number {
-  const raw = Number(it.quantity || 0) * Number(it.unit_price || 0)
-  const disc = Number(it.discount_amount || 0)
-  const sub = Math.max(0, raw - disc)
-  const tax = (sub * (Number(it.tax_rate_percent) || 10)) / 100
-  return sub + tax
+const grossOf = (lines: SalesLine[]) => fromCents(sumCents(lines.map(l => (l.quantity || 0) * (l.unit_price || 0))))
+const discountOf = (lines: SalesLine[]) => fromCents(sumCents(lines.map(l => l.discount_amount || 0)))
+const taxOf = (lines: SalesLine[]) => fromCents(sumCents(lines.map(l => lineAmounts(l).tax)))
+const totalOf = (lines: SalesLine[]) => fromCents(sumCents(lines.map(l => lineAmounts(l).total)))
+
+const invoiceSubtotal = computed(() => grossOf(invoiceForm.items))
+const invoiceDiscountTotal = computed(() => discountOf(invoiceForm.items))
+const invoiceTaxTotal = computed(() => taxOf(invoiceForm.items))
+const invoiceGrandTotal = computed(() => totalOf(invoiceForm.items))
+
+// Product picker: every product seen so far, so a chosen one keeps its label after a new search.
+const productChoices = computed(() => catalogProducts.value.flatMap(p =>
+  p.variants.map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
+))
+
+function mergeProducts(found: CatalogProduct[]) {
+  const byId = new Map(catalogProducts.value.map(p => [p.id, p]))
+  for (const p of found) byId.set(p.id, p)
+  catalogProducts.value = [...byId.values()]
 }
 
-const invoiceSubtotal = computed(() => {
-  return invoiceForm.items.reduce((acc, it) => acc + (Number(it.quantity || 0) * Number(it.unit_price || 0)), 0)
-})
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+// The first load is capped at 100 products, so typing also asks the server.
+function searchProducts(query: string) {
+  clearTimeout(searchTimer)
+  if (!query.trim()) return
+  searchTimer = setTimeout(async () => {
+    const res = await api.get<CatalogProduct[]>(`/catalog/products?status=active&q=${encodeURIComponent(query.trim())}`)
+    if (res.success && res.data) mergeProducts(res.data)
+    else formError.value = res.error?.message || 'Could not search products'
+  }, 300)
+}
 
-const invoiceDiscountTotal = computed(() => {
-  return invoiceForm.items.reduce((acc, it) => acc + Number(it.discount_amount || 0), 0)
-})
-
-const invoiceTaxTotal = computed(() => {
-  return invoiceForm.items.reduce((acc, it) => {
-    const raw = Number(it.quantity || 0) * Number(it.unit_price || 0)
-    const disc = Number(it.discount_amount || 0)
-    const sub = Math.max(0, raw - disc)
-    return acc + ((sub * (Number(it.tax_rate_percent) || 10)) / 100)
-  }, 0)
-})
-
-const invoiceGrandTotal = computed(() => {
-  return Math.max(0, invoiceSubtotal.value - invoiceDiscountTotal.value) + invoiceTaxTotal.value
-})
+function selectProduct(line: SalesLine, variantId: string) {
+  for (const product of catalogProducts.value) {
+    const variant = product.variants.find(v => v.id === variantId)
+    if (variant) {
+      applyVariant(line, product, variant, uomIds.value)
+      formError.value = ''
+      return
+    }
+  }
+}
 
 function addInvoiceItem() {
-  invoiceForm.items.push({
-    variant_id: '',
-    sku: '',
-    product_name: '',
-    uom_id: '',
-    uom_code: 'PCS',
-    quantity: 1,
-    unit_price: 0,
-    discount_amount: 0,
-    tax_rate_percent: 10,
-  })
+  invoiceForm.items.push(blankLine())
 }
 
 function removeInvoiceItem(idx: number) {
@@ -1348,19 +1229,7 @@ function resetInvoiceForm() {
   invoiceForm.branch_id = branchList.value[0]?.id || ''
   invoiceForm.payment_terms_days = 30
   invoiceForm.notes = ''
-  invoiceForm.items = [
-    {
-      variant_id: '',
-      sku: 'COMM-TEE-01',
-      product_name: 'Classic Crewneck Tee - Wholesale Pack',
-      uom_id: '',
-      uom_code: 'BOX',
-      quantity: 10,
-      unit_price: 250.00,
-      discount_amount: 0,
-      tax_rate_percent: 10,
-    },
-  ]
+  invoiceForm.items = [blankLine()]
 }
 
 function openCreateInvoiceDrawer() {
@@ -1376,6 +1245,10 @@ function openCreateInvoiceDrawer() {
 
 async function submitCreateInvoice() {
   if (invoiceForm.items.length === 0) return
+  if (invoiceForm.items.some(it => !it.variant_id)) {
+    formError.value = 'Choose a product on every line'
+    return
+  }
   isSubmittingInvoice.value = true
   formError.value = ''
 
@@ -1389,16 +1262,16 @@ async function submitCreateInvoice() {
       payment_terms_days: Number(invoiceForm.payment_terms_days || 30),
       notes: invoiceForm.notes,
       items: invoiceForm.items.map(it => ({
-        variant_id: it.variant_id || undefined,
-        sku: it.sku || 'COMM-WH-01',
-        product_name: it.product_name || 'Standard Commercial Item',
+        variant_id: it.variant_id,
+        sku: it.sku,
+        product_name: it.product_name,
         uom_id: it.uom_id || undefined,
-        uom_code: it.uom_code || 'PCS',
-        uom_conversion_factor: 1,
-        quantity: Number(it.quantity || 1),
-        unit_price: Number(it.unit_price || 0),
-        discount_amount: Number(it.discount_amount || 0),
-        tax_rate_percent: Number(it.tax_rate_percent || 10),
+        uom_code: it.uom_code,
+        uom_conversion_factor: it.uom_conversion_factor,
+        quantity: it.quantity,
+        unit_price: it.unit_price,
+        discount_amount: it.discount_amount || 0,
+        tax_rate_percent: it.tax_rate_percent,
       })),
     }
 
@@ -1526,17 +1399,13 @@ async function submitCreditNote() {
   await fetchLiveInvoices()
 }
 
-const quoteSubtotal = computed(() => {
-  return quoteForm.items.reduce((acc, it) => acc + (it.quantity * it.unit_price), 0)
-})
+const quoteSubtotal = computed(() => grossOf(quoteForm.items))
+const quoteDiscountTotal = computed(() => discountOf(quoteForm.items))
+const quoteTaxTotal = computed(() => taxOf(quoteForm.items))
+const quoteGrandTotal = computed(() => totalOf(quoteForm.items))
 
 function addQuoteItem() {
-  quoteForm.items.push({
-    sku: '',
-    product_name: '',
-    quantity: 1,
-    unit_price: 0,
-  })
+  quoteForm.items.push(blankLine())
 }
 
 function removeQuoteItem(idx: number) {
@@ -1565,9 +1434,15 @@ async function loadDependencies() {
         invoiceForm.branch_id = branches.data[0].id
       }
     }
-    const prods = await api.get<any[]>('/catalog/products?status=active')
-    if (prods?.success && Array.isArray(prods.data)) {
-      catalogProducts.value = prods.data
+    const uoms = await api.get<{ id: string; code: string }[]>('/catalog/uoms')
+    if (uoms.success && uoms.data) {
+      uomIds.value = Object.fromEntries(uoms.data.map(u => [u.code, u.id]))
+    }
+    const prods = await api.get<CatalogProduct[]>('/catalog/products?status=active')
+    if (prods.success && prods.data) {
+      mergeProducts(prods.data)
+    } else {
+      pageError.value = prods.error?.message || 'Could not load products'
     }
   } catch (e) {
     console.error('Failed to load customers, branches or catalog products', e)
@@ -1635,62 +1510,44 @@ async function fetchLiveQuotations() {
 }
 
 async function submitCreateQuotation() {
-  if (!quoteForm.customer_id && customerList.value.length > 0) {
-    quoteForm.customer_id = customerList.value[0].id
+  formError.value = ''
+  if (!quoteForm.customer_id || !quoteForm.branch_id) {
+    formError.value = 'Choose a customer and a branch'
+    return
   }
-  if (!quoteForm.branch_id && branchList.value.length > 0) {
-    quoteForm.branch_id = branchList.value[0].id
+  if (quoteForm.items.some(it => !it.variant_id || !it.uom_id)) {
+    formError.value = 'Choose a product on every line'
+    return
   }
   savingQuote.value = true
-  try {
-    if (quoteForm.customer_id && quoteForm.branch_id) {
-      const payload = {
-        customer_id: quoteForm.customer_id,
-        branch_id: quoteForm.branch_id,
-        valid_until: quoteForm.valid_until || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-        notes: quoteForm.notes,
-        items: quoteForm.items.map(it => ({
-          variant_id: 'f1000000-0000-0000-0000-000000000001',
-          uom_id: 'd1000000-0000-0000-0000-000000000003',
-          quantity: it.quantity,
-          unit_price: it.unit_price,
-          discount_amount: 0,
-          tax_amount: 0,
-        })),
-      }
-      const res = await api.post<any>('/crm/quotations', payload)
-      if (res?.success && res.data) {
-        const quoteData = res.data
-        const selectedCust = customerList.value.find(c => c.id === quoteForm.customer_id)
-        quotations.value.unshift({
-          id: quoteData.id,
-          quotation_number: quoteData.quotation_number,
-          customer_name: selectedCust ? selectedCust.name : 'Commercial Client',
-          valid_until: quoteData.valid_until,
-          total_amount: String(quoteData.total_amount),
-          status: quoteData.status || 'draft',
-        })
-      } else {
-        pageError.value = res.error?.message || 'The quotation was not saved'
-      }
-    } else {
-      quotations.value.unshift({
-        id: `q-${Date.now()}`,
-        quotation_number: `QT-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        customer_name: 'Apex Commercial Logistics Ltd',
-        valid_until: quoteForm.valid_until,
-        total_amount: String(quoteSubtotal.value),
-        status: 'draft',
-      })
-    }
-    showQuotationDrawer.value = false
-    activeTab.value = 'quotations'
-  } catch (err) {
-    console.error('Failed to create quotation', err)
-    showQuotationDrawer.value = false
-  } finally {
-    savingQuote.value = false
+  const res = await api.post<{ quotation_number: string }>('/crm/quotations', {
+    customer_id: quoteForm.customer_id,
+    branch_id: quoteForm.branch_id,
+    valid_until: quoteForm.valid_until,
+    notes: quoteForm.notes,
+    discount_amount: quoteDiscountTotal.value,
+    tax_amount: quoteTaxTotal.value,
+    items: quoteForm.items.map(it => ({
+      variant_id: it.variant_id,
+      uom_id: it.uom_id,
+      uom_conversion_factor: it.uom_conversion_factor,
+      quantity: it.quantity,
+      unit_price: it.unit_price,
+      discount_amount: it.discount_amount || 0,
+      tax_amount: lineAmounts(it).tax,
+    })),
+  })
+  savingQuote.value = false
+  if (!res.success || !res.data) {
+    formError.value = res.error?.message || 'The quotation was not saved'
+    return
   }
+  showQuotationDrawer.value = false
+  activeTab.value = 'quotations'
+  quoteForm.items = [blankLine()]
+  quoteForm.notes = ''
+  toast.success(`Quotation ${res.data.quotation_number} saved`)
+  await fetchLiveQuotations()
 }
 
 async function updateQuoteStatus(quoteId: string, status: string) {
@@ -1733,6 +1590,7 @@ async function convertQuoteToInvoice(quoteId: string) {
 
 function openCreateQuotationModal() {
   activeTab.value = 'quotations'
+  formError.value = ''
   showQuotationDrawer.value = true
   loadDependencies()
 }

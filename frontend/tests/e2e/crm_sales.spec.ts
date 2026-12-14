@@ -115,12 +115,14 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await page.waitForSelector('h3:has-text("Create Sales Quotation")', { timeout: 10000 })
     await expect(page.locator('h3:has-text("Create Sales Quotation")')).toBeVisible()
 
-    // Add another item
+    // Add another item, then pick a catalog product on both lines
     await page.click('button:has-text("Add Line Item")')
-
-    // Fill line item 2
-    const items = page.locator('input[placeholder="Item Description"]')
-    await items.nth(1).fill('Premium Packaging Cartons (100-pack)')
+    const pickers = page.getByTestId('line-product')
+    for (const i of [0, 1]) {
+      await pickers.nth(i).getByRole('button', { name: 'Search products...' }).click()
+      await pickers.nth(i).locator('input[placeholder="Search..."]').waitFor()
+      await pickers.nth(i).locator('button:has(span)').nth(i + 1).click()
+    }
 
     // Submit quotation
     await page.click('button:has-text("Create Quotation")')
