@@ -1071,7 +1071,7 @@ func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
 			rows, qErr := h.db.Query(ctx, `
 				SELECT created_at, 'INVOICE', invoice_number, total_amount, 0::numeric
 				FROM invoices
-				WHERE organization_id = $1 AND customer_id = $2
+				WHERE organization_id = $1 AND customer_id = $2 AND status != 'cancelled'
 				UNION ALL
 				SELECT ip.payment_date::timestamptz, 'PAYMENT', ip.payment_number, 0::numeric, ip.amount
 				FROM invoice_payments ip
@@ -1138,7 +1138,7 @@ func (h *Handler) GetSalesFunnel(w http.ResponseWriter, r *http.Request) {
 
 		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1`, orgID).Scan(&qCount, &qVal)
 		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1 AND status IN ('accepted', 'converted')`, orgID).Scan(&qConvCount, &qConvVal)
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1`, orgID).Scan(&invCount, &invVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&invCount, &invVal)
 		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1 AND status = 'paid'`, orgID).Scan(&invPaidCount, &invPaidVal)
 
 		if qCount > 0 || invCount > 0 {

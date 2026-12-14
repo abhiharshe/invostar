@@ -351,6 +351,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/invoices", h.CreateInvoice)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}", h.GetInvoice)
 	r.With(need(rbac.InvoicingPaymentRecord)).Post("/invoices/{id}/payments", h.RecordPayment)
+	r.With(need(rbac.InvoicingInvoiceCancel)).Post("/invoices/{id}/cancel", h.CancelInvoice)
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}/pdf-data", h.GetInvoicePdfData)
 
@@ -841,6 +842,11 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if status == statusCancelled {
+			response.Error(w, http.StatusConflict, "INVOICE_CANCELLED", "This invoice is void and cannot take payments")
+			return
+		}
+
 		if status == "paid" || balanceDue.LessThanOrEqual(decimal.Zero) {
 			response.Error(w, http.StatusBadRequest, "ALREADY_PAID", "Invoice is already fully settled")
 			return
@@ -1038,6 +1044,11 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Error("loading invoice for credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+			return
+		}
+
+		if status == statusCancelled {
+			response.Error(w, http.StatusConflict, "INVOICE_CANCELLED", "This invoice is void and cannot be credited")
 			return
 		}
 

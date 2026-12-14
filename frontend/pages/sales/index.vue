@@ -30,6 +30,20 @@
       </div>
     </div>
 
+    <div
+      v-if="pageError"
+      role="alert"
+      class="flex items-start justify-between gap-4 p-4 rounded-md border border-status-danger text-xs text-neutral-700 dark:text-neutral-300"
+    >
+      <span class="flex items-start gap-2">
+        <i class="ri-error-warning-line text-status-danger" />
+        {{ pageError }}
+      </span>
+      <button type="button" title="Dismiss" @click="pageError = ''">
+        <i class="ri-close-line" />
+      </button>
+    </div>
+
     <!-- Financial KPI Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <BaseCard class="p-4 flex flex-col justify-between">
@@ -249,11 +263,13 @@
                         ? 'warning'
                         : inv.status === 'overdue'
                         ? 'danger'
+                        : inv.status === 'cancelled'
+                        ? 'neutral'
                         : 'primary'
                     "
                     size="sm"
                   >
-                    {{ inv.status.replace('_', ' ') }}
+                    {{ inv.status === 'cancelled' ? 'void' : inv.status.replace('_', ' ') }}
                   </BaseBadge>
                 </td>
                 <td class="py-4 px-4 text-right">
@@ -288,6 +304,18 @@
                       @click="openCreditNoteModal(inv)"
                     >
                       <i class="ri-arrow-go-back-line text-base" />
+                    </button>
+
+                    <!-- Void: only while nothing has been paid against the invoice -->
+                    <button
+                      v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
+                      v-can="'invoicing:invoice:cancel'"
+                      type="button"
+                      class="p-2 rounded-md text-neutral-500 hover:text-status-danger hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      title="Void Invoice"
+                      @click="voidTarget = inv"
+                    >
+                      <i class="ri-forbid-line text-base" />
                     </button>
                   </div>
                 </td>
@@ -361,6 +389,8 @@
               class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
             />
           </div>
+
+          <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
         </div>
 
         <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
@@ -399,6 +429,13 @@
 
         <!-- Scrollable Printable Document Body -->
         <div class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
+          <div
+            v-if="selectedInvoice.status === 'cancelled'"
+            class="p-4 rounded-lg border-2 border-status-danger text-center text-base font-semibold uppercase tracking-widest text-status-danger"
+          >
+            Void
+          </div>
+
           <!-- Branded Top Header Band (#766a7a) -->
           <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
             <div>
@@ -485,10 +522,46 @@
                 <span>Payments Received:</span>
                 <span class="font-mono">-${{ parseFloat(selectedInvoice.paid_amount).toFixed(2) }}</span>
               </div>
+              <div v-if="creditApplied(selectedInvoice) > 0" class="flex justify-between text-neutral-500">
+                <span>Credit Notes Applied:</span>
+                <span class="font-mono">-${{ creditApplied(selectedInvoice).toFixed(2) }}</span>
+              </div>
               <div class="flex justify-between text-base font-semibold text-primary pt-2 border-t border-neutral-200 dark:border-neutral-800">
                 <span>Balance Due:</span>
                 <span class="font-mono">${{ parseFloat(selectedInvoice.balance_due).toFixed(2) }}</span>
               </div>
+            </div>
+          </div>
+
+          <!-- Payment History -->
+          <div class="space-y-2 text-xs">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100 block">Payment History</span>
+            <BaseSkeleton v-if="isLoadingDetail" class="h-8 w-full" />
+            <p v-else-if="detailError" role="alert" class="text-status-danger">{{ detailError }}</p>
+            <p v-else-if="selectedInvoice.payments.length === 0" class="text-neutral-500">
+              No payments recorded.
+            </p>
+            <div v-else class="border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden">
+              <table class="w-full text-left">
+                <thead class="bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
+                  <tr>
+                    <th class="py-2 px-4 font-semibold">Date</th>
+                    <th class="py-2 px-4 font-semibold">Payment #</th>
+                    <th class="py-2 px-4 font-semibold">Method</th>
+                    <th class="py-2 px-4 font-semibold">Reference</th>
+                    <th class="py-2 px-4 font-semibold text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+                  <tr v-for="pay in selectedInvoice.payments" :key="pay.id">
+                    <td class="py-2 px-4">{{ formatDate(pay.payment_date) }}</td>
+                    <td class="py-2 px-4 font-mono">{{ pay.payment_number }}</td>
+                    <td class="py-2 px-4 capitalize">{{ pay.payment_method.replace('_', ' ') }}</td>
+                    <td class="py-2 px-4 font-mono">{{ pay.reference_code || '-' }}</td>
+                    <td class="py-2 px-4 font-mono text-right">${{ parseFloat(pay.amount).toFixed(2) }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -563,6 +636,8 @@
               Directly allocate to reduce invoice balance due
             </label>
           </div>
+
+          <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
         </div>
 
         <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
@@ -585,6 +660,17 @@
       </div>
     </div>
 
+    <BaseConfirmDialog
+      :model-value="voidTarget !== null"
+      title="Void this invoice?"
+      :message="`${voidTarget?.invoice_number} for ${voidTarget?.customer_name} will be marked void and its ledger entries reversed. This cannot be undone.`"
+      confirm-text="Void Invoice"
+      :loading="isVoiding"
+      @update:model-value="(open: boolean) => { if (!open) voidTarget = null }"
+      @cancel="voidTarget = null"
+      @confirm="voidInvoice"
+    />
+
     <!-- Invoice Creation Drawer -->
     <BaseDrawer
       v-model="showInvoiceDrawer"
@@ -593,6 +679,7 @@
       size="xl"
     >
       <form class="space-y-6 p-4" @submit.prevent="submitCreateInvoice">
+        <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
         <!-- Customer & Branch -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -1019,6 +1106,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useToast } from '~/composables/useToast'
 
 interface InvoiceItem {
   id: string
@@ -1028,6 +1116,15 @@ interface InvoiceItem {
   uom_code: string
   unit_price: string
   line_total: string
+}
+
+interface InvoicePayment {
+  id: string
+  payment_number: string
+  payment_date: string
+  amount: string
+  payment_method: string
+  reference_code: string
 }
 
 interface Invoice {
@@ -1045,6 +1142,7 @@ interface Invoice {
   status: string
   created_at: string
   items: InvoiceItem[]
+  payments: InvoicePayment[]
 }
 
 interface Quotation {
@@ -1057,6 +1155,14 @@ interface Quotation {
 }
 
 const api = useApi()
+const toast = useToast()
+
+const pageError = ref('')
+const formError = ref('')
+const detailError = ref('')
+const isLoadingDetail = ref(false)
+const voidTarget = ref<Invoice | null>(null)
+const isVoiding = ref(false)
 const activeTab = ref('all')
 const searchQuery = ref('')
 const invoices = ref<Invoice[]>([])
@@ -1129,116 +1235,11 @@ const tabs = [
   { id: 'quotations', label: 'Quotations' },
 ]
 
-// Mock initial data
-function loadInitialData() {
-  invoices.value = [
-    {
-      id: 'i1000000-0000-0000-0000-000000000001',
-      invoice_number: 'INV-2026-0001',
-      customer_name: 'Apex Commercial Logistics Ltd',
-      customer_tax_id: 'US-TAX-89218',
-      payment_terms_days: 30,
-      due_date: new Date(Date.now() + 25 * 86400000).toISOString(),
-      subtotal_amount: '5000.00',
-      tax_amount: '480.00',
-      total_amount: '5280.00',
-      paid_amount: '2000.00',
-      balance_due: '3280.00',
-      status: 'partially_paid',
-      created_at: new Date(Date.now() - 5 * 86400000).toISOString(),
-      items: [
-        {
-          id: 'item-1',
-          product_name: 'Classic Crewneck Tee - XL (Wholesale Pack)',
-          sku: 'AP-TEE-BLK-XL',
-          quantity: '20',
-          uom_code: 'BOX',
-          unit_price: '250.00',
-          line_total: '5280.00',
-        },
-      ],
-    },
-    {
-      id: 'i1000000-0000-0000-0000-000000000002',
-      invoice_number: 'INV-2026-0002',
-      customer_name: 'Metro Retail Outlets Inc',
-      customer_tax_id: 'US-TAX-44102',
-      payment_terms_days: 15,
-      due_date: new Date(Date.now() - 2 * 86400000).toISOString(),
-      subtotal_amount: '1800.00',
-      tax_amount: '180.00',
-      total_amount: '1980.00',
-      paid_amount: '0.00',
-      balance_due: '1980.00',
-      status: 'overdue',
-      created_at: new Date(Date.now() - 17 * 86400000).toISOString(),
-      items: [
-        {
-          id: 'item-2',
-          product_name: 'Cold-Pressed Sparkling Cola 500ml',
-          sku: 'BV-COL-500ML',
-          quantity: '600',
-          uom_code: 'PCS',
-          unit_price: '3.00',
-          line_total: '1980.00',
-        },
-      ],
-    },
-    {
-      id: 'i1000000-0000-0000-0000-000000000003',
-      invoice_number: 'INV-2026-0003',
-      customer_name: 'Horizon Hospitality Group',
-      customer_tax_id: 'US-TAX-33921',
-      payment_terms_days: 30,
-      due_date: new Date(Date.now() + 10 * 86400000).toISOString(),
-      subtotal_amount: '3500.00',
-      tax_amount: '350.00',
-      total_amount: '3850.00',
-      paid_amount: '3850.00',
-      balance_due: '0.00',
-      status: 'paid',
-      created_at: new Date(Date.now() - 20 * 86400000).toISOString(),
-      items: [
-        {
-          id: 'item-3',
-          product_name: 'Artisan Black Truffle Crisps 150g',
-          sku: 'SN-CHIP-TRF-150G',
-          quantity: '800',
-          uom_code: 'PCS',
-          unit_price: '4.375',
-          line_total: '3850.00',
-        },
-      ],
-    },
-  ]
-
-  quotations.value = [
-    {
-      id: 'q1000000-0000-0000-0000-000000000001',
-      quotation_number: 'QT-2026-0042',
-      customer_name: 'Apex Commercial Logistics Ltd',
-      valid_until: new Date(Date.now() + 14 * 86400000).toISOString(),
-      total_amount: '3520.00',
-      status: 'sent',
-    },
-    {
-      id: 'q1000000-0000-0000-0000-000000000002',
-      quotation_number: 'QT-2026-0043',
-      customer_name: 'Summit Supermarkets Chain',
-      valid_until: new Date(Date.now() + 7 * 86400000).toISOString(),
-      total_amount: '12400.00',
-      status: 'draft',
-    },
-  ]
-}
-
-onMounted(() => {
-  loadInitialData()
-})
-
 // KPI Calculations
 const totalInvoicedAmount = computed(() => {
-  return invoices.value.reduce((acc, inv) => acc + parseFloat(inv.total_amount), 0)
+  return invoices.value
+    .filter(inv => inv.status !== 'cancelled')
+    .reduce((acc, inv) => acc + parseFloat(inv.total_amount), 0)
 })
 
 const totalOutstandingBalance = computed(() => {
@@ -1369,12 +1370,14 @@ function openCreateInvoiceDrawer() {
   if (!invoiceForm.branch_id && branchList.value.length > 0) {
     invoiceForm.branch_id = branchList.value[0].id
   }
+  formError.value = ''
   showInvoiceDrawer.value = true
 }
 
 async function submitCreateInvoice() {
   if (invoiceForm.items.length === 0) return
   isSubmittingInvoice.value = true
+  formError.value = ''
 
   try {
     const selectedCust = customerList.value.find(c => c.id === invoiceForm.customer_id)
@@ -1399,50 +1402,17 @@ async function submitCreateInvoice() {
       })),
     }
 
-    const res = await api.post<any>('/billing/invoices', payload)
-    if (res?.success && res.data) {
-      const invData = res.data
-      invoices.value.unshift({
-        id: invData.id,
-        invoice_number: invData.invoice_number,
-        customer_name: invData.customer_name || payload.customer_name,
-        customer_tax_id: invData.customer_tax_id || payload.customer_tax_id,
-        payment_terms_days: invData.payment_terms_days || payload.payment_terms_days,
-        due_date: invData.due_date || new Date(Date.now() + payload.payment_terms_days * 86400000).toISOString(),
-        subtotal_amount: String(invData.subtotal_amount || invoiceSubtotal.value.toFixed(2)),
-        tax_amount: String(invData.tax_amount || invoiceTaxTotal.value.toFixed(2)),
-        total_amount: String(invData.total_amount || invoiceGrandTotal.value.toFixed(2)),
-        paid_amount: '0.00',
-        balance_due: String(invData.balance_due || invData.total_amount || invoiceGrandTotal.value.toFixed(2)),
-        status: invData.status || 'issued',
-        created_at: invData.created_at || new Date().toISOString(),
-        items: invData.items || [],
-      })
-    } else {
-      // Local fallback
-      invoices.value.unshift({
-        id: `inv-${Date.now()}`,
-        invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        customer_name: selectedCust?.name || 'Commercial Customer',
-        customer_tax_id: selectedCust?.tax_id,
-        payment_terms_days: invoiceForm.payment_terms_days,
-        due_date: new Date(Date.now() + invoiceForm.payment_terms_days * 86400000).toISOString(),
-        subtotal_amount: invoiceSubtotal.value.toFixed(2),
-        tax_amount: invoiceTaxTotal.value.toFixed(2),
-        total_amount: invoiceGrandTotal.value.toFixed(2),
-        paid_amount: '0.00',
-        balance_due: invoiceGrandTotal.value.toFixed(2),
-        status: 'issued',
-        created_at: new Date().toISOString(),
-        items: [],
-      })
+    const res = await api.post<{ invoice_number: string }>('/billing/invoices', payload)
+    if (!res.success || !res.data) {
+      formError.value = res.error?.message || 'The invoice was not saved'
+      return
     }
 
     showInvoiceDrawer.value = false
     activeTab.value = 'all'
     resetInvoiceForm()
-  } catch (err) {
-    console.error('Failed to create invoice:', err)
+    toast.success(`Invoice ${res.data.invoice_number} issued`)
+    await fetchLiveInvoices()
   } finally {
     isSubmittingInvoice.value = false
   }
@@ -1453,48 +1423,72 @@ function openPaymentModal(inv: Invoice) {
   selectedInvoice.value = inv
   paymentAmount.value = parseFloat(inv.balance_due)
   paymentRefCode.value = ''
+  formError.value = ''
   showPaymentModal.value = true
 }
 
 async function submitPayment() {
   if (!selectedInvoice.value || !paymentAmount.value) return
-  const inv = selectedInvoice.value
-  const pay = paymentAmount.value
   isSubmittingPayment.value = true
+  formError.value = ''
 
-  try {
-    const res = await api.post<any>(`/billing/invoices/${inv.id}/payments`, {
-      amount: pay,
-      payment_method: paymentMethod.value,
-      reference_code: paymentRefCode.value || undefined,
-    })
-    if (res?.success && res.data) {
-      inv.paid_amount = String(res.data.paid_amount ?? (parseFloat(inv.paid_amount) + pay).toFixed(2))
-      inv.balance_due = String(res.data.balance_due ?? Math.max(0, parseFloat(inv.total_amount) - parseFloat(inv.paid_amount)).toFixed(2))
-      inv.status = res.data.status ?? (parseFloat(inv.balance_due) <= 0 ? 'paid' : 'partially_paid')
-    } else {
-      const newPaid = parseFloat(inv.paid_amount) + pay
-      const newBalance = Math.max(0, parseFloat(inv.total_amount) - newPaid)
-      inv.paid_amount = newPaid.toFixed(2)
-      inv.balance_due = newBalance.toFixed(2)
-      inv.status = newBalance <= 0 ? 'paid' : 'partially_paid'
-    }
-  } catch (err) {
-    console.warn('Recording payment network error, updating local state:', err)
-    const newPaid = parseFloat(inv.paid_amount) + pay
-    const newBalance = Math.max(0, parseFloat(inv.total_amount) - newPaid)
-    inv.paid_amount = newPaid.toFixed(2)
-    inv.balance_due = newBalance.toFixed(2)
-    inv.status = newBalance <= 0 ? 'paid' : 'partially_paid'
-  } finally {
-    isSubmittingPayment.value = false
-    showPaymentModal.value = false
+  const res = await api.post(`/billing/invoices/${selectedInvoice.value.id}/payments`, {
+    amount: paymentAmount.value,
+    payment_method: paymentMethod.value,
+    reference_code: paymentRefCode.value || undefined,
+  })
+  isSubmittingPayment.value = false
+  if (!res.success) {
+    formError.value = res.error?.message || 'The payment was not recorded'
+    return
   }
+  showPaymentModal.value = false
+  toast.success(`Payment recorded on ${selectedInvoice.value.invoice_number}`)
+  await fetchLiveInvoices()
 }
 
-function openPdfModal(inv: Invoice) {
-  selectedInvoice.value = inv
+/** What credit notes took off the balance: the part of the total neither paid nor still due. */
+function creditApplied(inv: Invoice): number {
+  if (inv.status === 'cancelled') return 0
+  const cents = Math.round(parseFloat(inv.total_amount) * 100)
+    - Math.round(parseFloat(inv.paid_amount) * 100)
+    - Math.round(parseFloat(inv.balance_due) * 100)
+  return cents / 100
+}
+
+// The list carries no lines or payments, so the preview loads the invoice itself.
+async function openPdfModal(inv: Invoice) {
+  selectedInvoice.value = { ...inv, items: [], payments: [] }
+  detailError.value = ''
+  isLoadingDetail.value = true
   showPdfModal.value = true
+
+  const res = await api.get<Invoice>(`/billing/invoices/${inv.id}`)
+  // Ignore a late answer for an invoice that is no longer the one on screen.
+  if (selectedInvoice.value?.id !== inv.id) return
+  isLoadingDetail.value = false
+  if (!res.success || !res.data) {
+    detailError.value = res.error?.message || 'Could not load the invoice details'
+    return
+  }
+  selectedInvoice.value = { ...inv, items: res.data.items ?? [], payments: res.data.payments ?? [] }
+}
+
+async function voidInvoice() {
+  const inv = voidTarget.value
+  if (!inv) return
+  isVoiding.value = true
+  pageError.value = ''
+
+  const res = await api.post(`/billing/invoices/${inv.id}/cancel`, {})
+  isVoiding.value = false
+  voidTarget.value = null
+  if (res.success) {
+    toast.success(`Invoice ${inv.invoice_number} voided`)
+  } else {
+    pageError.value = res.error?.message || 'The invoice was not voided'
+  }
+  await fetchLiveInvoices()
 }
 
 function printInvoice() {
@@ -1507,52 +1501,29 @@ function openCreditNoteModal(inv: Invoice) {
   selectedInvoice.value = inv
   creditAmount.value = undefined
   creditReason.value = ''
+  formError.value = ''
   showCreditNoteModal.value = true
 }
 
 async function submitCreditNote() {
   if (!selectedInvoice.value || !creditAmount.value) return
-  const inv = selectedInvoice.value
-  const credit = creditAmount.value
   isSubmittingCreditNote.value = true
+  formError.value = ''
 
-  try {
-    const res = await api.post<any>(`/billing/invoices/${inv.id}/credit-notes`, {
-      reason: creditReason.value || 'Price adjustment / customer return',
-      allocate_to_invoice: allocateCreditToInvoice.value,
-      amount: credit,
-      items: [],
-    })
-    if (res?.success && res.data) {
-      if (allocateCreditToInvoice.value) {
-        const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
-        inv.balance_due = newBal.toFixed(2)
-        if (newBal <= 0) {
-          inv.status = 'paid'
-        }
-      }
-    } else {
-      if (allocateCreditToInvoice.value) {
-        const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
-        inv.balance_due = newBal.toFixed(2)
-        if (newBal <= 0) {
-          inv.status = 'paid'
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('Credit note network error, updating local state:', err)
-    if (allocateCreditToInvoice.value) {
-      const newBal = Math.max(0, parseFloat(inv.balance_due) - credit)
-      inv.balance_due = newBal.toFixed(2)
-      if (newBal <= 0) {
-        inv.status = 'paid'
-      }
-    }
-  } finally {
-    isSubmittingCreditNote.value = false
-    showCreditNoteModal.value = false
+  const res = await api.post(`/billing/invoices/${selectedInvoice.value.id}/credit-notes`, {
+    reason: creditReason.value || 'Price adjustment / customer return',
+    allocate_to_invoice: allocateCreditToInvoice.value,
+    amount: creditAmount.value,
+    items: [],
+  })
+  isSubmittingCreditNote.value = false
+  if (!res.success) {
+    formError.value = res.error?.message || 'The credit note was not issued'
+    return
   }
+  showCreditNoteModal.value = false
+  toast.success(`Credit note issued for ${selectedInvoice.value.invoice_number}`)
+  await fetchLiveInvoices()
 }
 
 const quoteSubtotal = computed(() => {
@@ -1607,7 +1578,7 @@ async function fetchLiveInvoices() {
   isLoadingInvoices.value = true
   try {
     const res = await api.get<any[]>('/billing/invoices')
-    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+    if (res?.success && Array.isArray(res.data)) {
       invoices.value = res.data.map((inv: any) => ({
         id: inv.id,
         invoice_number: inv.invoice_number,
@@ -1622,11 +1593,12 @@ async function fetchLiveInvoices() {
         balance_due: String(inv.balance_due != null ? inv.balance_due : inv.total_amount),
         status: inv.status || 'issued',
         created_at: inv.created_at || new Date().toISOString(),
-        items: Array.isArray(inv.items) ? inv.items : [],
+        items: [],
+        payments: [],
       }))
+    } else {
+      pageError.value = res.error?.message || 'Could not load invoices'
     }
-  } catch (err) {
-    console.warn('POS/Billing: using offline initial invoices:', err)
   } finally {
     isLoadingInvoices.value = false
   }
@@ -1698,6 +1670,8 @@ async function submitCreateQuotation() {
           total_amount: String(quoteData.total_amount),
           status: quoteData.status || 'draft',
         })
+      } else {
+        pageError.value = res.error?.message || 'The quotation was not saved'
       }
     } else {
       quotations.value.unshift({
@@ -1742,81 +1716,19 @@ async function convertQuoteToProforma(quoteId: string) {
 async function convertQuoteToInvoice(quoteId: string) {
   const quote = quotations.value.find((q) => q.id === quoteId)
   if (!quote) return
+  pageError.value = ''
 
-  try {
-    const res = await api.post<any>(`/billing/quotations/${quoteId}/convert`, {})
-    if (res?.success && res.data) {
-      quote.status = 'converted'
-      const invData = res.data
-      invoices.value.unshift({
-        id: invData.id,
-        invoice_number: invData.invoice_number,
-        customer_name: invData.customer_name || quote.customer_name,
-        customer_tax_id: invData.customer_tax_id,
-        payment_terms_days: invData.payment_terms_days || 30,
-        due_date: invData.due_date || new Date(Date.now() + 30 * 86400000).toISOString(),
-        subtotal_amount: String(invData.subtotal_amount || (parseFloat(quote.total_amount) / 1.1).toFixed(2)),
-        tax_amount: String(invData.tax_amount || (parseFloat(quote.total_amount) - parseFloat(quote.total_amount) / 1.1).toFixed(2)),
-        total_amount: String(invData.total_amount || quote.total_amount),
-        paid_amount: '0.00',
-        balance_due: String(invData.balance_due || invData.total_amount || quote.total_amount),
-        status: invData.status || 'issued',
-        created_at: invData.created_at || new Date().toISOString(),
-        items: invData.items || [],
-      })
-      activeTab.value = 'all'
-      return
-    }
-  } catch (e) {
-    console.warn('Failed to convert quote on billing API, attempting CRM fallback:', e)
+  let res = await api.post(`/billing/quotations/${quoteId}/convert`, {})
+  if (!res.success) {
+    res = await api.post(`/crm/quotations/${quoteId}/convert-invoice`, {})
   }
-
-  // CRM fallback or local conversion
-  try {
-    const res = await api.post<any>(`/crm/quotations/${quoteId}/convert-invoice`, {})
-    if (res?.success && res.data) {
-      quote.status = 'converted'
-      invoices.value.unshift({
-        id: res.data.invoice_id || `inv-${Date.now()}`,
-        invoice_number: res.data.invoice_number || `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        customer_name: quote.customer_name,
-        payment_terms_days: 30,
-        due_date: new Date(Date.now() + 30 * 86400000).toISOString(),
-        subtotal_amount: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
-        tax_amount: (parseFloat(quote.total_amount) - parseFloat(quote.total_amount) / 1.1).toFixed(2),
-        total_amount: quote.total_amount,
-        paid_amount: '0.00',
-        balance_due: quote.total_amount,
-        status: 'issued',
-        created_at: new Date().toISOString(),
-        items: [],
-      })
-      activeTab.value = 'all'
-      return
-    }
-  } catch (e) {
-    console.error('Failed to convert quote on CRM API', e)
+  if (!res.success) {
+    pageError.value = res.error?.message || 'The quotation was not converted'
+    return
   }
-
   quote.status = 'converted'
-  const newInv: Invoice = {
-    id: `inv-${Date.now()}`,
-    invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-    customer_name: quote.customer_name,
-    payment_terms_days: 30,
-    due_date: new Date(Date.now() + 30 * 86400000).toISOString(),
-    subtotal_amount: (parseFloat(quote.total_amount) / 1.1).toFixed(2),
-    tax_amount: (parseFloat(quote.total_amount) - parseFloat(quote.total_amount) / 1.1).toFixed(2),
-    total_amount: quote.total_amount,
-    paid_amount: '0.00',
-    balance_due: quote.total_amount,
-    status: 'issued',
-    created_at: new Date().toISOString(),
-    items: [],
-  }
-
-  invoices.value.unshift(newInv)
   activeTab.value = 'all'
+  await fetchLiveInvoices()
 }
 
 function openCreateQuotationModal() {
@@ -1826,13 +1738,12 @@ function openCreateQuotationModal() {
 }
 
 onMounted(() => {
-  loadInitialData()
   loadDependencies()
   fetchLiveInvoices()
   fetchLiveQuotations()
   const route = useRoute()
   if (route.query.action === 'new') {
-    openCreateDrawer()
+    openCreateInvoiceDrawer()
   }
 })
 </script>
