@@ -200,7 +200,14 @@ export const useAuthStore = defineStore('auth', () => {
         }
 
         return false
-      } catch {
+      } catch (err: any) {
+        // The server refusing the refresh token means the session is over: drop it, so the route
+        // guard sends the user to the login page. A network or server failure says nothing about the
+        // session (the POS must keep working offline), so the stored session is kept.
+        const status = err?.response?.status ?? err?.statusCode
+        if (status === 400 || status === 401 || status === 403) {
+          clearAuth()
+        }
         return false
       } finally {
         refreshPromise = null

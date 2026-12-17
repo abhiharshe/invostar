@@ -90,6 +90,32 @@ describe('useAuthStore', () => {
     expect(auth.user?.full_name).toBe('Test User (Refreshed)')
   })
 
+  it('ends the session when the server rejects the refresh token', async () => {
+    const auth = useAuthStore()
+    auth.setAuth(
+      { id: 'u1', organization_id: 'o1', email: 'a@b.c', full_name: 'A', is_superadmin: true, roles: [], permissions: [] },
+      { access_token: '', refresh_token: 'revoked.refresh.jwt', expires_at: '' },
+    )
+    ;(globalThis as any).$fetch = vi.fn().mockRejectedValue({ response: { status: 401 } })
+
+    expect(await auth.refreshTokens()).toBe(false)
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.user).toBeNull()
+  })
+
+  it('keeps the session when the refresh fails only because the network is down', async () => {
+    const auth = useAuthStore()
+    auth.setAuth(
+      { id: 'u1', organization_id: 'o1', email: 'a@b.c', full_name: 'A', is_superadmin: true, roles: [], permissions: [] },
+      { access_token: '', refresh_token: 'good.refresh.jwt', expires_at: '' },
+    )
+    ;(globalThis as any).$fetch = vi.fn().mockRejectedValue(new Error('fetch failed'))
+
+    expect(await auth.refreshTokens()).toBe(false)
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.user).not.toBeNull()
+  })
+
   it('hydrates user session and permissions from /auth/me', async () => {
     const auth = useAuthStore()
 
