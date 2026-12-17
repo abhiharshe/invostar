@@ -36,7 +36,7 @@ func (f *billingFixture) entryCount(t *testing.T) int {
 func (f *billingFixture) netByAccount(t *testing.T, invID string) map[string]decimal.Decimal {
 	t.Helper()
 	net := map[string]decimal.Decimal{}
-	for _, ref := range []string{"invoice", "invoice_cogs", "invoice_cancel", "invoice_cogs_cancel"} {
+	for _, ref := range []string{"invoice", "invoice_cogs", "invoice_cancel", "invoice_cogs_cancel", "invoice_edit", "invoice_cogs_edit"} {
 		for _, l := range f.journalFor(t, ref, invID) {
 			net[l.acct] = net[l.acct].Add(l.debit).Sub(l.credit)
 		}

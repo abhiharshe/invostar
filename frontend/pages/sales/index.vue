@@ -306,6 +306,19 @@
                       <i class="ri-arrow-go-back-line text-base" />
                     </button>
 
+                    <!-- Edit: only while nothing has been paid against the invoice -->
+                    <button
+                      v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
+                      v-can="'invoicing:invoice:create'"
+                      type="button"
+                      class="p-2 rounded-md text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      title="Edit Invoice"
+                      data-testid="edit-invoice"
+                      @click="openEditInvoiceDrawer(inv)"
+                    >
+                      <i class="ri-edit-line text-base" />
+                    </button>
+
                     <!-- Void: only while nothing has been paid against the invoice -->
                     <button
                       v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
@@ -674,8 +687,10 @@
     <!-- Invoice Creation Drawer -->
     <BaseDrawer
       v-model="showInvoiceDrawer"
-      title="Create Commercial Tax Invoice"
-      subtitle="Author a new B2B commercial invoice with customer, payment terms, and item lines"
+      :title="editingInvoice ? `Edit Invoice ${editingInvoice.invoice_number}` : 'Create Commercial Tax Invoice'"
+      :subtitle="editingInvoice
+        ? 'Saving reverses what this invoice booked and books the new lines in its place'
+        : 'Author a new B2B commercial invoice with customer, payment terms, and item lines'"
       size="xl"
     >
       <form class="space-y-6 p-4" @submit.prevent="submitCreateInvoice">
@@ -704,6 +719,7 @@
             </label>
             <select
               v-model="invoiceForm.branch_id"
+              :disabled="!!editingInvoice"
               class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
             >
               <option value="" disabled>Select branch...</option>
@@ -823,7 +839,7 @@
             @click="submitCreateInvoice"
           >
             <i class="ri-check-line mr-2" />
-            Issue Tax Invoice
+            {{ editingInvoice ? 'Save Changes' : 'Issue Tax Invoice' }}
           </BaseButton>
         </div>
       </template>
@@ -998,17 +1014,12 @@ import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
-  applyVariant, blankLine, lineAmounts, variantLabel,
-  type CatalogProduct, type SalesLine,
+  applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
+  type CatalogProduct, type SalesLine, type SavedInvoiceLine,
 } from '~/utils/salesLines'
 
-interface InvoiceItem {
+interface InvoiceItem extends SavedInvoiceLine {
   id: string
-  product_name: string
-  sku: string
-  quantity: string
-  uom_code: string
-  unit_price: string
   line_total: string
 }
 
@@ -1024,6 +1035,8 @@ interface InvoicePayment {
 interface Invoice {
   id: string
   invoice_number: string
+  customer_id?: string
+  notes?: string
   customer_name: string
   customer_tax_id?: string
   payment_terms_days: number
@@ -1070,6 +1083,7 @@ const showInvoiceDrawer = ref(false)
 
 const isLoadingInvoices = ref(false)
 const isSubmittingInvoice = ref(false)
+const editingInvoice = ref<Invoice | null>(null)
 const isSubmittingPayment = ref(false)
 const isSubmittingCreditNote = ref(false)
 const savingQuote = ref(false)
@@ -1183,9 +1197,20 @@ const invoiceTaxTotal = computed(() => taxOf(invoiceForm.items))
 const invoiceGrandTotal = computed(() => totalOf(invoiceForm.items))
 
 // Product picker: every product seen so far, so a chosen one keeps its label after a new search.
-const productChoices = computed(() => catalogProducts.value.flatMap(p =>
-  p.variants.map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
-))
+const productChoices = computed(() => {
+  const choices = catalogProducts.value.flatMap(p =>
+    p.variants.map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
+  )
+  // Lines of an invoice being edited keep their label even if the product is not in the loaded list.
+  const known = new Set(choices.map(c => c.value))
+  for (const line of invoiceForm.items) {
+    if (line.variant_id && !known.has(line.variant_id)) {
+      known.add(line.variant_id)
+      choices.push({ value: line.variant_id, label: line.product_name || line.sku, sublabel: line.sku })
+    }
+  }
+  return choices
+})
 
 function mergeProducts(found: CatalogProduct[]) {
   const byId = new Map(catalogProducts.value.map(p => [p.id, p]))
@@ -1225,6 +1250,7 @@ function removeInvoiceItem(idx: number) {
 }
 
 function resetInvoiceForm() {
+  editingInvoice.value = null
   invoiceForm.customer_id = customerList.value[0]?.id || ''
   invoiceForm.branch_id = branchList.value[0]?.id || ''
   invoiceForm.payment_terms_days = 30
@@ -1233,12 +1259,29 @@ function resetInvoiceForm() {
 }
 
 function openCreateInvoiceDrawer() {
+  if (editingInvoice.value) resetInvoiceForm() // a form left over from an edit must not become a new invoice
   if (!invoiceForm.customer_id && customerList.value.length > 0) {
     invoiceForm.customer_id = customerList.value[0].id
   }
   if (!invoiceForm.branch_id && branchList.value.length > 0) {
     invoiceForm.branch_id = branchList.value[0].id
   }
+  formError.value = ''
+  showInvoiceDrawer.value = true
+}
+
+async function openEditInvoiceDrawer(inv: Invoice) {
+  pageError.value = ''
+  const res = await api.get<Invoice>(`/billing/invoices/${inv.id}`)
+  if (!res.success || !res.data) {
+    pageError.value = res.error?.message || 'Could not load the invoice to edit'
+    return
+  }
+  editingInvoice.value = inv
+  invoiceForm.customer_id = inv.customer_id || customerList.value[0]?.id || ''
+  invoiceForm.payment_terms_days = inv.payment_terms_days
+  invoiceForm.notes = inv.notes || ''
+  invoiceForm.items = res.data.items.length > 0 ? res.data.items.map(lineFromSaved) : [blankLine()]
   formError.value = ''
   showInvoiceDrawer.value = true
 }
@@ -1275,7 +1318,10 @@ async function submitCreateInvoice() {
       })),
     }
 
-    const res = await api.post<{ invoice_number: string }>('/billing/invoices', payload)
+    const editing = editingInvoice.value
+    const res = editing
+      ? await api.put<{ invoice_number: string }>(`/billing/invoices/${editing.id}`, payload)
+      : await api.post<{ invoice_number: string }>('/billing/invoices', payload)
     if (!res.success || !res.data) {
       formError.value = res.error?.message || 'The invoice was not saved'
       return
@@ -1284,7 +1330,7 @@ async function submitCreateInvoice() {
     showInvoiceDrawer.value = false
     activeTab.value = 'all'
     resetInvoiceForm()
-    toast.success(`Invoice ${res.data.invoice_number} issued`)
+    toast.success(`Invoice ${res.data.invoice_number} ${editing ? 'updated' : 'issued'}`)
     await fetchLiveInvoices()
   } finally {
     isSubmittingInvoice.value = false

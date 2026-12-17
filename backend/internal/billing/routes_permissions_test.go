@@ -15,6 +15,7 @@ func TestRoutePermissions(t *testing.T) {
 			"GET /invoices":                    any(rbac.InvoicingInvoiceView),
 			"POST /invoices":                   any(rbac.InvoicingInvoiceCreate),
 			"GET /invoices/{id}":               any(rbac.InvoicingInvoiceView),
+			"PUT /invoices/{id}":               any(rbac.InvoicingInvoiceCreate),
 			"POST /invoices/{id}/payments":     any(rbac.InvoicingPaymentRecord),
 			"POST /invoices/{id}/credit-notes": any(rbac.InvoicingCreditNoteCreate),
 			"POST /invoices/{id}/cancel":       any(rbac.InvoicingInvoiceCancel),

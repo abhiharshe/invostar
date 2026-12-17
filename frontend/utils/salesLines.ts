@@ -112,3 +112,43 @@ export function lineAmounts(line: SalesLine): { tax: number; total: number } {
   const tax = percentOfCents(net, line.tax_rate_percent)
   return { tax: fromCents(tax), total: fromCents(net + tax) }
 }
+
+/** A saved invoice line as the API returns it (amounts arrive as strings). */
+export interface SavedInvoiceLine {
+  variant_id: string
+  sku: string
+  product_name: string
+  uom_id: string
+  uom_code: string
+  uom_conversion_factor: string
+  quantity: string
+  unit_price: string
+  discount_amount: string
+  tax_amount: string
+}
+
+/**
+ * Rebuilds an editable line from a saved one. The rate is not stored, so it is worked back from the
+ * saved tax; the unit list holds only the saved unit until the user picks the product again.
+ */
+export function lineFromSaved(saved: SavedInvoiceLine): SalesLine {
+  const quantity = Number(saved.quantity)
+  const unitPrice = Number(saved.unit_price)
+  const discount = Number(saved.discount_amount) || 0
+  const net = toCents(quantity * unitPrice) - toCents(discount)
+  const rate = net > 0 ? Math.round((toCents(Number(saved.tax_amount)) / net) * 10000) / 100 : DEFAULT_TAX_RATE
+  const factor = Number(saved.uom_conversion_factor) || 1
+  return {
+    variant_id: saved.variant_id,
+    sku: saved.sku,
+    product_name: saved.product_name,
+    uom_id: saved.uom_id,
+    uom_code: saved.uom_code,
+    uom_conversion_factor: factor,
+    quantity,
+    unit_price: unitPrice,
+    discount_amount: discount,
+    tax_rate_percent: rate,
+    units: [{ uom_id: saved.uom_id, code: saved.uom_code, factor, price: unitPrice }],
+  }
+}

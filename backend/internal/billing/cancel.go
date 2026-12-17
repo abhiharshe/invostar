@@ -48,10 +48,10 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 
 	var (
-		number   string
-		status   string
-		paid     decimal.Decimal
-		total    decimal.Decimal
+		number      string
+		status      string
+		paid        decimal.Decimal
+		total       decimal.Decimal
 		branchID    uuid.UUID
 		warehouseID uuid.UUID
 	)
@@ -92,11 +92,15 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, rev := range []struct{ original, reversal, label string }{
-		{"invoice", "invoice_cancel", "Void of Invoice"},
-		{"invoice_cogs", "invoice_cogs_cancel", "COGS reversal for void of Invoice"},
+	for _, rev := range []struct {
+		originals []string
+		reversal  string
+		label     string
+	}{
+		{[]string{"invoice", "invoice_edit"}, "invoice_cancel", "Void of Invoice"},
+		{[]string{"invoice_cogs", "invoice_cogs_edit"}, "invoice_cogs_cancel", "COGS reversal for void of Invoice"},
 	} {
-		if err := reverseJournalTx(ctx, tx, orgID, invID, branchID, rev.original, rev.reversal,
+		if err := reverseJournalTx(ctx, tx, orgID, invID, branchID, rev.originals, rev.reversal,
 			fmt.Sprintf("%s #%s", rev.label, number)); err != nil {
 			if errors.Is(err, accounting.ErrPeriodClosed) {
 				response.Error(w, http.StatusConflict, "PERIOD_CLOSED", "The accounting period for today is closed, so the invoice cannot be voided")
@@ -108,7 +112,7 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := restoreInvoiceStockTx(ctx, tx, orgID, warehouseID, invID); err != nil {
+	if err := restoreInvoiceStockTx(ctx, tx, orgID, warehouseID, invID, "invoice_cancel"); err != nil {
 		fail("restoring invoice stock", err)
 		return
 	}
@@ -141,27 +145,40 @@ func (h *Handler) CancelInvoice(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, map[string]any{"id": invID, "status": statusCancelled, "balance_due": decimal.Zero})
 }
 
-// reverseJournalTx posts the mirror image of the entry recorded for (refType, refID), so the
-// reversal matches what was booked even if prices or costs have changed since. A document that
-// posted nothing (for example one created by the CRM conversion) has nothing to reverse.
-func reverseJournalTx(ctx context.Context, tx pgx.Tx, orgID, refID, branchID uuid.UUID, refType, reversalType, narration string) error {
+// reverseJournalTx posts the mirror image of what the document currently has booked: the net per
+// account of every entry recorded under refTypes for refID. Reversing the net (not the original
+// alone) keeps a void correct after an edit, and matches what was booked even if prices or costs
+// have changed since. A document that posted nothing (for example one created by the CRM
+// conversion) has nothing to reverse.
+func reverseJournalTx(ctx context.Context, tx pgx.Tx, orgID, refID, branchID uuid.UUID, refTypes []string, reversalType, narration string) error {
 	rows, err := tx.Query(ctx, `
-		SELECT jl.account_id, jl.debit, jl.credit
+		SELECT jl.account_id, SUM(jl.debit) - SUM(jl.credit)
 		FROM journal_entries je
 		JOIN journal_lines jl ON jl.journal_entry_id = je.id
-		WHERE je.organization_id = $1 AND je.reference_type = $2 AND je.reference_id = $3
-	`, orgID, refType, refID)
+		WHERE je.organization_id = $1 AND je.reference_type = ANY($2) AND je.reference_id = $3
+		GROUP BY jl.account_id
+		HAVING SUM(jl.debit) <> SUM(jl.credit)
+		ORDER BY jl.account_id
+	`, orgID, refTypes, refID)
 	if err != nil {
-		return fmt.Errorf("loading %s journal: %w", refType, err)
+		return fmt.Errorf("loading %s journal: %w", refTypes[0], err)
 	}
 	lines, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (accounting.JournalLine, error) {
 		var l accounting.JournalLine
-		// Scanned swapped: the original debit becomes the credit and the other way round.
-		err := row.Scan(&l.AccountID, &l.Credit, &l.Debit)
-		return l, err
+		var net decimal.Decimal
+		if err := row.Scan(&l.AccountID, &net); err != nil {
+			return l, err
+		}
+		// A net debit is cancelled by a credit and the other way round.
+		if net.IsPositive() {
+			l.Credit = net
+		} else {
+			l.Debit = net.Neg()
+		}
+		return l, nil
 	})
 	if err != nil {
-		return fmt.Errorf("reading %s journal: %w", refType, err)
+		return fmt.Errorf("reading %s journal: %w", refTypes[0], err)
 	}
 	if len(lines) == 0 {
 		return nil

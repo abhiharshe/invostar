@@ -183,14 +183,17 @@ func issueInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, branchID, wareho
 	return cost, nil
 }
 
-// restoreInvoiceStockTx returns exactly what the invoice took out, as its ledger rows record it.
+// restoreInvoiceStockTx returns what the invoice still holds out of its warehouse: the net of its
+// ledger rows, so an invoice that was edited (sale, edit return, sale again) gives back only the
+// current quantities. reason names the new ledger rows (invoice_cancel or invoice_edit).
 // Invoices issued before stock was deducted have no rows, so nothing is added for them.
-func restoreInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, invoiceID uuid.UUID) error {
+func restoreInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, invoiceID uuid.UUID, reason string) error {
 	rows, err := tx.Query(ctx, `
 		SELECT variant_id, -SUM(quantity_change), MAX(unit_cost)
 		FROM stock_ledger_entries
-		WHERE organization_id = $1 AND reference_type = 'invoice_sale' AND reference_id = $2
+		WHERE organization_id = $1 AND reference_type IN ('invoice_sale', 'invoice_edit') AND reference_id = $2
 		GROUP BY variant_id
+		HAVING SUM(quantity_change) <> 0
 	`, orgID, invoiceID)
 	if err != nil {
 		return fmt.Errorf("loading invoice stock: %w", err)
@@ -204,7 +207,7 @@ func restoreInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, i
 		return fmt.Errorf("reading invoice stock: %w", err)
 	}
 	for _, m := range sortedMoves(moves) {
-		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, "invoice_cancel", invoiceID); err != nil {
+		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, reason, invoiceID); err != nil {
 			return err
 		}
 	}

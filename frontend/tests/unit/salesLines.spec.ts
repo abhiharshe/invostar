@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyUnit, applyVariant, blankLine, lineAmounts, type CatalogProduct } from '../../utils/salesLines'
+import { applyUnit, applyVariant, blankLine, lineAmounts, lineFromSaved, type CatalogProduct } from '../../utils/salesLines'
 
 const product: CatalogProduct = {
   id: 'p1',
@@ -36,5 +36,16 @@ describe('sales lines', () => {
   it('taxes the discounted amount and rounds to cents', () => {
     const line = { ...blankLine(), quantity: 3, unit_price: 0.35, discount_amount: 0.05 }
     expect(lineAmounts(line)).toEqual({ tax: 0.1, total: 1.1 })
+  })
+
+  it('rebuilds an editable line from a saved one, working the tax rate back', () => {
+    const line = lineFromSaved({
+      variant_id: 'v1', sku: 'COLA-1', product_name: 'Cola', uom_id: 'pcs-id', uom_code: 'PCS',
+      uom_conversion_factor: '1.0000', quantity: '3.0000', unit_price: '60.0000',
+      discount_amount: '10.00', tax_amount: '8.50',
+    })
+    expect(line).toMatchObject({ variant_id: 'v1', quantity: 3, unit_price: 60, discount_amount: 10, tax_rate_percent: 5 })
+    expect(lineAmounts(line)).toEqual({ tax: 8.5, total: 178.5 })
+    expect(line.units).toHaveLength(1)
   })
 })

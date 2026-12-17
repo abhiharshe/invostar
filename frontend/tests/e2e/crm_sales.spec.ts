@@ -167,4 +167,33 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await expect(page.locator('th', { hasText: 'Due Date' })).toBeVisible({ timeout: 5000 })
     await expect(page.locator('td', { hasText: 'INV-' }).first()).toBeVisible({ timeout: 5000 })
   })
+
+  test('8. Issue an invoice, edit its quantity, and see the new total', async ({ page }) => {
+    await login(page)
+    await page.goto('/sales')
+    await page.waitForSelector('button:has-text("Create Tax Invoice")', { timeout: 10000 })
+    await page.click('button:has-text("Create Tax Invoice")')
+    await page.waitForSelector('h3:has-text("Create Commercial Tax Invoice")', { timeout: 10000 })
+
+    const picker = page.getByTestId('line-product').first()
+    await picker.getByRole('button', { name: 'Search products...' }).click()
+    await picker.locator('input[placeholder="Search..."]').waitFor()
+    await picker.locator('button:has(span)').nth(1).click()
+    await page.click('button:has-text("Issue Tax Invoice")')
+    await expect(page.locator('h3:has-text("Create Commercial Tax Invoice")')).not.toBeVisible({ timeout: 8000 })
+
+    // Edit the newest invoice (the list is newest first): quantity 2 instead of 1
+    const row = page.locator('tbody tr', { hasText: 'INV-' }).first()
+    const numberCell = (await row.locator('td').first().innerText()).trim()
+    const before = await row.innerText()
+    await row.getByTestId('edit-invoice').click()
+    await page.waitForSelector('h3:has-text("Edit Invoice")', { timeout: 10000 })
+    await page.locator('input[type="number"][step="any"]').first().fill('2')
+    await page.click('button:has-text("Save Changes")')
+    await expect(page.locator('h3:has-text("Edit Invoice")')).not.toBeVisible({ timeout: 8000 })
+
+    const after = page.locator('tbody tr', { hasText: numberCell.split('\n')[0] }).first()
+    await expect(after).toBeVisible()
+    expect(await after.innerText()).not.toEqual(before)
+  })
 })

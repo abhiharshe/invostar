@@ -350,6 +350,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices", h.ListInvoices)
 	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/invoices", h.CreateInvoice)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}", h.GetInvoice)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Put("/invoices/{id}", h.UpdateInvoice)
 	r.With(need(rbac.InvoicingPaymentRecord)).Post("/invoices/{id}/payments", h.RecordPayment)
 	r.With(need(rbac.InvoicingInvoiceCancel)).Post("/invoices/{id}/cancel", h.CancelInvoice)
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
@@ -470,46 +471,10 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	invoiceID := uuid.New()
-	subtotal := decimal.Zero
-	discountTotal := decimal.Zero
-	taxTotal := decimal.Zero
-
-	items := make([]InvoiceItem, len(req.Items))
-	for i, it := range req.Items {
-		if !it.Quantity.IsPositive() {
-			response.Error(w, http.StatusBadRequest, "INVALID_QUANTITY", "Every line needs a positive quantity")
-			return
-		}
-		if !it.UOMConversionFactor.IsPositive() {
-			it.UOMConversionFactor = decimal.NewFromInt(1)
-		}
-		lineGross := it.UnitPrice.Mul(it.Quantity)
-		lineSubtotal := lineGross.Sub(it.DiscountAmount)
-		lineTax := lineSubtotal.Mul(it.TaxRatePercent).Div(decimal.NewFromInt(100))
-		lineTotal := lineSubtotal.Add(lineTax)
-
-		subtotal = subtotal.Add(lineSubtotal)
-		discountTotal = discountTotal.Add(it.DiscountAmount)
-		taxTotal = taxTotal.Add(lineTax)
-
-		baseQty := it.Quantity.Mul(it.UOMConversionFactor)
-
-		items[i] = InvoiceItem{
-			ID:                  uuid.New(),
-			InvoiceID:           invoiceID,
-			VariantID:           it.VariantID,
-			SKU:                 it.SKU,
-			ProductName:         it.ProductName,
-			UOMID:               it.UOMID,
-			UOMCode:             it.UOMCode,
-			UOMConversionFactor: it.UOMConversionFactor,
-			Quantity:            it.Quantity,
-			BaseQuantity:        baseQty,
-			UnitPrice:           it.UnitPrice,
-			DiscountAmount:      it.DiscountAmount,
-			TaxAmount:           lineTax,
-			LineTotal:           lineTotal,
-		}
+	items, subtotal, discountTotal, taxTotal, lineErr := buildInvoiceLines(invoiceID, req.Items)
+	if lineErr != nil {
+		writeLookupError(w, lineErr, "validating invoice lines")
+		return
 	}
 
 	totalAmount := subtotal.Add(taxTotal)
@@ -578,25 +543,10 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		for _, item := range items {
-			_, err = tx.Exec(ctx, `
-				INSERT INTO invoice_items (
-					id, invoice_id, variant_id, uom_id, uom_conversion_factor,
-					quantity, base_quantity, unit_price, discount_amount, tax_amount,
-					line_total, created_at
-				) VALUES (
-					$1, $2, $3, $4, $5,
-					$6, $7, $8, $9, $10,
-					$11, NOW()
-				)
-			`, item.ID, invoiceID, item.VariantID, item.UOMID, item.UOMConversionFactor,
-			   item.Quantity, item.BaseQuantity, item.UnitPrice, item.DiscountAmount, item.TaxAmount,
-			   item.LineTotal)
-			if err != nil {
-				slog.Error("inserting invoice line item", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the invoice line items")
-				return
-			}
+		if err := insertInvoiceItemsTx(ctx, tx, items); err != nil {
+			slog.Error("inserting invoice line items", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the invoice line items")
+			return
 		}
 
 		// Double-entry posting is part of the same transaction: if the journal cannot be
