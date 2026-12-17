@@ -1402,6 +1402,10 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			response.Error(w, http.StatusConflict, "ALREADY_CONVERTED", "This quotation has already been converted to an invoice")
 			return
 		}
+		if status == "rejected" || status == "expired" {
+			response.Error(w, http.StatusConflict, "QUOTATION_CLOSED", "A "+status+" quotation cannot be converted; reopen it first")
+			return
+		}
 
 		// Update quotation status
 		_, err = tx.Exec(ctx, `UPDATE quotations SET status = 'converted' WHERE id = $1 AND organization_id = $2`, qID, orgID)

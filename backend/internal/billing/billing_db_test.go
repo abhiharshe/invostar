@@ -392,6 +392,23 @@ func TestConvertQuotationRollsBackWhenAccountMissing(t *testing.T) {
 	}
 }
 
+func TestARejectedOrExpiredQuotationCannotBeConverted(t *testing.T) {
+	f := newBillingFixture(t)
+	for _, status := range []string{"rejected", "expired"} {
+		qID := f.quote(t)
+		if _, err := f.pool.Exec(context.Background(), `UPDATE quotations SET status=$2 WHERE id=$1`, qID, status); err != nil {
+			t.Fatal(err)
+		}
+		rr := f.call(t, http.MethodPost, "/quotations/"+qID+"/convert", nil)
+		if rr.Code != http.StatusConflict || errCode(t, rr) != "QUOTATION_CLOSED" {
+			t.Fatalf("convert a %s quotation: want 409 QUOTATION_CLOSED, got %d %s", status, rr.Code, rr.Body.String())
+		}
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM invoices WHERE organization_id=$1`, f.orgID); n != 0 {
+		t.Fatalf("an invoice was created: %d", n)
+	}
+}
+
 func TestQuotationOfAnotherTenantCannotBeConverted(t *testing.T) {
 	f := newBillingFixture(t)
 	qID := f.quote(t)

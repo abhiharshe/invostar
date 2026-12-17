@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
@@ -162,19 +163,19 @@ type CreateQuotationRequest struct {
 	CustomerID     uuid.UUID                    `json:"customer_id"`
 	ValidUntil     string                       `json:"valid_until"` // YYYY-MM-DD
 	Notes          *string                      `json:"notes,omitempty"`
-	DiscountAmount float64                      `json:"discount_amount"`
-	TaxAmount      float64                      `json:"tax_amount"`
+	DiscountAmount decimal.Decimal              `json:"discount_amount"`
+	TaxAmount      decimal.Decimal              `json:"tax_amount"`
 	Items          []CreateQuotationItemRequest `json:"items"`
 }
 
 type CreateQuotationItemRequest struct {
 	VariantID           uuid.UUID `json:"variant_id"`
 	UOMID               uuid.UUID `json:"uom_id"`
-	UOMConversionFactor float64   `json:"uom_conversion_factor"`
-	Quantity            float64   `json:"quantity"`
-	UnitPrice           float64   `json:"unit_price"`
-	DiscountAmount      float64   `json:"discount_amount"`
-	TaxAmount           float64   `json:"tax_amount"`
+	UOMConversionFactor decimal.Decimal `json:"uom_conversion_factor"`
+	Quantity            decimal.Decimal `json:"quantity"`
+	UnitPrice           decimal.Decimal `json:"unit_price"`
+	DiscountAmount      decimal.Decimal `json:"discount_amount"`
+	TaxAmount           decimal.Decimal `json:"tax_amount"`
 }
 
 type ProformaInvoice struct {
@@ -667,27 +668,34 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 		req.ValidUntil = time.Now().AddDate(0, 1, 0).Format("2006-01-02")
 	}
 
-	// Calculate totals from line items
-	var subtotal float64
-	for _, it := range req.Items {
-		lineTotal := (it.Quantity * it.UnitPrice) - it.DiscountAmount + it.TaxAmount
-		subtotal += (it.Quantity * it.UnitPrice)
-		_ = lineTotal
-	}
-	grandTotal := subtotal - req.DiscountAmount + req.TaxAmount
-
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to begin transaction")
+	if _, err := time.Parse("2006-01-02", req.ValidUntil); err != nil {
+		response.Error(w, http.StatusBadRequest, "VALIDATION_ERROR", "Valid until must be a date (YYYY-MM-DD)")
 		return
 	}
-	defer tx.Rollback(r.Context())
+	totals, err := totalsFor(&req)
+	if err != nil {
+		writeQuoteError(w, err, "validating quotation")
+		return
+	}
+
+	ctx := r.Context()
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		writeQuoteError(w, err, "starting quotation", "organization_id", orgID)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if err := checkQuotationParties(ctx, tx, orgID, req.CustomerID, req.BranchID); err != nil {
+		writeQuoteError(w, err, "checking quotation customer and branch", "organization_id", orgID)
+		return
+	}
 
 	// Generate Quotation Number QT-YYYYMMDD-XXXX
 	quotationNumber := fmt.Sprintf("QT-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
 
 	var q Quotation
-	err = tx.QueryRow(r.Context(), `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO quotations (
 			organization_id, branch_id, quotation_number, customer_id, valid_until,
 			subtotal_amount, discount_amount, tax_amount, total_amount, status, notes
@@ -695,50 +703,22 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 		RETURNING id, organization_id, branch_id, quotation_number, customer_id, valid_until::text,
 		          subtotal_amount, discount_amount, tax_amount, total_amount, status, notes, created_at
 	`, orgID, req.BranchID, quotationNumber, req.CustomerID, req.ValidUntil,
-		subtotal, req.DiscountAmount, req.TaxAmount, grandTotal, req.Notes,
+		totals.Subtotal, totals.Discount, totals.Tax, totals.Total, req.Notes,
 	).Scan(
 		&q.ID, &q.OrganizationID, &q.BranchID, &q.QuotationNumber, &q.CustomerID, &q.ValidUntil,
 		&q.SubtotalAmount, &q.DiscountAmount, &q.TaxAmount, &q.TotalAmount, &q.Status, &q.Notes, &q.CreatedAt,
 	)
-
 	if err != nil {
-		slog.Error("Failed to insert quotation header", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create quotation")
+		writeQuoteError(w, err, "inserting quotation", "organization_id", orgID)
 		return
 	}
 
-	// Insert items
-	q.Items = make([]QuotationItem, 0, len(req.Items))
-	for _, it := range req.Items {
-		lineTotal := (it.Quantity * it.UnitPrice) - it.DiscountAmount + it.TaxAmount
-		convFactor := it.UOMConversionFactor
-		if convFactor <= 0 {
-			convFactor = 1.0
-		}
-
-		var qi QuotationItem
-		err = tx.QueryRow(r.Context(), `
-			INSERT INTO quotation_items (
-				quotation_id, variant_id, uom_id, uom_conversion_factor,
-				quantity, unit_price, discount_amount, tax_amount, line_total
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-			RETURNING id, quotation_id, variant_id, uom_id, uom_conversion_factor,
-			          quantity, unit_price, discount_amount, tax_amount, line_total
-		`, q.ID, it.VariantID, it.UOMID, convFactor,
-			it.Quantity, it.UnitPrice, it.DiscountAmount, it.TaxAmount, lineTotal,
-		).Scan(
-			&qi.ID, &qi.QuotationID, &qi.VariantID, &qi.UOMID, &qi.UOMConversionFactor,
-			&qi.Quantity, &qi.UnitPrice, &qi.DiscountAmount, &qi.TaxAmount, &qi.LineTotal,
-		)
-		if err != nil {
-			slog.Error("Failed to insert quotation line item", "error", err)
-			continue
-		}
-		q.Items = append(q.Items, qi)
+	if q.Items, err = insertQuotationItemsTx(ctx, tx, orgID, q.ID, req.Items); err != nil {
+		writeQuoteError(w, err, "saving quotation lines", "quotation_id", q.ID, "organization_id", orgID)
+		return
 	}
-
-	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit quotation")
+	if err := tx.Commit(ctx); err != nil {
+		writeQuoteError(w, err, "committing quotation", "quotation_id", q.ID, "organization_id", orgID)
 		return
 	}
 
@@ -811,129 +791,6 @@ func (h *Handler) GetQuotation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusOK, q)
-}
-
-func (h *Handler) UpdateQuotation(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	quotationIDStr := chi.URLParam(r, "id")
-	qid, err := uuid.Parse(quotationIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid quotation ID")
-		return
-	}
-
-	var req CreateQuotationRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_BODY", "Malformed request payload")
-		return
-	}
-
-	var subtotal float64
-	for _, it := range req.Items {
-		subtotal += (it.Quantity * it.UnitPrice)
-	}
-	grandTotal := subtotal - req.DiscountAmount + req.TaxAmount
-
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to start transaction")
-		return
-	}
-	defer tx.Rollback(r.Context())
-
-	res, err := tx.Exec(r.Context(), `
-		UPDATE quotations
-		SET valid_until = $3::date,
-		    subtotal_amount = $4,
-		    discount_amount = $5,
-		    tax_amount = $6,
-		    total_amount = $7,
-		    notes = $8
-		WHERE organization_id = $1 AND id = $2 AND status = 'draft'
-	`, orgID, qid, req.ValidUntil, subtotal, req.DiscountAmount, req.TaxAmount, grandTotal, req.Notes)
-
-	if err != nil {
-		slog.Error("Failed to update quotation header", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update quotation")
-		return
-	}
-	if res.RowsAffected() == 0 {
-		response.Error(w, http.StatusBadRequest, "NOT_EDITABLE", "Quotation is either not found or not in draft status")
-		return
-	}
-
-	// Delete and recreate line items
-	_, _ = tx.Exec(r.Context(), "DELETE FROM quotation_items WHERE quotation_id = $1", qid)
-	for _, it := range req.Items {
-		lineTotal := (it.Quantity * it.UnitPrice) - it.DiscountAmount + it.TaxAmount
-		convFactor := it.UOMConversionFactor
-		if convFactor <= 0 {
-			convFactor = 1.0
-		}
-		_, _ = tx.Exec(r.Context(), `
-			INSERT INTO quotation_items (
-				quotation_id, variant_id, uom_id, uom_conversion_factor,
-				quantity, unit_price, discount_amount, tax_amount, line_total
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		`, qid, it.VariantID, it.UOMID, convFactor,
-			it.Quantity, it.UnitPrice, it.DiscountAmount, it.TaxAmount, lineTotal)
-	}
-
-	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit update")
-		return
-	}
-
-	response.JSON(w, http.StatusOK, map[string]string{"message": "Quotation updated successfully"})
-}
-
-func (h *Handler) UpdateQuotationStatus(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	quotationIDStr := chi.URLParam(r, "id")
-	qid, err := uuid.Parse(quotationIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid quotation ID")
-		return
-	}
-
-	var req struct {
-		Status string `json:"status"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_BODY", "Malformed payload")
-		return
-	}
-
-	validStatuses := map[string]bool{"draft": true, "sent": true, "accepted": true, "rejected": true, "converted": true}
-	if !validStatuses[req.Status] {
-		response.Error(w, http.StatusBadRequest, "INVALID_STATUS", "Invalid quotation status")
-		return
-	}
-
-	res, err := h.db.Exec(r.Context(), `
-		UPDATE quotations SET status = $3
-		WHERE organization_id = $1 AND id = $2
-	`, orgID, qid, req.Status)
-
-	if err != nil {
-		slog.Error("Failed to update quotation status", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update quotation status")
-		return
-	}
-	if res.RowsAffected() == 0 {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Quotation not found")
-		return
-	}
-
-	response.JSON(w, http.StatusOK, map[string]string{"message": "Status updated successfully", "status": req.Status})
 }
 
 func (h *Handler) ConvertQuotationToProforma(w http.ResponseWriter, r *http.Request) {
