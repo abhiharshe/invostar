@@ -186,8 +186,12 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     const row = page.locator('tbody tr', { hasText: 'INV-' }).first()
     const numberCell = (await row.locator('td').first().innerText()).trim()
     const before = await row.innerText()
+    const rowCustomer = (await row.locator('td').nth(1).innerText()).split('\n')[0].trim()
     await row.getByTestId('edit-invoice').click()
     await page.waitForSelector('h3:has-text("Edit Invoice")', { timeout: 10000 })
+    // The edit form must open on the invoice's own customer, not the first one in the list
+    const editCustomer = await page.locator('form select').first().evaluate((el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? '')
+    expect(editCustomer).toContain(rowCustomer)
     await page.locator('input[type="number"][step="any"]').first().fill('2')
     await page.click('button:has-text("Save Changes")')
     await expect(page.locator('h3:has-text("Edit Invoice")')).not.toBeVisible({ timeout: 8000 })
@@ -195,5 +199,25 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     const after = page.locator('tbody tr', { hasText: numberCell.split('\n')[0] }).first()
     await expect(after).toBeVisible()
     expect(await after.innerText()).not.toEqual(before)
+  })
+
+  test('9. Allocate one receipt across a customer\'s open invoices', async ({ page }) => {
+    await login(page)
+    await page.goto('/sales')
+    await page.waitForSelector('[data-testid="allocate-payment"]', { timeout: 10000 })
+    // Pay for whoever the newest invoice belongs to
+    const customerName = (await page.locator('tbody tr', { hasText: 'INV-' }).first().locator('td').nth(1).innerText()).split('\n')[0].trim()
+    await page.getByTestId('allocate-payment').click()
+    await page.waitForSelector('h3:has-text("Allocate Customer Payment")', { timeout: 10000 })
+
+    await page.getByTestId('alloc-customer').selectOption({ label: customerName })
+    await expect(page.getByTestId('alloc-amount').first()).toBeVisible()
+    await page.getByTestId('alloc-receipt').fill('50')
+    await page.click('button:has-text("Fill oldest first")')
+    await expect(page.getByText('Not yet allocated:')).toBeVisible()
+    await page.click('button:has-text("Record Payment")')
+
+    await expect(page.locator('h3:has-text("Allocate Customer Payment")')).not.toBeVisible({ timeout: 8000 })
+    await expect(page.getByText('Payment of $50.00 recorded')).toBeVisible({ timeout: 5000 })
   })
 })

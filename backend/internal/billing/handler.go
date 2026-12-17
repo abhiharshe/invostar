@@ -354,6 +354,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingPaymentRecord)).Post("/invoices/{id}/payments", h.RecordPayment)
 	r.With(need(rbac.InvoicingInvoiceCancel)).Post("/invoices/{id}/cancel", h.CancelInvoice)
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
+	r.With(need(rbac.InvoicingPaymentRecord)).Post("/payments/allocate", h.AllocatePayment)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}/pdf-data", h.GetInvoicePdfData)
 
 	r.With(need(rbac.InvoicingQuoteView)).Get("/quotations", h.ListQuotations)
@@ -781,103 +782,12 @@ func (h *Handler) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback(ctx)
 
-		var (
-			totalAmount decimal.Decimal
-			paidAmount  decimal.Decimal
-			balanceDue  decimal.Decimal
-			status      string
-		)
-		err = tx.QueryRow(ctx, `
-			SELECT total_amount, paid_amount, balance_due, status
-			FROM invoices
-			WHERE id = $1 AND organization_id = $2
-			FOR UPDATE
-		`, invID, orgID).Scan(&totalAmount, &paidAmount, &balanceDue, &status)
+		res, err := recordInvoicePaymentTx(ctx, tx, orgID, invID, req)
 		if err != nil {
-			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
+			writeLookupError(w, err, "recording payment", "invoice_id", invID, "organization_id", orgID)
 			return
 		}
-
-		if status == statusCancelled {
-			response.Error(w, http.StatusConflict, "INVOICE_CANCELLED", "This invoice is void and cannot take payments")
-			return
-		}
-
-		if status == "paid" || balanceDue.LessThanOrEqual(decimal.Zero) {
-			response.Error(w, http.StatusBadRequest, "ALREADY_PAID", "Invoice is already fully settled")
-			return
-		}
-
-		if req.Amount.GreaterThan(balanceDue) {
-			response.Error(w, http.StatusBadRequest, "EXCEEDS_BALANCE", fmt.Sprintf("Payment amount %s exceeds balance due %s", req.Amount, balanceDue))
-			return
-		}
-
-		newPaid := paidAmount.Add(req.Amount)
-		newBalance := totalAmount.Sub(newPaid)
-		newStatus := "partially_paid"
-		if newBalance.LessThanOrEqual(decimal.Zero) {
-			newStatus = "paid"
-			newBalance = decimal.Zero
-		}
-
-		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqInvoicePayment)
-		if err != nil {
-			slog.Error("numbering payment", "error", err, "invoice_id", invID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to number the payment")
-			return
-		}
-		paymentNumber := fmt.Sprintf("PAY-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
-
-		paymentID := uuid.New()
-		payment := InvoicePayment{
-			ID:             paymentID,
-			OrganizationID: orgID,
-			InvoiceID:      invID,
-			PaymentNumber:  paymentNumber,
-			PaymentDate:    time.Now().UTC(),
-			Amount:         req.Amount,
-			PaymentMethod:  req.PaymentMethod,
-			ReferenceCode:  req.ReferenceCode,
-			Notes:          req.Notes,
-			CreatedAt:      time.Now().UTC(),
-		}
-
-		_, err = tx.Exec(ctx, `
-			INSERT INTO invoice_payments (
-				id, organization_id, invoice_id, payment_number, payment_date,
-				amount, payment_method, reference_code, notes, created_at
-			) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, $6, $7, $8, NOW())
-		`, payment.ID, orgID, invID, paymentNumber, req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes)
-		if err != nil {
-			slog.Error("inserting payment", "error", err, "invoice_id", invID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to record the payment")
-			return
-		}
-
-		_, err = tx.Exec(ctx, `
-			UPDATE invoices
-			SET paid_amount = $1, balance_due = $2, status = $3
-			WHERE id = $4
-		`, newPaid, newBalance, newStatus, invID)
-		if err != nil {
-			slog.Error("updating invoice balance after payment", "error", err, "invoice_id", invID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update invoice balance")
-			return
-		}
-
-		// Dr cash/bank, Cr accounts receivable, in the same transaction as the payment row.
-		settleAcct := accounting.AcctCash
-		if req.PaymentMethod == "bank_transfer" || req.PaymentMethod == "cheque" {
-			settleAcct = accounting.AcctBank
-		}
-		if _, err := ledger.PostSettlementTx(ctx, tx, orgID, "payment", payment.ID,
-			fmt.Sprintf("Customer Payment #%s for Invoice", paymentNumber), nil,
-			settleAcct, accounting.AcctReceivable, req.Amount); err != nil {
-			slog.Error("posting payment journal entry", "error", err, "payment_id", payment.ID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the payment to the ledger; the payment was not saved")
-			return
-		}
+		payment, newPaid, newBalance, newStatus := res.payment, res.paid, res.balance, res.status
 
 		if err := tx.Commit(ctx); err != nil {
 			response.Error(w, http.StatusInternalServerError, "COMMIT_ERROR", "Failed to commit payment")

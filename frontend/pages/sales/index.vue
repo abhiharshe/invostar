@@ -20,6 +20,16 @@
           New Quotation
         </BaseButton>
         <BaseButton
+          v-can="'invoicing:payment:record'"
+          variant="secondary"
+          size="sm"
+          data-testid="allocate-payment"
+          @click="showAllocateDrawer = true"
+        >
+          <i class="ri-money-dollar-circle-line mr-2" />
+          Allocate Payment
+        </BaseButton>
+        <BaseButton
           variant="primary"
           size="sm"
           @click="openCreateInvoiceDrawer"
@@ -684,6 +694,13 @@
       @confirm="voidInvoice"
     />
 
+    <AllocatePaymentDrawer
+      v-model="showAllocateDrawer"
+      :invoices="invoices"
+      :customers="customerList"
+      @saved="fetchLiveInvoices"
+    />
+
     <!-- Invoice Creation Drawer -->
     <BaseDrawer
       v-model="showInvoiceDrawer"
@@ -1012,6 +1029,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
+import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
   applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
@@ -1084,6 +1102,7 @@ const showInvoiceDrawer = ref(false)
 const isLoadingInvoices = ref(false)
 const isSubmittingInvoice = ref(false)
 const editingInvoice = ref<Invoice | null>(null)
+const showAllocateDrawer = ref(false)
 const isSubmittingPayment = ref(false)
 const isSubmittingCreditNote = ref(false)
 const savingQuote = ref(false)
@@ -1278,7 +1297,7 @@ async function openEditInvoiceDrawer(inv: Invoice) {
     return
   }
   editingInvoice.value = inv
-  invoiceForm.customer_id = inv.customer_id || customerList.value[0]?.id || ''
+  invoiceForm.customer_id = inv.customer_id || ''
   invoiceForm.payment_terms_days = inv.payment_terms_days
   invoiceForm.notes = inv.notes || ''
   invoiceForm.items = res.data.items.length > 0 ? res.data.items.map(lineFromSaved) : [blankLine()]
@@ -1503,6 +1522,8 @@ async function fetchLiveInvoices() {
       invoices.value = res.data.map((inv: any) => ({
         id: inv.id,
         invoice_number: inv.invoice_number,
+        customer_id: inv.customer_id,
+        notes: inv.notes,
         customer_name: inv.customer_name || 'Commercial Customer',
         customer_tax_id: inv.customer_tax_id,
         payment_terms_days: inv.payment_terms_days || 30,
