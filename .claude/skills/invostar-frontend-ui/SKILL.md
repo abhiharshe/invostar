@@ -59,7 +59,7 @@ Reuse `components/common/` atoms: `BaseButton BaseInput BaseSelect BaseTextarea 
 6. **Permissions:** gate buttons with `v-can` / `usePermissions().can('domain:resource:action')`, using exactly the strings in the backend seed. Hiding is UX only; the server must also enforce (`invostar-rbac`).
 7. **TypeScript:** `<script setup lang="ts">`, interfaces for every DTO, no `any` (`useApi` still exports `ApiResponse<T = any>`; always pass `T`). Money/quantity values arrive as strings or decimals: never do arithmetic with JS `Number` on stored amounts; use integer minor units or a decimal helper, and display-format only at the edge.
 8. **Hotkeys:** `useKeybindings()`; show `<kbd>` hints. POS hotkeys per `invostar-pos-barcode`.
-9. **Layout:** use `layouts/default.vue` (AppSidebar). Do not add secondary per-section sidebars (`inventory.vue`, `settings.vue` are being removed).
+9. **Layout:** use `layouts/default.vue` (AppSidebar) for the app. The one deliberate exception is System Settings: every `pages/settings/*` page uses `layouts/settings.vue`, which replaces the app sidebar with `components/layout/SettingsSidebar.vue` (its own grouped, permission-filtered menu plus a "Back to app" link); the app sidebar has a single System Settings link. Do not add other per-section sidebars (`inventory.vue` is still being removed).
 
 ## 7. Self-check before finishing a UI change
 

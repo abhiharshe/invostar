@@ -619,7 +619,7 @@
 import { ref, computed, onMounted } from 'vue'
 
 definePageMeta({
-  layout: 'default',
+  layout: 'settings',
 })
 
 const api = useApi()

@@ -212,7 +212,7 @@ import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 
 definePageMeta({
-  layout: 'default',
+  layout: 'settings',
 })
 
 const api = useApi()

@@ -113,7 +113,7 @@ import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 
 definePageMeta({
-  layout: 'default',
+  layout: 'settings',
 })
 
 const api = useApi()

@@ -237,7 +237,7 @@ import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
-  layout: 'default',
+  layout: 'settings',
 })
 
 const api = useApi()

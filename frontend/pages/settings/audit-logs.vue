@@ -83,7 +83,7 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 
 definePageMeta({
-  layout: 'default',
+  layout: 'settings',
 })
 
 const api = useApi()
