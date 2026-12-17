@@ -2,7 +2,9 @@ package reports
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
@@ -51,6 +54,13 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 	}
 	h.seedMockAnalytics()
 	return h
+}
+
+// reportDBError logs a failed report query and answers with a safe 500. Reports must not hide a
+// failure behind empty or demo numbers.
+func reportDBError(w http.ResponseWriter, what string, err error, orgID uuid.UUID) {
+	slog.Error(what, "error", err, "organization_id", orgID)
+	response.Error(w, http.StatusInternalServerError, "DB_ERROR", "The report could not be produced")
 }
 
 func getOrganizationID(r *http.Request) uuid.UUID {
@@ -998,7 +1008,7 @@ func (h *Handler) GetARAging(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
 		rows, err := h.db.Query(ctx, `
-			SELECT 
+			SELECT
 				c.id,
 				c.name,
 				COALESCE(c.credit_limit, 0),
@@ -1010,34 +1020,35 @@ func (h *Handler) GetARAging(w http.ResponseWriter, r *http.Request) {
 				COALESCE(SUM(inv.balance_due), 0) AS total_outstanding
 			FROM customers c
 			JOIN invoices inv ON inv.customer_id = c.id
-			WHERE inv.organization_id = $1 AND inv.status IN ('issued', 'partially_paid', 'overdue') AND inv.balance_due > 0
+			WHERE inv.organization_id = $1 AND c.organization_id = $1
+			  AND inv.status IN ('issued', 'partially_paid', 'overdue') AND inv.balance_due > 0
 			GROUP BY c.id, c.name, c.credit_limit
-			ORDER BY total_outstanding DESC
+			ORDER BY total_outstanding DESC, c.name
 		`, orgID)
-		if err == nil {
-			var list []CustomerAgingRow
-			for rows.Next() {
-				var cust CustomerAgingRow
-				var oldest time.Time
-				var cur, b31, b61, b90, tot decimal.Decimal
-				if scanErr := rows.Scan(&cust.CustomerID, &cust.CustomerName, &cust.CreditLimit, &oldest, &cur, &b31, &b61, &b90, &tot); scanErr == nil {
-					cust.OldestInvoiceDate = &oldest
-					cust.Buckets = AgingBuckets{
-						Current:          cur,
-						Days31to60:       b31,
-						Days61to90:       b61,
-						Days90Plus:       b90,
-						TotalOutstanding: tot,
-					}
-					list = append(list, cust)
-				}
-			}
-			rows.Close()
-			if len(list) > 0 {
-				response.JSON(w, http.StatusOK, list)
+		if err != nil {
+			reportDBError(w, "querying AR aging", err, orgID)
+			return
+		}
+		defer rows.Close()
+		list := []CustomerAgingRow{}
+		for rows.Next() {
+			var cust CustomerAgingRow
+			var oldest time.Time
+			var cur, b31, b61, b90, tot decimal.Decimal
+			if err := rows.Scan(&cust.CustomerID, &cust.CustomerName, &cust.CreditLimit, &oldest, &cur, &b31, &b61, &b90, &tot); err != nil {
+				reportDBError(w, "reading AR aging", err, orgID)
 				return
 			}
+			cust.OldestInvoiceDate = &oldest
+			cust.Buckets = AgingBuckets{Current: cur, Days31to60: b31, Days61to90: b61, Days90Plus: b90, TotalOutstanding: tot}
+			list = append(list, cust)
 		}
+		if err := rows.Err(); err != nil {
+			reportDBError(w, "reading AR aging", err, orgID)
+			return
+		}
+		response.JSON(w, http.StatusOK, list)
+		return
 	}
 
 	h.mockMu.RLock()
@@ -1051,24 +1062,37 @@ func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
-		custIDStr := r.URL.Query().Get("customer_id")
 
 		var custID uuid.UUID
 		var custName string
-		var err error
-
-		if custIDStr != "" {
-			custID, err = uuid.Parse(custIDStr)
-		}
-		if err != nil || custID == uuid.Nil {
-			// Find first customer
-			_ = h.db.QueryRow(ctx, `SELECT id, name FROM customers WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&custID, &custName)
+		if raw := r.URL.Query().Get("customer_id"); raw != "" {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid customer ID format")
+				return
+			}
+			err = h.db.QueryRow(ctx, `SELECT id, name FROM customers WHERE id = $1 AND organization_id = $2`, id, orgID).Scan(&custID, &custName)
+			if errors.Is(err, pgx.ErrNoRows) {
+				response.Error(w, http.StatusNotFound, "NOT_FOUND", "Customer not found")
+				return
+			}
+			if err != nil {
+				reportDBError(w, "loading statement customer", err, orgID)
+				return
+			}
 		} else {
-			_ = h.db.QueryRow(ctx, `SELECT name FROM customers WHERE id = $1 AND organization_id = $2`, custID, orgID).Scan(&custName)
+			// No customer chosen: the organization's oldest one, or an empty statement if it has none.
+			err := h.db.QueryRow(ctx, `SELECT id, name FROM customers WHERE organization_id = $1 ORDER BY created_at, id LIMIT 1`, orgID).Scan(&custID, &custName)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				reportDBError(w, "loading statement customer", err, orgID)
+				return
+			}
 		}
 
+		txs := []map[string]interface{}{}
+		running := decimal.Zero
 		if custID != uuid.Nil {
-			rows, qErr := h.db.Query(ctx, `
+			rows, err := h.db.Query(ctx, `
 				SELECT created_at, 'INVOICE', invoice_number, total_amount, 0::numeric
 				FROM invoices
 				WHERE organization_id = $1 AND customer_id = $2 AND status != 'cancelled'
@@ -1076,43 +1100,44 @@ func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
 				SELECT ip.payment_date::timestamptz, 'PAYMENT', ip.payment_number, 0::numeric, ip.amount
 				FROM invoice_payments ip
 				JOIN invoices inv ON inv.id = ip.invoice_id
-				WHERE inv.organization_id = $1 AND inv.customer_id = $2
+				WHERE inv.organization_id = $1 AND inv.customer_id = $2 AND inv.status != 'cancelled'
 				ORDER BY 1 ASC
 			`, orgID, custID)
-			if qErr == nil {
-				running := decimal.Zero
-				var txs []map[string]interface{}
-				for rows.Next() {
-					var date time.Time
-					var txType, ref string
-					var debit, credit decimal.Decimal
-					if sErr := rows.Scan(&date, &txType, &ref, &debit, &credit); sErr == nil {
-						running = running.Add(debit).Sub(credit)
-						fDeb, _ := debit.Float64()
-						fCred, _ := credit.Float64()
-						fRun, _ := running.Float64()
-						txs = append(txs, map[string]interface{}{
-							"date":    date.Format("2006-01-02"),
-							"type":    txType,
-							"ref":     ref,
-							"debit":   fDeb,
-							"credit":  fCred,
-							"balance": fRun,
-						})
-					}
+			if err != nil {
+				reportDBError(w, "querying customer statement", err, orgID)
+				return
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var date time.Time
+				var txType, ref string
+				var debit, credit decimal.Decimal
+				if err := rows.Scan(&date, &txType, &ref, &debit, &credit); err != nil {
+					reportDBError(w, "reading customer statement", err, orgID)
+					return
 				}
-				rows.Close()
-				fClose, _ := running.Float64()
-				statement := map[string]interface{}{
-					"customer_name":   custName,
-					"opening_balance": 0.00,
-					"transactions":    txs,
-					"closing_balance": fClose,
-				}
-				response.JSON(w, http.StatusOK, statement)
+				running = running.Add(debit).Sub(credit)
+				fDeb, _ := debit.Float64()
+				fCred, _ := credit.Float64()
+				fRun, _ := running.Float64()
+				txs = append(txs, map[string]interface{}{
+					"date": date.Format("2006-01-02"), "type": txType, "ref": ref,
+					"debit": fDeb, "credit": fCred, "balance": fRun,
+				})
+			}
+			if err := rows.Err(); err != nil {
+				reportDBError(w, "reading customer statement", err, orgID)
 				return
 			}
 		}
+		fClose, _ := running.Float64()
+		response.JSON(w, http.StatusOK, map[string]interface{}{
+			"customer_name":   custName,
+			"opening_balance": 0.00,
+			"transactions":    txs,
+			"closing_balance": fClose,
+		})
+		return
 	}
 
 	statement := map[string]interface{}{
@@ -1440,30 +1465,28 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
-		var outPosTax, outInvTax decimal.Decimal
-		_ = h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM pos_orders WHERE organization_id = $1 AND status = 'completed'`, orgID).Scan(&outPosTax)
-		_ = h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax)
-
-		var inTax decimal.Decimal
-		_ = h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(poi.tax_amount), 0)
-			FROM purchase_order_items poi
-			JOIN purchase_orders po ON po.id = poi.purchase_order_id
-			WHERE po.organization_id = $1
-		`, orgID).Scan(&inTax)
-
-		if outPosTax.GreaterThan(decimal.Zero) || outInvTax.GreaterThan(decimal.Zero) || inTax.GreaterThan(decimal.Zero) {
-			taxReport := h.service.CalculateNetTaxLiability(
-				"Current Fiscal Period",
-				outPosTax,
-				outInvTax,
-				decimal.Zero,
-				inTax,
-				decimal.Zero,
-			)
-			response.JSON(w, http.StatusOK, taxReport)
+		var outPosTax, outInvTax, inTax decimal.Decimal
+		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM pos_orders WHERE organization_id = $1 AND status = 'completed'`, orgID).Scan(&outPosTax); err != nil {
+			reportDBError(w, "summing POS tax", err, orgID)
 			return
 		}
+		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax); err != nil {
+			reportDBError(w, "summing invoice tax", err, orgID)
+			return
+		}
+		// Input tax: tax on purchase orders that are approved or received (not drafts or cancelled).
+		if err := h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(tax_amount), 0)
+			FROM purchase_orders
+			WHERE organization_id = $1 AND status IN ('approved', 'partially_received', 'received')
+		`, orgID).Scan(&inTax); err != nil {
+			reportDBError(w, "summing input tax", err, orgID)
+			return
+		}
+
+		response.JSON(w, http.StatusOK, h.service.CalculateNetTaxLiability(
+			"Current Fiscal Period", outPosTax, outInvTax, decimal.Zero, inTax, decimal.Zero))
+		return
 	}
 
 	h.mockMu.RLock()
@@ -1478,23 +1501,26 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
-		var rev decimal.Decimal
-		_ = h.db.QueryRow(ctx, `
+		var rev, cogs decimal.Decimal
+		if err := h.db.QueryRow(ctx, `
 			SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
 			WHERE a.organization_id = $1 AND a.account_type = 'revenue'
-		`, orgID).Scan(&rev)
-
-		var cogs decimal.Decimal
-		_ = h.db.QueryRow(ctx, `
+		`, orgID).Scan(&rev); err != nil {
+			reportDBError(w, "summing revenue", err, orgID)
+			return
+		}
+		if err := h.db.QueryRow(ctx, `
 			SELECT COALESCE(SUM(jl.debit - jl.credit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
 			WHERE a.organization_id = $1 AND a.account_number LIKE '5%'
-		`, orgID).Scan(&cogs)
+		`, orgID).Scan(&cogs); err != nil {
+			reportDBError(w, "summing COGS", err, orgID)
+			return
+		}
 
-		var opexTotal decimal.Decimal
 		opexMap := make(map[string]decimal.Decimal)
 		rows, err := h.db.Query(ctx, `
 			SELECT a.name, COALESCE(SUM(jl.debit - jl.credit), 0)
@@ -1503,33 +1529,28 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			WHERE a.organization_id = $1 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
 			GROUP BY a.name
 		`, orgID)
-		if err == nil {
-			for rows.Next() {
-				var name string
-				var amt decimal.Decimal
-				if scanErr := rows.Scan(&name, &amt); scanErr == nil {
-					opexMap[name] = amt
-					opexTotal = opexTotal.Add(amt)
-				}
-			}
-			rows.Close()
-		}
-
-		if rev.GreaterThan(decimal.Zero) || cogs.GreaterThan(decimal.Zero) || opexTotal.GreaterThan(decimal.Zero) {
-			pnl := h.service.CalculateProfitAndLoss(
-				"Current Fiscal Year",
-				rev,
-				decimal.Zero,
-				decimal.Zero,
-				cogs,
-				decimal.Zero,
-				decimal.Zero,
-				opexMap,
-				decimal.Zero,
-			)
-			response.JSON(w, http.StatusOK, pnl)
+		if err != nil {
+			reportDBError(w, "summing operating expenses", err, orgID)
 			return
 		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var amt decimal.Decimal
+			if err := rows.Scan(&name, &amt); err != nil {
+				reportDBError(w, "reading operating expenses", err, orgID)
+				return
+			}
+			opexMap[name] = amt
+		}
+		if err := rows.Err(); err != nil {
+			reportDBError(w, "reading operating expenses", err, orgID)
+			return
+		}
+
+		response.JSON(w, http.StatusOK, h.service.CalculateProfitAndLoss(
+			"Current Fiscal Year", rev, decimal.Zero, decimal.Zero, cogs, decimal.Zero, decimal.Zero, opexMap, decimal.Zero))
+		return
 	}
 
 	h.mockMu.RLock()
@@ -1551,7 +1572,7 @@ func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, `
 			SELECT a.account_number, a.name, a.account_type,
-			       COALESCE(SUM(CASE 
+			       COALESCE(SUM(CASE
 			           WHEN a.account_type IN ('asset', 'expense') THEN (jl.debit - jl.credit)
 			           ELSE (jl.credit - jl.debit)
 			       END), 0) AS balance
@@ -1560,51 +1581,48 @@ func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
 			WHERE a.organization_id = $1
 			GROUP BY a.id, a.account_number, a.name, a.account_type
 		`, orgID)
-		if err == nil {
-			var totalAsset, totalLiab decimal.Decimal
-			for rows.Next() {
-				var num, name string
-				var accType string
-				var bal decimal.Decimal
-				if scanErr := rows.Scan(&num, &name, &accType, &bal); scanErr == nil {
-					lbl := fmt.Sprintf("%s - %s", num, name)
-					switch accType {
-					case "asset":
-						totalAsset = totalAsset.Add(bal)
-						if num < "1500" {
-							curAssets[lbl] = bal
-						} else {
-							nonCurAssets[lbl] = bal
-						}
-					case "liability":
-						totalLiab = totalLiab.Add(bal)
-						if num < "2500" {
-							curLiab[lbl] = bal
-						} else {
-							nonCurLiab[lbl] = bal
-						}
-					}
-				}
-			}
-			rows.Close()
-
-			if totalAsset.GreaterThan(decimal.Zero) || totalLiab.GreaterThan(decimal.Zero) {
-				netEarnings := totalAsset.Sub(totalLiab)
-				bs := h.service.CalculateBalanceSheet(
-					time.Now().UTC(),
-					curAssets,
-					nonCurAssets,
-					decimal.Zero,
-					curLiab,
-					nonCurLiab,
-					decimal.Zero,
-					decimal.Zero,
-					netEarnings,
-				)
-				response.JSON(w, http.StatusOK, bs)
+		if err != nil {
+			reportDBError(w, "querying balance sheet", err, orgID)
+			return
+		}
+		defer rows.Close()
+		var totalAsset, totalLiab decimal.Decimal
+		for rows.Next() {
+			var num, name, accType string
+			var bal decimal.Decimal
+			if err := rows.Scan(&num, &name, &accType, &bal); err != nil {
+				reportDBError(w, "reading balance sheet", err, orgID)
 				return
 			}
+			lbl := fmt.Sprintf("%s - %s", num, name)
+			switch accType {
+			case "asset":
+				totalAsset = totalAsset.Add(bal)
+				if num < "1500" {
+					curAssets[lbl] = bal
+				} else {
+					nonCurAssets[lbl] = bal
+				}
+			case "liability":
+				totalLiab = totalLiab.Add(bal)
+				if num < "2500" {
+					curLiab[lbl] = bal
+				} else {
+					nonCurLiab[lbl] = bal
+				}
+			}
 		}
+		if err := rows.Err(); err != nil {
+			reportDBError(w, "reading balance sheet", err, orgID)
+			return
+		}
+
+		// Equity is still the balancing figure (assets less liabilities), not read from the equity
+		// and revenue/expense accounts; see PROJECT_STATE.md.
+		response.JSON(w, http.StatusOK, h.service.CalculateBalanceSheet(
+			time.Now().UTC(), curAssets, nonCurAssets, decimal.Zero, curLiab, nonCurLiab,
+			decimal.Zero, decimal.Zero, totalAsset.Sub(totalLiab)))
+		return
 	}
 
 	h.mockMu.RLock()
