@@ -134,8 +134,10 @@
         </div>
       </div>
 
+      <CreditNotesLedger v-if="activeTab === 'credit_notes'" :search="searchQuery" :refresh-key="creditNoteRefresh" />
+
       <!-- Invoices / Quotations Table -->
-      <div class="overflow-x-auto">
+      <div v-else class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
@@ -659,78 +661,8 @@
       </div>
     </div>
 
-    <!-- Modal 3: Issue Credit Note Modal -->
-    <div
-      v-if="showCreditNoteModal && selectedInvoice"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
-    >
-      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
-        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <i class="ri-arrow-go-back-line text-lg" />
-            <span class="text-base font-semibold font-heading">Issue Credit Note</span>
-          </div>
-          <button type="button" class="text-white/80 hover:text-white p-2" @click="showCreditNoteModal = false">
-            <i class="ri-close-line" />
-          </button>
-        </div>
-
-        <div class="p-6 space-y-4">
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Credit Reason</label>
-            <input
-              v-model="creditReason"
-              type="text"
-              placeholder="e.g. Return of damaged packaging or price adjustment"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-            />
-          </div>
-
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Credit Amount ($)</label>
-            <input
-              v-model.number="creditAmount"
-              type="number"
-              step="0.01"
-              :max="parseFloat(selectedInvoice.total_amount)"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-            />
-          </div>
-
-          <div class="flex items-center gap-2 pt-2">
-            <input
-              id="alloc"
-              v-model="allocateCreditToInvoice"
-              type="checkbox"
-              class="rounded text-primary focus:ring-primary"
-            />
-            <label for="alloc" class="text-xs text-neutral-700 dark:text-neutral-300">
-              Directly allocate to reduce invoice balance due
-            </label>
-          </div>
-
-          <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
-        </div>
-
-        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
-          <button
-            type="button"
-            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
-            @click="showCreditNoteModal = false"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            :disabled="!creditAmount || creditAmount <= 0"
-            class="px-4 py-2 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors"
-            @click="submitCreditNote"
-          >
-            Issue Credit Note
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- Issue Credit Note: item returns, inventory action and settlement -->
+    <CreditNoteDrawer v-model="showCreditNoteModal" :invoice="selectedInvoice" @saved="onCreditNoteSaved" />
 
     <BaseConfirmDialog
       :model-value="voidTarget !== null"
@@ -1163,6 +1095,8 @@ import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
 import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
+import CreditNoteDrawer from '~/components/sales/CreditNoteDrawer.vue'
+import CreditNotesLedger from '~/components/sales/CreditNotesLedger.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
   applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
@@ -1269,7 +1203,7 @@ const editingQuotation = ref<Quotation | null>(null)
 const quotationPreview = ref<QuotationDetail | null>(null)
 const showAllocateDrawer = ref(false)
 const isSubmittingPayment = ref(false)
-const isSubmittingCreditNote = ref(false)
+const creditNoteRefresh = ref(0)
 const savingQuote = ref(false)
 
 const selectedInvoice = ref<Invoice | null>(null)
@@ -1298,15 +1232,13 @@ const quoteForm = reactive({
 const paymentAmount = ref<number | undefined>(undefined)
 const paymentMethod = ref('bank_transfer')
 const paymentRefCode = ref('')
-const creditReason = ref('')
-const creditAmount = ref<number | undefined>(undefined)
-const allocateCreditToInvoice = ref(true)
 
 const tabs = [
   { id: 'all', label: 'All Invoices' },
   { id: 'unpaid', label: 'Unpaid / Partially Paid' },
   { id: 'paid', label: 'Settled (Paid)' },
   { id: 'quotations', label: 'Quotations' },
+  { id: 'credit_notes', label: 'Credit Notes' },
 ]
 
 // KPI Calculations
@@ -1602,30 +1534,11 @@ function printInvoice() {
 
 function openCreditNoteModal(inv: Invoice) {
   selectedInvoice.value = inv
-  creditAmount.value = undefined
-  creditReason.value = ''
-  formError.value = ''
   showCreditNoteModal.value = true
 }
 
-async function submitCreditNote() {
-  if (!selectedInvoice.value || !creditAmount.value) return
-  isSubmittingCreditNote.value = true
-  formError.value = ''
-
-  const res = await api.post(`/billing/invoices/${selectedInvoice.value.id}/credit-notes`, {
-    reason: creditReason.value || 'Price adjustment / customer return',
-    allocate_to_invoice: allocateCreditToInvoice.value,
-    amount: creditAmount.value,
-    items: [],
-  })
-  isSubmittingCreditNote.value = false
-  if (!res.success) {
-    formError.value = res.error?.message || 'The credit note was not issued'
-    return
-  }
-  showCreditNoteModal.value = false
-  toast.success(`Credit note issued for ${selectedInvoice.value.invoice_number}`)
+async function onCreditNoteSaved() {
+  creditNoteRefresh.value += 1
   await fetchLiveInvoices()
 }
 

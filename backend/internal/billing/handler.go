@@ -112,6 +112,8 @@ type InvoiceItem struct {
 	DiscountAmount      decimal.Decimal `json:"discount_amount"`
 	TaxAmount           decimal.Decimal `json:"tax_amount"`
 	LineTotal           decimal.Decimal `json:"line_total"`
+	// CreditedQuantity is what credit notes already returned against this line (detail view only).
+	CreditedQuantity decimal.Decimal `json:"credited_quantity"`
 }
 
 // InvoicePayment represents a partial or full payment allocated to an invoice.
@@ -135,11 +137,15 @@ type CreditNote struct {
 	InvoiceID          uuid.UUID        `json:"invoice_id"`
 	CustomerID         uuid.UUID        `json:"customer_id"`
 	CustomerName       string           `json:"customer_name"`
+	InvoiceNumber      string           `json:"invoice_number,omitempty"`
 	CreditNoteNumber   string           `json:"credit_note_number"`
 	TotalAmount        decimal.Decimal  `json:"total_amount"`
 	AllocatedToInvoice decimal.Decimal  `json:"allocated_to_invoice"`
 	RefundedAmount     decimal.Decimal  `json:"refunded_amount"`
-	Status             string           `json:"status"` // issued, allocated, refunded
+	StoreCreditAmount  decimal.Decimal  `json:"store_credit_amount"`
+	SettlementMode     string           `json:"settlement_mode"`         // allocate, store_credit, refund
+	RefundMethod       string           `json:"refund_method,omitempty"` // cash, bank_transfer
+	Status             string           `json:"status"`                  // issued, allocated, refunded
 	Reason             string           `json:"reason"`
 	Items              []CreditNoteItem `json:"items,omitempty"`
 	CreatedAt          time.Time        `json:"created_at"`
@@ -156,6 +162,8 @@ type CreditNoteItem struct {
 	TaxAmount       decimal.Decimal `json:"tax_amount"`
 	LineTotal       decimal.Decimal `json:"line_total"`
 	InventoryAction string          `json:"inventory_action"` // restock, quarantine_damaged, write_off
+	SKU             string          `json:"sku,omitempty"`
+	ProductName     string          `json:"product_name,omitempty"`
 }
 
 // CreateInvoiceRequest is the payload to generate a new commercial tax invoice.
@@ -196,6 +204,11 @@ type CreateCreditNoteRequest struct {
 	InvoiceID         uuid.UUID              `json:"invoice_id,omitempty"`
 	Reason            string                 `json:"reason"`
 	AllocateToInvoice bool                   `json:"allocate_to_invoice"`
+	// SettlementMode is allocate, store_credit or refund. Empty falls back to allocate when
+	// AllocateToInvoice is set and store_credit otherwise (the old behaviour).
+	SettlementMode string `json:"settlement_mode,omitempty"`
+	// RefundMethod (cash or bank_transfer) is required when the note refunds money.
+	RefundMethod string `json:"refund_method,omitempty"`
 	Amount            decimal.Decimal        `json:"amount,omitempty"`
 	Items             []CreateCreditLineItem `json:"items"`
 }
@@ -362,6 +375,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/quotations/{id}/convert", h.ConvertQuotationToInvoice)
 
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/credit-notes", h.ListCreditNotes)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/credit-notes/{id}", h.GetCreditNote)
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/credit-notes", h.CreateCreditNote)
 
 	return r
@@ -684,14 +698,17 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 			SELECT it.id, it.invoice_id, it.variant_id, COALESCE(pv.sku, '') as sku,
 			       COALESCE(p.name, 'Item') as product_name, it.uom_id, COALESCE(u.code, 'UNIT') as uom_code,
 			       it.uom_conversion_factor, it.quantity, it.base_quantity, it.unit_price,
-			       it.discount_amount, it.tax_amount, it.line_total
+			       it.discount_amount, it.tax_amount, it.line_total,
+			       COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni
+			                 JOIN credit_notes cn ON cn.id = cni.credit_note_id
+			                 WHERE cn.organization_id = $2 AND cni.invoice_item_id = it.id), 0)
 			FROM invoice_items it
 			LEFT JOIN product_variants pv ON pv.id = it.variant_id
 			LEFT JOIN products p ON p.id = pv.product_id
 			LEFT JOIN uoms u ON u.id = it.uom_id
 			WHERE it.invoice_id = $1
 			ORDER BY it.created_at ASC
-		`, invID)
+		`, invID, orgID)
 		inv.Items = make([]InvoiceItem, 0)
 		if err == nil {
 			defer itemRows.Close()
@@ -702,6 +719,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 					&item.ProductName, &item.UOMID, &item.UOMCode,
 					&item.UOMConversionFactor, &item.Quantity, &item.BaseQuantity,
 					&item.UnitPrice, &item.DiscountAmount, &item.TaxAmount, &item.LineTotal,
+					&item.CreditedQuantity,
 				); err == nil {
 					inv.Items = append(inv.Items, item)
 				}
@@ -882,6 +900,18 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
+		settlementMode, refundMethod, vErr := normalizeCreditSettlement(req)
+		if vErr != nil {
+			response.Error(w, http.StatusBadRequest, vErr.code, vErr.msg)
+			return
+		}
+		for _, it := range req.Items {
+			if it.InventoryAction != "" && !validInventoryActions[it.InventoryAction] {
+				response.Error(w, http.StatusBadRequest, "INVALID_INVENTORY_ACTION", "inventory_action must be restock, quarantine_damaged or write_off")
+				return
+			}
+		}
+
 		tx, err := h.db.Begin(ctx)
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
@@ -925,6 +955,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			totalCredit = req.Amount
 		}
 		items := make([]CreditNoteItem, len(req.Items))
+		requested := map[string]decimal.Decimal{}
 
 		for i, it := range req.Items {
 			if it.Quantity.LessThanOrEqual(decimal.Zero) || it.UnitPrice.IsNegative() || it.TaxAmount.IsNegative() {
@@ -938,7 +969,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			}
 			if it.InvoiceItemID != nil {
 				var ok bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_items WHERE id = $1 AND invoice_id = $2)`, *it.InvoiceItemID, invID).Scan(&ok); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invoice_items WHERE id = $1 AND invoice_id = $2 AND variant_id = $3)`, *it.InvoiceItemID, invID, it.VariantID).Scan(&ok); err != nil {
 					writeLookupError(w, err, "checking credit note invoice line", "invoice_id", invID, "organization_id", orgID)
 					return
 				}
@@ -947,9 +978,31 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			lineTotal := it.UnitPrice.Mul(it.Quantity).Add(it.TaxAmount)
+			// A line may not return more than was sold, counting earlier credit notes and the
+			// other lines of this request. The invoice row lock serialises concurrent notes.
+			capKey := it.VariantID.String()
+			if it.InvoiceItemID != nil {
+				capKey = it.InvoiceItemID.String()
+			}
+			sold, credited, err := creditableQuantity(ctx, tx, orgID, invID, it.VariantID, it.InvoiceItemID)
+			if err != nil {
+				slog.Error("checking credit note quantity", "error", err, "invoice_id", invID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+				return
+			}
+			if sold.IsZero() {
+				response.Error(w, http.StatusUnprocessableEntity, "INVOICE_ITEM_NOT_FOUND", "A credit note line references a product that is not on this invoice")
+				return
+			}
+			requested[capKey] = requested[capKey].Add(it.Quantity)
+			if credited.Add(requested[capKey]).GreaterThan(sold) {
+				response.Error(w, http.StatusUnprocessableEntity, "EXCEEDS_SOLD_QUANTITY",
+					fmt.Sprintf("Cannot credit more than was sold: %s sold, %s already credited", sold.String(), credited.String()))
+				return
+			}
+			lineTotal := it.UnitPrice.Mul(it.Quantity).Round(2).Add(it.TaxAmount.Round(2))
 			totalCredit = totalCredit.Add(lineTotal)
-			creditTax = creditTax.Add(it.TaxAmount)
+			creditTax = creditTax.Add(it.TaxAmount.Round(2))
 
 			action := it.InventoryAction
 			if action == "" {
@@ -973,17 +1026,24 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusBadRequest, "INVALID_AMOUNT", "Credit note amount must be greater than zero")
 			return
 		}
-		if totalCredit.GreaterThan(totalAmount) {
-			response.Error(w, http.StatusBadRequest, "EXCEEDS_INVOICE", "Credit note amount exceeds total invoice value")
+		var alreadyCredited decimal.Decimal
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(total_amount), 0) FROM credit_notes WHERE invoice_id = $1 AND organization_id = $2`, invID, orgID).Scan(&alreadyCredited); err != nil {
+			slog.Error("summing credit notes", "error", err, "invoice_id", invID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+			return
+		}
+		if alreadyCredited.Add(totalCredit).GreaterThan(totalAmount) {
+			response.Error(w, http.StatusBadRequest, "EXCEEDS_INVOICE",
+				fmt.Sprintf("Credit note amount exceeds the invoice total: %s invoiced, %s already credited", totalAmount.StringFixed(2), alreadyCredited.StringFixed(2)))
 			return
 		}
 
-		allocatedToInvoice := decimal.Zero
-		if req.AllocateToInvoice {
-			allocatedToInvoice = totalCredit
-			if allocatedToInvoice.GreaterThan(balanceDue) {
-				allocatedToInvoice = balanceDue
-			}
+		allocatedToInvoice, refundAmount, storeCredit := splitCreditSettlement(settlementMode, totalCredit, balanceDue)
+		if refundAmount.GreaterThan(decimal.Zero) && refundMethod == "" {
+			response.Error(w, http.StatusBadRequest, "REFUND_METHOD_REQUIRED", "refund_method (cash or bank_transfer) is required when the credit note refunds money")
+			return
+		}
+		if allocatedToInvoice.GreaterThan(decimal.Zero) {
 			newBalance := balanceDue.Sub(allocatedToInvoice)
 			newStatus := status
 			if newBalance.LessThanOrEqual(decimal.Zero) {
@@ -997,6 +1057,19 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if storeCredit.GreaterThan(decimal.Zero) {
+			if _, err := tx.Exec(ctx, `UPDATE customers SET store_credit_balance = store_credit_balance + $1, updated_at = NOW() WHERE id = $2 AND organization_id = $3`, storeCredit, customerID, orgID); err != nil {
+				slog.Error("adding store credit", "error", err, "invoice_id", invID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to record the customer's store credit")
+				return
+			}
+		}
+		cnStatus := "issued"
+		if refundAmount.GreaterThan(decimal.Zero) && refundAmount.Equal(totalCredit) {
+			cnStatus = "refunded"
+		} else if allocatedToInvoice.Equal(totalCredit) {
+			cnStatus = "allocated"
+		}
 
 		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqCreditNote)
 		if err != nil {
@@ -1009,9 +1082,11 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO credit_notes (
 				id, organization_id, invoice_id, customer_id, credit_note_number,
-				total_amount, allocated_to_invoice, refunded_amount, status, reason, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'issued', $9, NOW())
-		`, creditNoteID, orgID, invID, customerID, cnNumber, totalCredit, allocatedToInvoice, totalCredit.Sub(allocatedToInvoice), req.Reason)
+				total_amount, allocated_to_invoice, refunded_amount, store_credit_amount,
+				settlement_mode, refund_method, status, reason, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, NOW())
+		`, creditNoteID, orgID, invID, customerID, cnNumber, totalCredit, allocatedToInvoice, refundAmount, storeCredit,
+			settlementMode, refundMethod, cnStatus, req.Reason)
 		if err != nil {
 			slog.Error("inserting credit note", "error", err, "invoice_id", invID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the credit note")
@@ -1060,6 +1135,21 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note restock COGS to the ledger")
 			return
 		}
+		// A refund pays money out: Dr AR / Cr cash or bank. AR was already credited for the
+		// whole note above, so this leaves AR equal to what the customer still owes.
+		if refundAmount.GreaterThan(decimal.Zero) {
+			payAcct := accounting.AcctBank
+			if refundMethod == "cash" {
+				payAcct = accounting.AcctCash
+			}
+			if _, err := ledger.PostSettlementTx(ctx, tx, orgID, "credit_note_refund", creditNoteID,
+				fmt.Sprintf("Refund for Credit Note #%s", cnNumber), &branchID,
+				accounting.AcctReceivable, payAcct, refundAmount); err != nil {
+				slog.Error("posting credit note refund journal", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note refund to the ledger; the credit note was not saved")
+				return
+			}
+		}
 
 		if err := tx.Commit(ctx); err != nil {
 			slog.Error("committing credit note", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
@@ -1081,8 +1171,11 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			CreditNoteNumber:   cnNumber,
 			TotalAmount:        totalCredit,
 			AllocatedToInvoice: allocatedToInvoice,
-			RefundedAmount:     totalCredit.Sub(allocatedToInvoice),
-			Status:             "issued",
+			RefundedAmount:     refundAmount,
+			StoreCreditAmount:  storeCredit,
+			SettlementMode:     settlementMode,
+			RefundMethod:       refundMethod,
+			Status:             cnStatus,
 			Reason:             req.Reason,
 			Items:              items,
 			CreatedAt:          time.Now().UTC(),
@@ -1623,14 +1716,18 @@ func (h *Handler) ListCreditNotes(w http.ResponseWriter, r *http.Request) {
 			SELECT cn.id, cn.organization_id, cn.invoice_id, cn.customer_id,
 			       COALESCE(c.name, 'Customer') as customer_name, cn.credit_note_number,
 			       cn.total_amount, cn.allocated_to_invoice, cn.refunded_amount,
-			       cn.status, COALESCE(cn.reason, '') as reason, cn.created_at
+			       cn.status, COALESCE(cn.reason, '') as reason, cn.created_at,
+			       COALESCE(i.invoice_number, ''), cn.store_credit_amount, cn.settlement_mode,
+			       COALESCE(cn.refund_method, '')
 			FROM credit_notes cn
-			LEFT JOIN customers c ON c.id = cn.customer_id
+			LEFT JOIN customers c ON c.id = cn.customer_id AND c.organization_id = cn.organization_id
+			LEFT JOIN invoices i ON i.id = cn.invoice_id AND i.organization_id = cn.organization_id
 			WHERE cn.organization_id = $1
 			ORDER BY cn.created_at DESC
 		`, orgID)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to query credit notes")
+			slog.Error("querying credit notes", "error", err, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
 			return
 		}
 		defer rows.Close()
@@ -1642,11 +1739,17 @@ func (h *Handler) ListCreditNotes(w http.ResponseWriter, r *http.Request) {
 				&cn.ID, &cn.OrganizationID, &cn.InvoiceID, &cn.CustomerID,
 				&cn.CustomerName, &cn.CreditNoteNumber, &cn.TotalAmount,
 				&cn.AllocatedToInvoice, &cn.RefundedAmount, &cn.Status,
-				&cn.Reason, &cn.CreatedAt,
+				&cn.Reason, &cn.CreatedAt, &cn.InvoiceNumber, &cn.StoreCreditAmount,
+				&cn.SettlementMode, &cn.RefundMethod,
 			); err == nil {
 				cn.Items = []CreditNoteItem{}
 				cns = append(cns, &cn)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			slog.Error("listing credit notes", "error", err, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+			return
 		}
 		response.JSON(w, http.StatusOK, cns)
 		return
@@ -1661,4 +1764,150 @@ func (h *Handler) ListCreditNotes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusOK, list)
+}
+
+var validInventoryActions = map[string]bool{"restock": true, "quarantine_damaged": true, "write_off": true}
+
+type creditValidationError struct{ code, msg string }
+
+// normalizeCreditSettlement resolves the settlement mode and refund method of a request.
+func normalizeCreditSettlement(req CreateCreditNoteRequest) (mode, method string, verr *creditValidationError) {
+	mode = req.SettlementMode
+	if mode == "" {
+		mode = "store_credit"
+		if req.AllocateToInvoice {
+			mode = "allocate"
+		}
+	}
+	switch mode {
+	case "allocate", "store_credit", "refund":
+	default:
+		return "", "", &creditValidationError{"INVALID_SETTLEMENT_MODE", "settlement_mode must be allocate, store_credit or refund"}
+	}
+	method = req.RefundMethod
+	if method != "" && method != "cash" && method != "bank_transfer" {
+		return "", "", &creditValidationError{"INVALID_REFUND_METHOD", "refund_method must be cash or bank_transfer"}
+	}
+	if mode != "refund" {
+		method = ""
+	}
+	return mode, method, nil
+}
+
+// splitCreditSettlement divides a credit note total between the invoice balance, a cash/bank
+// refund and customer store credit. Allocation never exceeds what the invoice still owes, so a
+// refund (or store credit) only ever covers money the customer actually paid.
+//
+//	allocate:     balance first, the excess is kept as store credit
+//	refund:       balance first, the excess is paid back
+//	store_credit: nothing touches the invoice; the whole amount is held for the customer
+func splitCreditSettlement(mode string, total, balanceDue decimal.Decimal) (allocated, refund, storeCredit decimal.Decimal) {
+	if mode == "store_credit" {
+		return decimal.Zero, decimal.Zero, total
+	}
+	allocated = decimal.Min(total, decimal.Max(balanceDue, decimal.Zero))
+	rest := total.Sub(allocated)
+	if mode == "refund" {
+		return allocated, rest, decimal.Zero
+	}
+	return allocated, decimal.Zero, rest
+}
+
+// creditableQuantity returns how much of a line (or, without an invoice line, of a product on
+// the invoice) was sold and how much earlier credit notes already returned.
+func creditableQuantity(ctx context.Context, tx pgx.Tx, orgID, invID, variantID uuid.UUID, invoiceItemID *uuid.UUID) (sold, credited decimal.Decimal, err error) {
+	if invoiceItemID != nil {
+		err = tx.QueryRow(ctx, `
+			SELECT ii.quantity,
+			       COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni
+			                 JOIN credit_notes cn ON cn.id = cni.credit_note_id
+			                 WHERE cn.invoice_id = $2 AND cn.organization_id = $3 AND cni.invoice_item_id = ii.id), 0)
+			FROM invoice_items ii WHERE ii.id = $1 AND ii.invoice_id = $2
+		`, *invoiceItemID, invID, orgID).Scan(&sold, &credited)
+		return
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE((SELECT SUM(quantity) FROM invoice_items WHERE invoice_id = $1 AND variant_id = $2), 0),
+		       COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni
+		                 JOIN credit_notes cn ON cn.id = cni.credit_note_id
+		                 WHERE cn.invoice_id = $1 AND cn.organization_id = $3 AND cni.variant_id = $2), 0)
+	`, invID, variantID, orgID).Scan(&sold, &credited)
+	return
+}
+
+// GetCreditNote returns one credit note with its lines. Another tenant's note is a 404.
+func (h *Handler) GetCreditNote(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid credit note ID format")
+		return
+	}
+	if h.db == nil {
+		h.mockMu.RLock()
+		defer h.mockMu.RUnlock()
+		if cn, ok := h.mockCreditNotes[id.String()]; ok {
+			response.JSON(w, http.StatusOK, cn)
+			return
+		}
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Credit note not found")
+		return
+	}
+	orgID := getOrganizationID(r)
+	ctx := r.Context()
+	var cn CreditNote
+	err = h.db.QueryRow(ctx, `
+		SELECT cn.id, cn.organization_id, cn.invoice_id, cn.customer_id,
+		       COALESCE(c.name, 'Customer'), cn.credit_note_number,
+		       cn.total_amount, cn.allocated_to_invoice, cn.refunded_amount,
+		       cn.status, COALESCE(cn.reason, ''), cn.created_at,
+		       COALESCE(i.invoice_number, ''), cn.store_credit_amount, cn.settlement_mode,
+		       COALESCE(cn.refund_method, '')
+		FROM credit_notes cn
+		LEFT JOIN customers c ON c.id = cn.customer_id AND c.organization_id = cn.organization_id
+		LEFT JOIN invoices i ON i.id = cn.invoice_id AND i.organization_id = cn.organization_id
+		WHERE cn.id = $1 AND cn.organization_id = $2
+	`, id, orgID).Scan(&cn.ID, &cn.OrganizationID, &cn.InvoiceID, &cn.CustomerID,
+		&cn.CustomerName, &cn.CreditNoteNumber, &cn.TotalAmount, &cn.AllocatedToInvoice,
+		&cn.RefundedAmount, &cn.Status, &cn.Reason, &cn.CreatedAt, &cn.InvoiceNumber,
+		&cn.StoreCreditAmount, &cn.SettlementMode, &cn.RefundMethod)
+	if errors.Is(err, pgx.ErrNoRows) {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Credit note not found")
+		return
+	}
+	if err != nil {
+		slog.Error("loading credit note", "error", err, "credit_note_id", id, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+		return
+	}
+	rows, err := h.db.Query(ctx, `
+		SELECT cni.id, cni.credit_note_id, cni.invoice_item_id, cni.variant_id, cni.quantity, cni.unit_price,
+		       cni.tax_amount, cni.line_total, cni.inventory_action, COALESCE(pv.sku, ''), COALESCE(p.name, '')
+		FROM credit_note_items cni
+		LEFT JOIN product_variants pv ON pv.id = cni.variant_id AND pv.organization_id = $2
+		LEFT JOIN products p ON p.id = pv.product_id
+		WHERE cni.credit_note_id = $1 ORDER BY cni.created_at, cni.id
+	`, cn.ID, orgID)
+	if err != nil {
+		slog.Error("loading credit note items", "error", err, "credit_note_id", id, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+		return
+	}
+	defer rows.Close()
+	cn.Items = []CreditNoteItem{}
+	for rows.Next() {
+		var it CreditNoteItem
+		if err := rows.Scan(&it.ID, &it.CreditNoteID, &it.InvoiceItemID, &it.VariantID, &it.Quantity,
+			&it.UnitPrice, &it.TaxAmount, &it.LineTotal, &it.InventoryAction, &it.SKU, &it.ProductName); err != nil {
+			slog.Error("scanning credit note item", "error", err, "credit_note_id", id, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+			return
+		}
+		cn.Items = append(cn.Items, it)
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("reading credit note items", "error", err, "credit_note_id", id, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "A database error occurred")
+		return
+	}
+	response.JSON(w, http.StatusOK, cn)
 }
