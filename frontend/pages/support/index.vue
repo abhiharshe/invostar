@@ -50,7 +50,7 @@
         <div class="text-2xl font-semibold font-mono text-rose-600 dark:text-rose-400">
           {{ urgentTicketCount }}
         </div>
-        <span class="text-xs text-rose-600 dark:text-rose-400 font-medium mt-2">&lt; 30 min resolution window</span>
+        <span class="text-xs text-rose-600 dark:text-rose-400 font-medium mt-2">Urgent tickets still open</span>
       </BaseCard>
 
       <BaseCard class="p-4 flex flex-col justify-between">
@@ -59,9 +59,14 @@
           <i class="ri-time-line text-lg text-emerald-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          42 mins
+          {{ avgResolutionLabel }}
         </div>
-        <span class="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-2">Within Target SLA (96.8%)</span>
+        <span
+          :class="[
+            'text-xs font-medium mt-2',
+            slaPercent === null ? 'text-neutral-400' : slaPercent >= 90 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
+          ]"
+        >{{ slaLabel }}</span>
       </BaseCard>
 
       <BaseCard class="p-4 flex flex-col justify-between">
@@ -91,7 +96,7 @@
           <i class="ri-ticket-line text-base" />
           <span>Support Ticket Desk</span>
           <span class="px-2 py-0 rounded-full text-xs bg-primary-tint text-primary font-mono">
-            {{ tickets.length }}
+            {{ kpiTickets.length }}
           </span>
         </button>
 
@@ -129,25 +134,35 @@
             </p>
           </div>
 
-          <!-- Status Filters -->
-          <div class="flex items-center gap-2">
-            <select
-              v-model="statusFilter"
-              class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-hidden"
-              @change="fetchTickets"
-            >
-              <option value="all">All Statuses</option>
-              <option value="new">New</option>
-              <option value="assigned">Assigned</option>
-              <option value="in_progress">In Progress</option>
-              <option value="resolved">Resolved</option>
-              <option value="closed">Closed</option>
-            </select>
-            <BaseButton variant="secondary" size="sm" :loading="isLoadingTickets" @click="fetchTickets">
-              <i class="ri-refresh-line mr-1" />
-              Refresh
-            </BaseButton>
-          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 mb-4">
+          <BaseInput v-model="searchQuery" placeholder="Search title, number, reporter..." class="w-64" />
+          <select v-model="statusFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
+            <option value="all">All Statuses</option>
+            <option v-for="st in TICKET_STATUSES" :key="st.value" :value="st.value">{{ st.label }}</option>
+          </select>
+          <select v-model="priorityFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <select v-model="categoryFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
+            <option value="all">All Categories</option>
+            <option v-for="c in TICKET_CATEGORIES" :key="c.value" :value="c.value">{{ c.label }}</option>
+          </select>
+          <select v-model="assigneeFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
+            <option value="all">Anyone</option>
+            <option value="me">Assigned to me</option>
+            <option value="unassigned">Unassigned</option>
+            <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.full_name }}</option>
+          </select>
+          <BaseButton variant="secondary" size="sm" :loading="isLoadingTickets" @click="fetchTickets">
+            <i class="ri-refresh-line mr-1" />
+            Refresh
+          </BaseButton>
         </div>
 
         <div class="overflow-x-auto">
@@ -166,7 +181,7 @@
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <tr
-                v-for="t in filteredTickets"
+                v-for="t in tickets"
                 :key="t.id"
                 class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer transition-colors"
                 @click="openTicketDrawer(t)"
@@ -206,10 +221,10 @@
                 </td>
                 <td class="py-2 px-4 text-center">
                   <BaseBadge
-                    :variant="t.status === 'resolved' ? 'success' : t.status === 'in_progress' ? 'warning' : 'neutral'"
+                    :variant="t.status === 'resolved' || t.status === 'closed' ? 'success' : t.status === 'in_progress' ? 'warning' : 'neutral'"
                     size="sm"
                   >
-                    {{ t.status.replace('_', ' ') }}
+                    {{ statusLabel(t.status) }}
                   </BaseBadge>
                 </td>
                 <td class="py-2 px-4 text-right">
@@ -323,257 +338,60 @@
       </BaseCard>
     </div>
 
-    <!-- Ticket Detail & Response Drawer Modal -->
-    <BaseModal
+    <TicketDetailDrawer
       v-model="showTicketDrawer"
-      :title="`Ticket: ${activeTicket?.ticket_number || ''}`"
-      size="lg"
-    >
-      <div v-if="activeTicket" class="space-y-6">
-        <!-- Ticket Header Info -->
-        <div class="p-4 rounded-sm bg-neutral-50 dark:bg-neutral-900/40 border border-neutral-200 dark:border-neutral-800 space-y-2">
-          <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              {{ activeTicket.title }}
-            </h4>
-            <BaseBadge
-              :variant="activeTicket.priority === 'urgent' ? 'danger' : 'warning'"
-              size="sm"
-            >
-              {{ activeTicket.priority.toUpperCase() }}
-            </BaseBadge>
-          </div>
-          <p class="text-xs text-neutral-600 dark:text-neutral-400">
-            {{ activeTicket.description }}
-          </p>
-          <div class="flex flex-wrap items-center gap-4 text-xs text-neutral-500 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-            <span>Reporter: <strong>{{ activeTicket.reporter_name }}</strong></span>
-            <span>Assigned: <strong>{{ activeTicket.assigned_to }}</strong></span>
-            <span>SLA Target: <strong class="font-mono">{{ formatTime(activeTicket.sla_due_at) }}</strong></span>
-          </div>
-        </div>
+      :ticket="activeTicket"
+      :comments="activeComments"
+      :assignees="assignees"
+      :busy="isUpdatingTicket"
+      :posting="isPostingComment"
+      :error="drawerError"
+      @assign="assignTicket"
+      @status="updateStatus"
+      @comment="postTicketComment"
+    />
 
-        <!-- Status Transition Picker -->
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-medium text-neutral-600 dark:text-neutral-400">Update Status:</span>
-          <select
-            v-model="activeTicket.status"
-            :disabled="isUpdatingStatus"
-            class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:border-primary focus:outline-hidden"
-            @change="updateStatus"
-          >
-            <option value="new">New</option>
-            <option value="assigned">Assigned</option>
-            <option value="in_progress">In Progress</option>
-            <option value="pending_customer">Pending Customer</option>
-            <option value="resolved">Resolved</option>
-            <option value="closed">Closed</option>
-          </select>
-        </div>
-
-        <!-- Comments and Internal Staff Notes Thread -->
-        <div class="space-y-4">
-          <h5 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            Conversation & Internal Notes
-          </h5>
-
-          <div class="space-y-3 max-h-60 overflow-y-auto pr-2">
-            <div
-              v-for="c in activeComments"
-              :key="c.id"
-              :class="[
-                'p-3 rounded-md text-xs space-y-1',
-                c.is_internal_note
-                  ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800'
-                  : 'bg-neutral-100 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700'
-              ]"
-            >
-              <div class="flex items-center justify-between">
-                <span class="font-semibold text-neutral-900 dark:text-neutral-100">
-                  {{ c.author_name }}
-                </span>
-                <span
-                  v-if="c.is_internal_note"
-                  class="px-2 py-0 text-xs rounded-xs bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200 font-medium"
-                >
-                  Internal Staff Note (Hidden from Customer)
-                </span>
-                <span class="text-neutral-400 font-mono text-xs">
-                  {{ formatTime(c.created_at) }}
-                </span>
-              </div>
-              <p class="text-neutral-800 dark:text-neutral-200 leading-relaxed">
-                {{ c.comment_text }}
-              </p>
-            </div>
-          </div>
-
-          <!-- New Comment / Note Box -->
-          <div class="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Post Response
-              </label>
-              <div class="flex items-center gap-2">
-                <input
-                  id="internalNoteCheck"
-                  v-model="commentIsInternal"
-                  type="checkbox"
-                  class="rounded-xs text-primary focus:ring-primary cursor-pointer"
-                >
-                <label for="internalNoteCheck" class="text-xs text-amber-700 dark:text-amber-300 font-medium cursor-pointer">
-                  Private Internal Staff Note
-                </label>
-              </div>
-            </div>
-
-            <BaseTextarea
-              v-model="newCommentText"
-              :placeholder="commentIsInternal ? 'Add private note for store staff only...' : 'Send public reply to ticket reporter...'"
-              rows="3"
-            />
-
-            <div class="flex justify-end">
-              <BaseButton variant="primary" size="sm" :loading="isPostingComment" @click="postTicketComment">
-                <i class="ri-chat-forward-line mr-2" />
-                Post {{ commentIsInternal ? 'Internal Note' : 'Reply' }}
-              </BaseButton>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="flex justify-end">
-          <BaseButton variant="secondary" size="sm" @click="showTicketDrawer = false">
-            Close
-          </BaseButton>
-        </div>
-      </template>
-    </BaseModal>
-
-    <!-- Create Ticket Modal -->
-    <BaseModal
+    <TicketCreateDrawer
       v-model="showCreateModal"
-      title="Create Support Ticket / Operational Escalation"
-      size="md"
-    >
-      <div class="space-y-4">
-        <div>
-          <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-            Ticket Title
-          </label>
-          <BaseInput
-            v-model="newTicketForm.title"
-            placeholder="e.g. Barcode Scanner Not Reading Code 128"
-          />
-        </div>
-
-        <div class="grid grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-              Category
-            </label>
-            <select
-              v-model="newTicketForm.category"
-              class="w-full text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-hidden"
-            >
-              <option value="pos_hardware">POS Hardware</option>
-              <option value="inventory">Inventory & Transfer</option>
-              <option value="billing">Billing & Invoice</option>
-              <option value="customer">Customer Inquiry</option>
-            </select>
-          </div>
-
-          <div>
-            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-              Priority & SLA
-            </label>
-            <select
-              v-model="newTicketForm.priority"
-              class="w-full text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-hidden"
-            >
-              <option value="urgent">Urgent (30 min SLA)</option>
-              <option value="high">High (2 hr SLA)</option>
-              <option value="medium">Medium (8 hr SLA)</option>
-              <option value="low">Low (24 hr SLA)</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-            Detailed Issue Description
-          </label>
-          <BaseTextarea
-            v-model="newTicketForm.description"
-            placeholder="Explain root cause, affected register, or customer details..."
-            rows="3"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="flex items-center justify-end gap-2">
-          <BaseButton variant="secondary" size="sm" @click="showCreateModal = false">
-            Cancel
-          </BaseButton>
-          <BaseButton variant="primary" size="sm" :loading="isSubmittingTicket" @click="submitNewTicket">
-            Create Ticket
-          </BaseButton>
-        </div>
-      </template>
-    </BaseModal>
+      :assignees="assignees"
+      :submitting="isSubmittingTicket"
+      :error="createError"
+      @submit="submitNewTicket"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Assignee, type Ticket, type TicketComment } from '~/utils/supportTypes'
+import { avgResolutionMinutes, slaCompliancePercent, formatDuration } from '~/utils/supportKpis'
+import { useToast } from '~/composables/useToast'
+import TicketDetailDrawer from '~/components/support/TicketDetailDrawer.vue'
+import TicketCreateDrawer from '~/components/support/TicketCreateDrawer.vue'
 
 const api = useApi()
+const toast = useToast()
 
 const activeView = ref<'tickets' | 'chat'>('tickets')
 const statusFilter = ref('all')
+const priorityFilter = ref('all')
+const categoryFilter = ref('all')
+const assigneeFilter = ref('all')
+const searchQuery = ref('')
 const showTicketDrawer = ref(false)
 const showCreateModal = ref(false)
 
-const commentIsInternal = ref(false)
-const newCommentText = ref('')
 const chatInput = ref('')
 
 const isLoadingTickets = ref(false)
-const isLoadingTicketDetails = ref(false)
-const isUpdatingStatus = ref(false)
+const isUpdatingTicket = ref(false)
 const isPostingComment = ref(false)
 const isSubmittingTicket = ref(false)
 const isLoadingChannels = ref(false)
 const isLoadingMessages = ref(false)
 const isSendingMessage = ref(false)
-
-interface Ticket {
-  id: string
-  ticket_number: string
-  title: string
-  description: string
-  category: string
-  source: string
-  priority: string
-  status: string
-  reporter_name: string
-  assigned_to: string
-  sla_due_at: string
-  created_at: string
-  comments_count?: number
-}
-
-interface Comment {
-  id: string
-  ticket_id: string
-  author_name: string
-  comment_text: string
-  is_internal_note: boolean
-  created_at: string
-}
+const drawerError = ref('')
+const createError = ref('')
 
 interface Channel {
   id: string
@@ -591,59 +409,11 @@ interface Message {
   created_at: string
 }
 
-const tickets = ref<Ticket[]>([
-  {
-    id: '81000000-0000-0000-0000-000000000001',
-    ticket_number: 'TCK-20261018-001',
-    title: 'Thermal Printer ESC/POS Paper Jam on POS Register 01',
-    description: 'Cashier reports 80mm thermal receipt cutter jammed during peak lunch hour rush.',
-    category: 'pos_hardware',
-    source: 'internal_staff',
-    priority: 'urgent',
-    status: 'in_progress',
-    reporter_name: 'Sarah Jenkins (Cashier)',
-    assigned_to: 'Alex Rivera (Store IT)',
-    sla_due_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
-    created_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-    comments_count: 2,
-  },
-  {
-    id: '81000000-0000-0000-0000-000000000002',
-    ticket_number: 'TCK-20261018-002',
-    title: 'Customer Inquiry: Payment Confirmation for INV-2026-0089',
-    description: 'Apex Retailers asking via WhatsApp whether their wire payment was credited to account.',
-    category: 'billing',
-    source: 'whatsapp',
-    priority: 'medium',
-    status: 'assigned',
-    reporter_name: 'WhatsApp Inbound',
-    assigned_to: 'Elena Rostova (Accountant)',
-    sla_due_at: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
-    created_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-    comments_count: 1,
-  },
-])
 
-const commentsMap = ref<Record<string, Comment[]>>({
-  '81000000-0000-0000-0000-000000000001': [
-    {
-      id: 'c1',
-      ticket_id: '81000000-0000-0000-0000-000000000001',
-      author_name: 'Sarah Jenkins',
-      comment_text: 'Cutter jammed right after receipt #10492 printed.',
-      is_internal_note: false,
-      created_at: new Date(Date.now() - 9 * 60 * 1000).toISOString(),
-    },
-    {
-      id: 'c2',
-      ticket_id: '81000000-0000-0000-0000-000000000001',
-      author_name: 'Alex Rivera',
-      comment_text: 'Internal Note: Bringing a replacement thermal head from backup closet.',
-      is_internal_note: true,
-      created_at: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
-    },
-  ],
-})
+const tickets = ref<Ticket[]>([])
+const kpiTickets = ref<Ticket[]>([])
+const assignees = ref<Assignee[]>([])
+const commentsMap = ref<Record<string, TicketComment[]>>({})
 
 const channels = ref<Channel[]>([
   { id: '91000000-0000-0000-0000-000000000001', name: '#downtown-flagship-staff', channel_type: 'branch', unread_count: 0 },
@@ -686,36 +456,51 @@ const currentMessages = computed(() => {
 })
 
 const openTicketCount = computed(() => {
-  return tickets.value.filter((t) => t.status !== 'closed' && t.status !== 'resolved').length
+  return kpiTickets.value.filter((t) => t.status !== 'closed' && t.status !== 'resolved').length
 })
 
 const urgentTicketCount = computed(() => {
-  return tickets.value.filter((t) => t.priority === 'urgent' && t.status !== 'closed').length
+  return kpiTickets.value.filter((t) => t.priority === 'urgent' && t.status !== 'closed' && t.status !== 'resolved').length
 })
+
+const avgResolutionLabel = computed(() => formatDuration(avgResolutionMinutes(kpiTickets.value)))
+const slaPercent = computed(() => slaCompliancePercent(kpiTickets.value))
+const slaLabel = computed(() =>
+  slaPercent.value === null ? 'No SLA data yet' : `${slaPercent.value.toFixed(1)}% within SLA target`,
+)
 
 const totalUnreadChat = computed(() => {
   return channels.value.reduce((acc, c) => acc + c.unread_count, 0)
 })
 
-const filteredTickets = computed(() => {
-  if (statusFilter.value === 'all') return tickets.value
-  return tickets.value.filter((t) => t.status === statusFilter.value)
+const filterQuery = computed(() => {
+  const p = new URLSearchParams()
+  if (statusFilter.value !== 'all') p.set('status', statusFilter.value)
+  if (priorityFilter.value !== 'all') p.set('priority', priorityFilter.value)
+  if (categoryFilter.value !== 'all') p.set('category', categoryFilter.value)
+  if (assigneeFilter.value !== 'all') p.set('assigned_to', assigneeFilter.value)
+  if (searchQuery.value.trim()) p.set('q', searchQuery.value.trim())
+  const q = p.toString()
+  return q ? `?${q}` : ''
 })
 
-const newTicketForm = ref({
-  title: '',
-  description: '',
-  category: 'pos_hardware',
-  priority: 'urgent',
-})
+const errMsg = (res: { error?: { message?: string } }, fallback: string) => res.error?.message || fallback
 
 const fetchTickets = async () => {
   isLoadingTickets.value = true
   try {
-    const query = statusFilter.value !== 'all' ? `?status=${statusFilter.value}` : ''
+    const query = filterQuery.value
     const res = await api.get<Ticket[]>(`/support/tickets${query}`)
-    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+    if (res.success && Array.isArray(res.data)) {
       tickets.value = res.data
+      if (!query) {
+        kpiTickets.value = res.data
+      } else {
+        const all = await api.get<Ticket[]>('/support/tickets')
+        if (all.success && Array.isArray(all.data)) kpiTickets.value = all.data
+      }
+    } else {
+      toast.warning(errMsg(res, 'Could not load tickets'))
     }
   } catch (err) {
     console.error('Failed to fetch support tickets', err)
@@ -724,148 +509,109 @@ const fetchTickets = async () => {
   }
 }
 
-watch(statusFilter, () => {
-  fetchTickets()
+const fetchAssignees = async () => {
+  const res = await api.get<Assignee[]>('/support/assignees')
+  if (res.success && Array.isArray(res.data)) assignees.value = res.data
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(filterQuery, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(fetchTickets, 250)
 })
+onBeforeUnmount(() => clearTimeout(searchTimer))
+
+const replaceTicket = (t: Ticket) => {
+  const idx = tickets.value.findIndex((item) => item.id === t.id)
+  if (idx !== -1) tickets.value[idx] = t
+  const k = kpiTickets.value.findIndex((item) => item.id === t.id)
+  if (k !== -1) kpiTickets.value[k] = t
+  if (activeTicket.value?.id === t.id) activeTicket.value = t
+}
 
 const openTicketDrawer = async (t: Ticket) => {
   activeTicket.value = { ...t }
+  drawerError.value = ''
   showTicketDrawer.value = true
-  isLoadingTicketDetails.value = true
-  try {
-    const res = await api.get<{ ticket: Ticket; comments: Comment[] }>(`/support/tickets/${t.id}`)
-    if (res.success && res.data) {
-      if (res.data.ticket) {
-        activeTicket.value = res.data.ticket
-        const idx = tickets.value.findIndex(item => item.id === t.id)
-        if (idx !== -1) {
-          tickets.value[idx] = res.data.ticket
-        }
-      }
-      if (Array.isArray(res.data.comments)) {
-        commentsMap.value[t.id] = res.data.comments
-      }
-    }
-  } catch (err) {
-    console.error('Failed to fetch ticket details', err)
-  } finally {
-    isLoadingTicketDetails.value = false
+  const res = await api.get<{ ticket: Ticket; comments: TicketComment[] }>(`/support/tickets/${t.id}`)
+  if (res.success && res.data) {
+    if (res.data.ticket) replaceTicket(res.data.ticket)
+    if (Array.isArray(res.data.comments)) commentsMap.value[t.id] = res.data.comments
+  } else {
+    drawerError.value = errMsg(res, 'Could not load ticket details')
   }
 }
 
 const openNewTicketModal = () => {
-  newTicketForm.value = {
-    title: '',
-    description: '',
-    category: 'pos_hardware',
-    priority: 'urgent',
-  }
+  createError.value = ''
   showCreateModal.value = true
 }
 
-const submitNewTicket = async () => {
-  if (!newTicketForm.value.title.trim()) return
+const submitNewTicket = async (form: { title: string; description: string; category: string; priority: string; assigned_user_id?: string }) => {
   isSubmittingTicket.value = true
+  createError.value = ''
   try {
-    const payload = {
-      title: newTicketForm.value.title.trim(),
-      description: newTicketForm.value.description.trim(),
-      category: newTicketForm.value.category,
-      priority: newTicketForm.value.priority,
-      source: 'internal_staff',
-      reporter_name: 'Store Staff',
-    }
-    const res = await api.post<Ticket>('/support/tickets', payload)
+    const res = await api.post<Ticket>('/support/tickets', { ...form, source: 'internal_staff', reporter_name: 'Store Staff' })
     if (res.success && res.data) {
-      tickets.value.unshift(res.data)
       showCreateModal.value = false
+      toast.success(`Ticket ${res.data.ticket_number} created`)
+      await fetchTickets()
     } else {
-      const created: Ticket = {
-        id: Math.random().toString(),
-        ticket_number: `TCK-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-00${tickets.value.length + 1}`,
-        title: newTicketForm.value.title,
-        description: newTicketForm.value.description,
-        category: newTicketForm.value.category,
-        source: 'internal_staff',
-        priority: newTicketForm.value.priority,
-        status: 'new',
-        reporter_name: 'Store Staff',
-        assigned_to: 'Unassigned',
-        sla_due_at: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-        created_at: new Date().toISOString(),
-        comments_count: 0,
-      }
-      tickets.value.unshift(created)
-      showCreateModal.value = false
+      createError.value = errMsg(res, 'Could not create the ticket')
     }
-  } catch (err) {
-    console.error('Failed to submit new ticket', err)
   } finally {
     isSubmittingTicket.value = false
   }
 }
 
-const updateStatus = async () => {
+const updateStatus = async (status: string) => {
   if (!activeTicket.value) return
-  isUpdatingStatus.value = true
+  isUpdatingTicket.value = true
+  drawerError.value = ''
   try {
-    const res = await api.patch<any>(`/support/tickets/${activeTicket.value.id}/status`, {
-      status: activeTicket.value.status,
-    })
-    if (res.success) {
-      const idx = tickets.value.findIndex(item => item.id === activeTicket.value!.id)
-      if (idx !== -1) {
-        tickets.value[idx].status = activeTicket.value.status
-      }
-    }
-  } catch (err) {
-    console.error('Failed to update ticket status', err)
+    const res = await api.patch<Ticket>(`/support/tickets/${activeTicket.value.id}/status`, { status })
+    if (res.success && res.data) replaceTicket(res.data)
+    else drawerError.value = errMsg(res, 'Could not update the status')
   } finally {
-    isUpdatingStatus.value = false
+    isUpdatingTicket.value = false
   }
 }
 
-const postTicketComment = async () => {
-  if (!newCommentText.value.trim() || !activeTicket.value) return
-  isPostingComment.value = true
-  const text = newCommentText.value.trim()
-  const isInternal = commentIsInternal.value
+const assignTicket = async (userId: string | null) => {
+  if (!activeTicket.value) return
+  isUpdatingTicket.value = true
+  drawerError.value = ''
   try {
-    const payload = {
-      author_name: 'Store Staff',
-      comment_text: text,
-      is_internal_note: isInternal,
-    }
-    const res = await api.post<Comment>(`/support/tickets/${activeTicket.value.id}/comments`, payload)
+    const res = await api.patch<Ticket>(`/support/tickets/${activeTicket.value.id}/assign`, { assigned_user_id: userId })
     if (res.success && res.data) {
-      if (!commentsMap.value[activeTicket.value.id]) {
-        commentsMap.value[activeTicket.value.id] = []
-      }
-      commentsMap.value[activeTicket.value.id].push(res.data)
-      newCommentText.value = ''
-      commentIsInternal.value = false
-      const idx = tickets.value.findIndex(item => item.id === activeTicket.value!.id)
-      if (idx !== -1 && tickets.value[idx].comments_count !== undefined) {
-        tickets.value[idx].comments_count!++
-      }
+      replaceTicket(res.data)
+      toast.success(userId ? `Assigned to ${res.data.assigned_to}` : 'Ticket unassigned')
     } else {
-      const comment: Comment = {
-        id: Math.random().toString(),
-        ticket_id: activeTicket.value.id,
-        author_name: 'Store Staff',
-        comment_text: text,
-        is_internal_note: isInternal,
-        created_at: new Date().toISOString(),
-      }
-      if (!commentsMap.value[activeTicket.value.id]) {
-        commentsMap.value[activeTicket.value.id] = []
-      }
-      commentsMap.value[activeTicket.value.id].push(comment)
-      newCommentText.value = ''
-      commentIsInternal.value = false
+      drawerError.value = errMsg(res, 'Could not assign the ticket')
     }
-  } catch (err) {
-    console.error('Failed to post comment', err)
+  } finally {
+    isUpdatingTicket.value = false
+  }
+}
+
+const postTicketComment = async (payload: { text: string; internal: boolean }) => {
+  if (!activeTicket.value) return
+  isPostingComment.value = true
+  drawerError.value = ''
+  const id = activeTicket.value.id
+  try {
+    const res = await api.post<TicketComment>(`/support/tickets/${id}/comments`, {
+      author_name: 'Store Staff',
+      comment_text: payload.text,
+      is_internal_note: payload.internal,
+    })
+    if (res.success && res.data) {
+      commentsMap.value[id] = [...(commentsMap.value[id] || []), res.data]
+      const t = tickets.value.find((item) => item.id === id)
+      if (t) t.comments_count = (t.comments_count || 0) + 1
+    } else {
+      drawerError.value = errMsg(res, 'Could not post the comment')
+    }
   } finally {
     isPostingComment.value = false
   }
@@ -958,6 +704,7 @@ const formatTime = (iso: string) => {
 
 onMounted(() => {
   fetchTickets()
+  fetchAssignees()
   fetchChannels().then(() => {
     if (selectedChannel.value) {
       fetchChannelMessages(selectedChannel.value.id)
@@ -965,4 +712,3 @@ onMounted(() => {
   })
 })
 </script>
-
