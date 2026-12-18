@@ -9,6 +9,24 @@
       <template #actions>
         <div class="flex items-center gap-2">
           <BaseButton
+            v-can="'procurement:vendor:manage'"
+            variant="secondary"
+            size="sm"
+            @click="openVendorDrawer(null)"
+          >
+            <i class="ri-user-add-line mr-2" />
+            Add Vendor
+          </BaseButton>
+          <BaseButton
+            v-can="'procurement:bill:record'"
+            variant="secondary"
+            size="sm"
+            @click="showBillDrawer = true"
+          >
+            <i class="ri-file-add-line mr-2" />
+            Record Vendor Bill
+          </BaseButton>
+          <BaseButton
             variant="secondary"
             size="sm"
             @click="openReceiveGrnModal"
@@ -119,7 +137,7 @@
       </div>
 
       <!-- Main Data Table -->
-      <div class="overflow-x-auto">
+      <div v-if="activeTab !== 'vendors' && activeTab !== 'debit'" class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
@@ -292,6 +310,15 @@
                     >
                       Disburse
                     </button>
+                    <button
+                      v-can="'procurement:debit_note:create'"
+                      type="button"
+                      class="px-2 py-1 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs font-medium transition-colors"
+                      title="Issue a debit note against this bill"
+                      @click="openDebitNoteDrawer(bill)"
+                    >
+                      Debit Note
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -299,7 +326,128 @@
           </tbody>
         </table>
       </div>
+
+      <!-- Vendors Tab -->
+      <div v-if="activeTab === 'vendors'" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
+              <th class="py-2 px-4">Vendor</th>
+              <th class="py-2 px-4">Contact</th>
+              <th class="py-2 px-4">Tax ID</th>
+              <th class="py-2 px-4 text-right">Terms</th>
+              <th class="py-2 px-4 text-center">Status</th>
+              <th class="py-2 px-4 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <tr v-if="isLoadingVendors" class="animate-pulse">
+              <td colspan="6" class="py-4 px-4"><div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" /></td>
+            </tr>
+            <tr v-else-if="filteredVendors.length === 0">
+              <td colspan="6" class="py-8 text-center text-neutral-400">No vendors found. Click "Add Vendor" to register a supplier.</td>
+            </tr>
+            <tr
+              v-for="v in filteredVendors"
+              :key="v.id"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+            >
+              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ v.name }}</td>
+              <td class="py-4 px-4 text-neutral-500">
+                <div>{{ v.contact_person || '-' }}</div>
+                <div class="text-2xs text-neutral-400">{{ [v.email, v.phone].filter(Boolean).join(' / ') }}</div>
+              </td>
+              <td class="py-4 px-4 font-mono text-neutral-500">{{ v.tax_id || '-' }}</td>
+              <td class="py-4 px-4 font-mono text-right text-neutral-500">{{ v.payment_terms_days }} days</td>
+              <td class="py-4 px-4 text-center">
+                <BaseBadge :variant="v.is_active ? 'success' : 'neutral'" size="sm">
+                  {{ v.is_active ? 'Active' : 'Inactive' }}
+                </BaseBadge>
+              </td>
+              <td class="py-4 px-4 text-right">
+                <div v-can="'procurement:vendor:manage'" class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    class="p-2 rounded-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                    title="Edit vendor"
+                    @click="openVendorDrawer(v)"
+                  >
+                    <i class="ri-edit-line text-sm" />
+                  </button>
+                  <button
+                    v-if="v.is_active"
+                    type="button"
+                    class="p-2 rounded-sm text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                    title="Deactivate vendor"
+                    @click="confirmDeactivate(v)"
+                  >
+                    <i class="ri-delete-bin-line text-sm" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Debit Notes Tab -->
+      <div v-if="activeTab === 'debit'" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
+              <th class="py-2 px-4">Debit Note #</th>
+              <th class="py-2 px-4">Vendor</th>
+              <th class="py-2 px-4">Reason</th>
+              <th class="py-2 px-4">Issued</th>
+              <th class="py-2 px-4 text-right">Amount</th>
+              <th class="py-2 px-4 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <tr v-if="isLoadingDebitNotes" class="animate-pulse">
+              <td colspan="6" class="py-4 px-4"><div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" /></td>
+            </tr>
+            <tr v-else-if="filteredDebitNotes.length === 0">
+              <td colspan="6" class="py-8 text-center text-neutral-400">No debit notes issued yet. Use "Debit Note" on a vendor bill.</td>
+            </tr>
+            <tr
+              v-for="dn in filteredDebitNotes"
+              :key="dn.id"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+            >
+              <td class="py-4 px-4 font-mono font-medium text-primary">{{ dn.debit_note_number }}</td>
+              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ dn.vendor_name }}</td>
+              <td class="py-4 px-4 text-neutral-500">{{ dn.reason || '-' }}</td>
+              <td class="py-4 px-4 text-neutral-500">{{ formatDate(dn.created_at) }}</td>
+              <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">${{ dn.total_amount }}</td>
+              <td class="py-4 px-4 text-center">
+                <BaseBadge :variant="dn.status === 'applied_to_bill' ? 'success' : 'warning'" size="sm">
+                  {{ dn.status.replace(/_/g, ' ') }}
+                </BaseBadge>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </BaseCard>
+
+    <VendorDrawer v-model="showVendorDrawer" :vendor="editingVendor" @saved="onVendorSaved" />
+    <VendorBillDrawer
+      v-model="showBillDrawer"
+      :vendors="vendorList"
+      :purchase-orders="purchaseOrders"
+      @saved="onBillRecorded"
+    />
+    <DebitNoteDrawer v-model="showDebitNoteDrawer" :bill="debitNoteBill" @saved="onDebitNoteIssued" />
+    <BaseConfirmDialog
+      v-model="showDeactivateDialog"
+      title="Deactivate Vendor"
+      :message="`Deactivate ${vendorToDeactivate?.name}? Existing purchase orders and bills are kept; the vendor will no longer be offered for new documents.`"
+      confirm-text="Deactivate Vendor"
+      variant="danger"
+      :loading="isDeactivating"
+      @confirm="executeDeactivate"
+    />
 
     <!-- BaseDrawer: Create Purchase Order (Task 4.1) -->
     <BaseDrawer
@@ -759,6 +907,11 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, onMounted } from 'vue'
+import VendorDrawer, { type Vendor } from '~/components/procurement/VendorDrawer.vue'
+import VendorBillDrawer from '~/components/procurement/VendorBillDrawer.vue'
+import DebitNoteDrawer from '~/components/procurement/DebitNoteDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
+import { useToast } from '~/composables/useToast'
 
 const api = useApi()
 
@@ -890,10 +1043,36 @@ const disbursementAmount = ref<number | undefined>(undefined)
 const disbursementMethod = ref('bank_transfer')
 const disbursementReference = ref('')
 
+interface DebitNote {
+  id: string
+  debit_note_number: string
+  vendor_name: string
+  reason?: string
+  total_amount: string
+  status: string
+  created_at: string
+}
+
+const toast = useToast()
+const vendorsAll = ref<Vendor[]>([])
+const debitNotes = ref<DebitNote[]>([])
+const isLoadingVendors = ref(false)
+const isLoadingDebitNotes = ref(false)
+const showVendorDrawer = ref(false)
+const editingVendor = ref<Vendor | null>(null)
+const showBillDrawer = ref(false)
+const showDebitNoteDrawer = ref(false)
+const debitNoteBill = ref<VendorBill | null>(null)
+const showDeactivateDialog = ref(false)
+const vendorToDeactivate = ref<Vendor | null>(null)
+const isDeactivating = ref(false)
+
 const tabs = [
   { id: 'po', label: 'Purchase Orders (PO)' },
   { id: 'grn', label: 'Goods Received (GRN)' },
   { id: 'bills', label: 'Vendor Bills & 3-Way Match' },
+  { id: 'debit', label: 'Debit Notes' },
+  { id: 'vendors', label: 'Vendors' },
 ]
 
 // Calculations for PO Form
@@ -985,6 +1164,96 @@ const filteredBills = computed(() => {
   )
 })
 
+const filteredVendors = computed(() => {
+  const q = searchQuery.value.toLowerCase().trim()
+  return vendorsAll.value.filter(
+    (v) => !q || v.name.toLowerCase().includes(q) || (v.tax_id || '').toLowerCase().includes(q) || (v.email || '').toLowerCase().includes(q),
+  )
+})
+
+const filteredDebitNotes = computed(() => {
+  const q = searchQuery.value.toLowerCase().trim()
+  return debitNotes.value.filter(
+    (d) => !q || d.debit_note_number.toLowerCase().includes(q) || (d.vendor_name || '').toLowerCase().includes(q),
+  )
+})
+
+async function fetchVendors() {
+  isLoadingVendors.value = true
+  try {
+    const res = await api.get<Vendor[]>('/procurement/vendors')
+    if (res?.success && Array.isArray(res.data)) {
+      vendorsAll.value = res.data
+      vendorList.value = res.data.filter((v) => v.is_active !== false)
+    }
+  } finally {
+    isLoadingVendors.value = false
+  }
+}
+
+async function fetchDebitNotes() {
+  isLoadingDebitNotes.value = true
+  try {
+    const res = await api.get<DebitNote[]>('/procurement/debit-notes')
+    if (res?.success && Array.isArray(res.data)) debitNotes.value = res.data
+  } finally {
+    isLoadingDebitNotes.value = false
+  }
+}
+
+function openVendorDrawer(v: Vendor | null) {
+  editingVendor.value = v
+  showVendorDrawer.value = true
+}
+
+async function onVendorSaved(v: Vendor) {
+  toast.success(`Vendor ${v.name} saved`)
+  await fetchVendors()
+}
+
+function confirmDeactivate(v: Vendor) {
+  vendorToDeactivate.value = v
+  showDeactivateDialog.value = true
+}
+
+async function executeDeactivate() {
+  if (!vendorToDeactivate.value) return
+  isDeactivating.value = true
+  try {
+    const res = await api.delete<Vendor>(`/procurement/vendors/${vendorToDeactivate.value.id}`)
+    if (res?.success) {
+      toast.success(`Vendor ${vendorToDeactivate.value.name} deactivated`)
+      showDeactivateDialog.value = false
+      await fetchVendors()
+    } else {
+      toast.warning(res?.error?.message || 'Could not deactivate the vendor')
+    }
+  } finally {
+    isDeactivating.value = false
+  }
+}
+
+async function onBillRecorded(bill: VendorBill) {
+  if (bill.is_flagged) {
+    toast.warning(`Bill ${bill.bill_number} recorded with a 3-way match variance`)
+  } else {
+    toast.success(`Bill ${bill.bill_number} recorded`)
+  }
+  activeTab.value = 'bills'
+  await fetchVendorBills()
+}
+
+function openDebitNoteDrawer(bill: VendorBill) {
+  debitNoteBill.value = bill
+  showDebitNoteDrawer.value = true
+}
+
+async function onDebitNoteIssued(dn: DebitNote) {
+  toast.success(`Debit note ${dn.debit_note_number} issued`)
+  activeTab.value = 'debit'
+  await Promise.all([fetchDebitNotes(), fetchVendorBills()])
+}
+
 function formatDate(dateStr?: string) {
   if (!dateStr) return '-'
   return new Date(dateStr).toLocaleDateString([], {
@@ -1055,7 +1324,7 @@ async function fetchDependencies() {
     ])
 
     if (vendorsRes.status === 'fulfilled' && vendorsRes.value?.success && Array.isArray(vendorsRes.value.data) && vendorsRes.value.data.length > 0) {
-      vendorList.value = vendorsRes.value.data
+      vendorList.value = vendorsRes.value.data.filter((v: Vendor) => v.is_active !== false)
     } else {
       vendorList.value = [
         { id: '00000000-0000-0000-0000-000000000001', name: 'Highland Fabrics & Apparel Mills' },
@@ -1128,6 +1397,10 @@ async function refreshActiveTabData() {
     await fetchGRNs()
   } else if (activeTab.value === 'bills') {
     await fetchVendorBills()
+  } else if (activeTab.value === 'debit') {
+    await fetchDebitNotes()
+  } else if (activeTab.value === 'vendors') {
+    await fetchVendors()
   }
   isRefreshing.value = false
 }
@@ -1411,6 +1684,8 @@ onMounted(async () => {
     fetchPurchaseOrders(),
     fetchGRNs(),
     fetchVendorBills(),
+    fetchDebitNotes(),
+    fetchVendors(),
   ])
   const route = useRoute()
   if (route.query.action === 'new') {

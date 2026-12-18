@@ -314,6 +314,9 @@ func (h *Handler) Routes() chi.Router {
 
 	r.With(need(rbac.ProcurementBillView)).Get("/debit-notes", h.ListDebitNotes)
 	r.With(need(rbac.ProcurementVendorView)).Get("/vendors", h.ListVendors)
+	r.With(need(rbac.ProcurementVendorManage)).Post("/vendors", h.CreateVendor)
+	r.With(need(rbac.ProcurementVendorManage)).Put("/vendors/{id}", h.UpdateVendor)
+	r.With(need(rbac.ProcurementVendorManage)).Delete("/vendors/{id}", h.DeactivateVendor)
 
 	return r
 }
@@ -328,6 +331,8 @@ type Vendor struct {
 	Email            string    `json:"email,omitempty"`
 	TaxID            string    `json:"tax_id,omitempty"`
 	PaymentTermsDays int       `json:"payment_terms_days"`
+	Address          string    `json:"address,omitempty"`
+	IsActive         bool      `json:"is_active"`
 }
 
 // ListVendors returns suppliers registered for the organization.
@@ -336,7 +341,8 @@ func (h *Handler) ListVendors(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		rows, err := h.db.Query(r.Context(), `
 			SELECT id, organization_id, name, COALESCE(contact_person, ''), COALESCE(phone, ''),
-			       COALESCE(email, ''), COALESCE(tax_id, ''), payment_terms_days
+			       COALESCE(email, ''), COALESCE(tax_id, ''), payment_terms_days,
+			       COALESCE(address->>'text', ''), is_active
 			FROM vendors
 			WHERE organization_id = $1
 			ORDER BY name ASC
@@ -346,7 +352,7 @@ func (h *Handler) ListVendors(w http.ResponseWriter, r *http.Request) {
 			var list []Vendor
 			for rows.Next() {
 				var v Vendor
-				if err := rows.Scan(&v.ID, &v.OrganizationID, &v.Name, &v.ContactPerson, &v.Phone, &v.Email, &v.TaxID, &v.PaymentTermsDays); err == nil {
+				if err := rows.Scan(&v.ID, &v.OrganizationID, &v.Name, &v.ContactPerson, &v.Phone, &v.Email, &v.TaxID, &v.PaymentTermsDays, &v.Address, &v.IsActive); err == nil {
 					list = append(list, v)
 				}
 			}
@@ -359,9 +365,9 @@ func (h *Handler) ListVendors(w http.ResponseWriter, r *http.Request) {
 	}
 
 	list := []Vendor{
-		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001"), Name: "Highland Fabrics & Apparel Mills", PaymentTermsDays: 30},
-		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000002"), Name: "Artisan Gourmet Supply Co.", PaymentTermsDays: 15},
-		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000003"), Name: "Pacific Freight Logistix", PaymentTermsDays: 30},
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000001"), Name: "Highland Fabrics & Apparel Mills", PaymentTermsDays: 30, IsActive: true},
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000002"), Name: "Artisan Gourmet Supply Co.", PaymentTermsDays: 15, IsActive: true},
+		{ID: uuid.MustParse("00000000-0000-0000-0000-000000000003"), Name: "Pacific Freight Logistix", PaymentTermsDays: 30, IsActive: true},
 	}
 	response.JSON(w, http.StatusOK, list)
 }
@@ -1171,6 +1177,25 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
+		if !req.TotalAmount.GreaterThan(decimal.Zero) {
+			response.Error(w, http.StatusBadRequest, "VALIDATION_ERROR", "Bill total must be greater than zero")
+			return
+		}
+		var vendorOK bool
+		if err := h.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vendors WHERE id = $1 AND organization_id = $2)`,
+			req.VendorID, orgID).Scan(&vendorOK); err != nil || !vendorOK {
+			response.Error(w, http.StatusBadRequest, "INVALID_VENDOR", "Vendor not found")
+			return
+		}
+		if req.PurchaseOrderID != nil {
+			var poOK bool
+			if err := h.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purchase_orders WHERE id = $1 AND organization_id = $2 AND vendor_id = $3)`,
+				*req.PurchaseOrderID, orgID, req.VendorID).Scan(&poOK); err != nil || !poOK {
+				response.Error(w, http.StatusBadRequest, "INVALID_PO", "Purchase order not found for this vendor")
+				return
+			}
+		}
+
 		isFlagged := false
 		varianceNotes := ""
 
@@ -1640,6 +1665,11 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
+		if !req.TotalAmount.GreaterThan(decimal.Zero) {
+			response.Error(w, http.StatusBadRequest, "VALIDATION_ERROR", "Debit note amount must be greater than zero")
+			return
+		}
+
 		tx, err := h.db.Begin(ctx)
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "TX_ERROR", "Failed to start database transaction")
@@ -1682,8 +1712,14 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 			if newBalance.LessThanOrEqual(decimal.Zero) {
 				newBalance = decimal.Zero
 				newBillStatus = "paid"
+			} else {
+				newBillStatus = "partially_paid"
 			}
-			_, _ = tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3`, newPaid, newBillStatus, billID)
+			if _, err := tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3 AND organization_id = $4`, newPaid, newBillStatus, billID, orgID); err != nil {
+				slog.Error("applying debit note to bill", "error", err)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to apply debit note to bill")
+				return
+			}
 			dnStatus = "applied_to_bill"
 		}
 

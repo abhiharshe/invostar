@@ -23,6 +23,9 @@ func TestRoutePermissions(t *testing.T) {
 			"POST /vendor-bills/{id}/debit-notes": any(rbac.ProcurementDebitNoteCreate),
 			"GET /debit-notes":                    any(rbac.ProcurementBillView),
 			"GET /vendors":                        any(rbac.ProcurementVendorView),
+			"POST /vendors":                       any(rbac.ProcurementVendorManage),
+			"PUT /vendors/{id}":                   any(rbac.ProcurementVendorManage),
+			"DELETE /vendors/{id}":                any(rbac.ProcurementVendorManage),
 		},
 	}.Check(t, NewHandler(nil).Routes())
 }
