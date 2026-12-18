@@ -33,6 +33,7 @@ import (
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
+	"github.com/invostar/invostar/pkg/mailer"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/redis/go-redis/v9"
 )
@@ -176,6 +177,31 @@ func main() {
 
 	// Mount Domain Services
 	authHandler := auth.NewHandler(pool, rdb, jwtMgr)
+
+	// Transactional email: requests only enqueue into email_outbox; the worker below sends.
+	mailSender, smtpConfigured := mailer.NewFromEnv()
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	if pool != nil {
+		appURL := os.Getenv("FRONTEND_URL")
+		if appURL == "" {
+			appURL = "http://localhost:3000"
+		}
+		authHandler.WithMailer(mailer.PoolQueue{Pool: pool}, appURL)
+		if !smtpConfigured {
+			level := slog.LevelInfo
+			if env == "production" {
+				level = slog.LevelWarn
+			}
+			slog.Log(context.Background(), level, "SMTP_HOST/SMTP_FROM not set: queued emails are logged without content and dropped (password reset links will not be delivered)")
+		}
+		go func() {
+			defer close(workerDone)
+			mailer.NewWorker(pool, mailSender, mailer.WorkerConfig{}).Run(workerCtx)
+		}()
+	} else {
+		close(workerDone)
+	}
 	r.Mount("/api/v1/auth", authHandler.Routes())
 
 	onboardingHandler := onboarding.NewHandler(pool, jwtMgr)
@@ -247,6 +273,13 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+
+	stopWorker()
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+		slog.Warn("Mail worker did not stop before the shutdown deadline")
+	}
 
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("Forced shutdown error", slog.String("error", err.Error()))
