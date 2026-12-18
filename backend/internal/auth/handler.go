@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/jwt"
+	"github.com/invostar/invostar/pkg/mailer"
 	"github.com/invostar/invostar/pkg/password"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,6 +26,9 @@ type Handler struct {
 	db         *pgxpool.Pool
 	redis      *redis.Client
 	jwtManager *jwt.Manager
+
+	mailQueue    mailer.Queue
+	resetURLBase string
 }
 
 // NewHandler creates a new auth Handler.
@@ -33,6 +38,14 @@ func NewHandler(db *pgxpool.Pool, rdb *redis.Client, jwtMgr *jwt.Manager) *Handl
 		redis:      rdb,
 		jwtManager: jwtMgr,
 	}
+}
+
+// WithMailer enables password-reset emails. resetURLBase is the frontend origin the link
+// points at (for example https://app.example.com).
+func (h *Handler) WithMailer(q mailer.Queue, resetURLBase string) *Handler {
+	h.mailQueue = q
+	h.resetURLBase = resetURLBase
+	return h
 }
 
 // Routes returns a Chi router with mounted auth routes.
@@ -535,38 +548,74 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The response is identical whether or not the account exists, and never carries the token:
+	// the reset link only goes out by email.
 	if h.db != nil {
-		var userID, orgID uuid.UUID
-		err := h.db.QueryRow(r.Context(), `
-			SELECT u.id, u.organization_id
-			FROM users u
-			JOIN organizations o ON o.id = u.organization_id
-			WHERE LOWER(u.email) = $1
-		`, req.Email).Scan(&userID, &orgID)
-
-		if err == nil {
-			rawBytes := make([]byte, 24)
-			_, _ = rand.Read(rawBytes)
-			rawToken := hex.EncodeToString(rawBytes)
-			tokenHashBytes := sha256.Sum256([]byte(rawToken))
-			tokenHash := hex.EncodeToString(tokenHashBytes[:])
-
-			_, _ = h.db.Exec(r.Context(), `
-				INSERT INTO password_resets (organization_id, user_id, token_hash, expires_at, ip_address)
-				VALUES ($1, $2, $3, $4, $5)
-			`, orgID, userID, tokenHash, time.Now().Add(1*time.Hour), r.RemoteAddr)
-
-			response.JSON(w, http.StatusOK, map[string]interface{}{
-				"message":     "If the email is registered, a password reset token has been generated.",
-				"reset_token": rawToken,
-			})
-			return
-		}
+		h.issueResetLinks(r, req.Email, strings.TrimSpace(req.OrganizationCode))
 	}
 
 	response.JSON(w, http.StatusOK, map[string]string{
-		"message": "If the email is registered, a password reset token has been generated.",
+		"message": "If the email is registered, a password reset link has been sent.",
 	})
+}
+
+// issueResetLinks stores a single-use token and queues the email for every active account
+// matching the address (and organization code, when given). Failures are logged, never returned.
+func (h *Handler) issueResetLinks(r *http.Request, email, orgCode string) {
+	type account struct{ userID, orgID uuid.UUID }
+	rows, err := h.db.Query(r.Context(), `
+		SELECT u.id, u.organization_id
+		FROM users u
+		JOIN organizations o ON o.id = u.organization_id
+		WHERE LOWER(u.email) = $1 AND u.is_active = TRUE
+		  AND ($2 = '' OR LOWER(o.code) = LOWER($2))
+		LIMIT 5
+	`, email, orgCode)
+	if err != nil {
+		slog.Error("forgot-password: account lookup failed", slog.String("error", err.Error()))
+		return
+	}
+	var accounts []account
+	for rows.Next() {
+		var a account
+		if err := rows.Scan(&a.userID, &a.orgID); err == nil {
+			accounts = append(accounts, a)
+		}
+	}
+	rows.Close()
+
+	for _, a := range accounts {
+		rawBytes := make([]byte, 24)
+		if _, err := rand.Read(rawBytes); err != nil {
+			slog.Error("forgot-password: token generation failed")
+			return
+		}
+		rawToken := hex.EncodeToString(rawBytes)
+		tokenHashBytes := sha256.Sum256([]byte(rawToken))
+		tokenHash := hex.EncodeToString(tokenHashBytes[:])
+
+		if _, err := h.db.Exec(r.Context(), `
+			INSERT INTO password_resets (organization_id, user_id, token_hash, expires_at, ip_address)
+			VALUES ($1, $2, $3, $4, $5)
+		`, a.orgID, a.userID, tokenHash, time.Now().Add(1*time.Hour), r.RemoteAddr); err != nil {
+			slog.Error("forgot-password: storing reset token failed", slog.String("error", err.Error()))
+			continue
+		}
+		if h.mailQueue == nil {
+			continue
+		}
+		link := strings.TrimRight(h.resetURLBase, "/") + "/reset-password?token=" + rawToken
+		msg := mailer.Message{
+			To:      []string{email},
+			Subject: "Reset your Invostar password",
+			Text: "We received a request to reset your Invostar password.\n\n" +
+				"Open this link within one hour to choose a new password:\n" + link + "\n\n" +
+				"If you did not ask for this, you can ignore this email; your password stays the same.",
+		}
+		if err := h.mailQueue.Enqueue(r.Context(), a.orgID, "password_reset", msg); err != nil {
+			slog.Error("forgot-password: queueing email failed", slog.String("error", err.Error()))
+		}
+	}
 }
 
 // ResetPassword sets a new password if token is valid.
