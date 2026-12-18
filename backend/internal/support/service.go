@@ -10,9 +10,9 @@ import (
 
 var (
 	ErrInvalidStatusTransition = errors.New("invalid support ticket status transition")
-	ErrTicketNotFound           = errors.New("support ticket not found")
-	ErrChannelNotFound          = errors.New("chat channel not found")
-	ErrEmptyMessage             = errors.New("message cannot be empty")
+	ErrTicketNotFound          = errors.New("support ticket not found")
+	ErrChannelNotFound         = errors.New("chat channel not found")
+	ErrEmptyMessage            = errors.New("message cannot be empty")
 )
 
 // TicketStatus represents the support ticket lifecycle state.
@@ -62,7 +62,9 @@ type SupportTicket struct {
 	Status         TicketStatus   `json:"status"`
 	ReporterName   string         `json:"reporter_name"`
 	CustomerPhone  string         `json:"customer_phone,omitempty"`
-	AssignedTo     string         `json:"assigned_to,omitempty"`
+	AssignedTo     string         `json:"assigned_to,omitempty"` // assignee display name
+	AssignedUserID *uuid.UUID     `json:"assigned_user_id,omitempty"`
+	CustomerID     *uuid.UUID     `json:"customer_id,omitempty"`
 	SLADueAt       time.Time      `json:"sla_due_at"`
 	ResolvedAt     *time.Time     `json:"resolved_at,omitempty"`
 	CreatedAt      time.Time      `json:"created_at"`
@@ -163,4 +165,3 @@ func (s *Service) IsSLAOverdue(ticket SupportTicket, checkTime time.Time) bool {
 	}
 	return checkTime.After(ticket.SLADueAt)
 }
-

@@ -12,6 +12,8 @@ func TestRoutePermissions(t *testing.T) {
 	rbactest.Routes{
 		Open: []string{},
 		Gated: map[string][]string{
+			"GET /assignees":               any(rbac.TicketsTicketView),
+			"PATCH /tickets/{id}/assign":   any(rbac.TicketsTicketManage),
 			"GET /tickets":                 any(rbac.TicketsTicketView),
 			"POST /tickets":                any(rbac.TicketsTicketView),
 			"GET /tickets/{id}":            any(rbac.TicketsTicketView),

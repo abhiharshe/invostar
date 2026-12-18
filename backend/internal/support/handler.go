@@ -24,7 +24,11 @@ type CreateTicketRequest struct {
 	Priority      TicketPriority `json:"priority"`
 	ReporterName  string         `json:"reporter_name"`
 	CustomerPhone string         `json:"customer_phone,omitempty"`
-	AssignedTo    string         `json:"assigned_to,omitempty"`
+	AssignedTo    string         `json:"assigned_to,omitempty"` // mock mode only; Postgres mode uses assigned_user_id
+	// Optional links, each verified to belong to the caller's organization.
+	AssignedUserID *uuid.UUID `json:"assigned_user_id,omitempty"`
+	BranchID       *uuid.UUID `json:"branch_id,omitempty"`
+	CustomerID     *uuid.UUID `json:"customer_id,omitempty"`
 }
 
 type UpdateTicketStatusRequest struct {
@@ -102,10 +106,12 @@ func (h *Handler) Routes() chi.Router {
 
 	need := rbac.RequirePermission
 
+	r.With(need(rbac.TicketsTicketView)).Get("/assignees", h.GetAssignees)
 	r.With(need(rbac.TicketsTicketView)).Get("/tickets", h.GetTickets)
 	r.With(need(rbac.TicketsTicketView)).Post("/tickets", h.CreateTicket)
 	r.With(need(rbac.TicketsTicketView)).Get("/tickets/{id}", h.GetTicketDetails)
 	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/status", h.UpdateTicketStatus)
+	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/assign", h.AssignTicket)
 	r.With(need(rbac.TicketsTicketView)).Post("/tickets/{id}/comments", h.PostComment)
 
 	r.With(need(rbac.ChatMessageView)).Get("/channels", h.GetChannels)
@@ -237,80 +243,55 @@ func (h *Handler) seedMockSupport() {
 	}
 }
 
-// GetTickets lists tickets with optional query filters.
+// GetTickets lists tickets with optional filters: status, priority, category, source, assigned_to
+// (a user id, "me" or "unassigned") and q (free-text search).
 func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
-	statusFilter := r.URL.Query().Get("status")
-	priorityFilter := r.URL.Query().Get("priority")
-
 	if h.db != nil {
-		orgID := getOrganizationID(r)
-		ctx := r.Context()
-
-		query := `
-			SELECT st.id, st.organization_id, st.branch_id, st.ticket_number, st.title, st.description,
-			       st.category, st.source, st.priority, st.status,
-			       COALESCE(rep.name, 'Staff') AS reporter_name,
-			       COALESCE(st.customer_phone, ''),
-			       COALESCE(asg.name, 'Unassigned') AS assigned_to,
-			       st.sla_due_at, st.resolved_at, st.created_at, st.updated_at,
-			       (SELECT COUNT(*) FROM ticket_comments tc WHERE tc.ticket_id = st.id) AS comments_count
-			FROM support_tickets st
-			LEFT JOIN users rep ON rep.id = st.reporter_user_id
-			LEFT JOIN users asg ON asg.id = st.assigned_user_id
-			WHERE st.organization_id = $1
-		`
-		args := []interface{}{orgID}
-		argIdx := 2
-
-		if statusFilter != "" && statusFilter != "all" {
-			query += fmt.Sprintf(" AND st.status = $%d", argIdx)
-			args = append(args, statusFilter)
-			argIdx++
-		}
-		if priorityFilter != "" && priorityFilter != "all" {
-			query += fmt.Sprintf(" AND st.priority = $%d", argIdx)
-			args = append(args, priorityFilter)
-			argIdx++
-		}
-
-		query += " ORDER BY st.created_at DESC LIMIT 100"
-
-		rows, err := h.db.Query(ctx, query, args...)
-		if err == nil {
-			var list []*SupportTicket
-			for rows.Next() {
-				var t SupportTicket
-				var prioStr, statStr string
-				var resolvedAt *time.Time
-				if scanErr := rows.Scan(
-					&t.ID, &t.OrganizationID, &t.BranchID, &t.TicketNumber, &t.Title, &t.Description,
-					&t.Category, &t.Source, &prioStr, &statStr,
-					&t.ReporterName, &t.CustomerPhone, &t.AssignedTo,
-					&t.SLADueAt, &resolvedAt, &t.CreatedAt, &t.UpdatedAt, &t.CommentsCount,
-				); scanErr == nil {
-					t.Priority = TicketPriority(prioStr)
-					t.Status = TicketStatus(statStr)
-					t.ResolvedAt = resolvedAt
-					list = append(list, &t)
-				}
-			}
-			rows.Close()
-			if len(list) > 0 {
-				response.JSON(w, http.StatusOK, list)
-				return
-			}
-		}
+		h.listTicketsDB(w, r)
+		return
 	}
-
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
+	qp := r.URL.Query()
+	statusFilter, priorityFilter := qp.Get("status"), qp.Get("priority")
+	categoryFilter, sourceFilter, assignedFilter := qp.Get("category"), qp.Get("source"), qp.Get("assigned_to")
+	search := strings.ToLower(strings.TrimSpace(qp.Get("q")))
+	orgID := getOrganizationID(r)
+
 	list := make([]*SupportTicket, 0, len(h.tickets))
 	for _, t := range h.tickets {
+		if t.OrganizationID != orgID {
+			continue
+		}
 		if statusFilter != "" && statusFilter != "all" && string(t.Status) != statusFilter {
 			continue
 		}
 		if priorityFilter != "" && priorityFilter != "all" && string(t.Priority) != priorityFilter {
+			continue
+		}
+		if categoryFilter != "" && t.Category != categoryFilter {
+			continue
+		}
+		if sourceFilter != "" && t.Source != sourceFilter {
+			continue
+		}
+		switch assignedFilter {
+		case "":
+		case "unassigned":
+			if t.AssignedUserID != nil || t.AssignedTo != "" {
+				continue
+			}
+		case "me":
+			if t.AssignedUserID == nil || *t.AssignedUserID != getUserID(r) {
+				continue
+			}
+		default:
+			if t.AssignedUserID == nil || t.AssignedUserID.String() != assignedFilter {
+				continue
+			}
+		}
+		if search != "" && !strings.Contains(strings.ToLower(t.Title+" "+t.Description+" "+t.TicketNumber+" "+t.ReporterName), search) {
 			continue
 		}
 		list = append(list, t)
@@ -322,8 +303,7 @@ func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
 // CreateTicket creates a new support escalation.
 func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 	var req CreateTicketRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -335,87 +315,30 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 	if req.Priority == "" {
 		req.Priority = PriorityMedium
 	}
+	if !validPriority(req.Priority) {
+		response.Error(w, http.StatusBadRequest, "INVALID_PRIORITY", "priority must be urgent, high, medium or low")
+		return
+	}
 	if req.Category == "" {
 		req.Category = "customer"
 	}
 	if req.Source == "" {
 		req.Source = "internal_staff"
 	}
-
-	orgID := getOrganizationID(r)
-	ctx := r.Context()
-	now := time.Now().UTC()
-	slaDue := h.service.CalculateSLADueDate(now, req.Priority)
-
 	if h.db != nil {
-		var count int
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM support_tickets WHERE organization_id = $1`, orgID).Scan(&count)
-		ticketNumber := fmt.Sprintf("TCK-%s-%04d-%s", now.Format("20060102"), count+1, strings.ToUpper(uuid.New().String()[:4]))
-
-		var reporterIDPtr *uuid.UUID
-		reporterID := getUserID(r)
-		if reporterID == uuid.Nil {
-			_ = h.db.QueryRow(ctx, `SELECT id FROM users WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&reporterID)
-		}
-		if reporterID != uuid.Nil {
-			reporterIDPtr = &reporterID
-		}
-
-		ticketID := uuid.New()
-		_, err := h.db.Exec(ctx, `
-			INSERT INTO support_tickets (
-				id, organization_id, ticket_number, title, description,
-				category, source, priority, status, reporter_user_id,
-				customer_phone, sla_due_at, created_at, updated_at
-			) VALUES (
-				$1, $2, $3, $4, $5,
-				$6, $7, $8, $9, $10,
-				$11, $12, $13, $14
-			)
-		`, ticketID, orgID, ticketNumber, req.Title, req.Description,
-			req.Category, req.Source, string(req.Priority), string(StatusNew),
-			reporterIDPtr, req.CustomerPhone, slaDue, now, now)
-		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "failed to create ticket: "+err.Error())
-			return
-		}
-
-		ticket := &SupportTicket{
-			ID:             ticketID,
-			OrganizationID: orgID,
-			TicketNumber:   ticketNumber,
-			Title:          req.Title,
-			Description:    req.Description,
-			Category:       req.Category,
-			Source:         req.Source,
-			Priority:       req.Priority,
-			Status:         StatusNew,
-			ReporterName:   req.ReporterName,
-			CustomerPhone:  req.CustomerPhone,
-			AssignedTo:     req.AssignedTo,
-			SLADueAt:       slaDue,
-			CreatedAt:      now,
-			UpdatedAt:      now,
-			CommentsCount:  0,
-		}
-
-		h.mockMu.Lock()
-		h.tickets[ticket.ID.String()] = ticket
-		h.comments[ticket.ID.String()] = make([]*TicketComment, 0)
-		h.mockMu.Unlock()
-
-		response.JSON(w, http.StatusCreated, ticket)
+		h.createTicketDB(w, r, req)
 		return
 	}
 
+	now := time.Now().UTC()
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	ticketNumber := fmt.Sprintf("TCK-%s-%03d", now.Format("20060102"), len(h.tickets)+1)
 	ticket := &SupportTicket{
 		ID:             uuid.New(),
-		OrganizationID: orgID,
-		TicketNumber:   ticketNumber,
+		OrganizationID: getOrganizationID(r),
+		BranchID:       req.BranchID,
+		TicketNumber:   fmt.Sprintf("TCK-%s-%03d", now.Format("20060102"), len(h.tickets)+1),
 		Title:          req.Title,
 		Description:    req.Description,
 		Category:       req.Category,
@@ -425,10 +348,14 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 		ReporterName:   req.ReporterName,
 		CustomerPhone:  req.CustomerPhone,
 		AssignedTo:     req.AssignedTo,
-		SLADueAt:       slaDue,
+		AssignedUserID: req.AssignedUserID,
+		CustomerID:     req.CustomerID,
+		SLADueAt:       h.service.CalculateSLADueDate(now, req.Priority),
 		CreatedAt:      now,
 		UpdatedAt:      now,
-		CommentsCount:  0,
+	}
+	if ticket.AssignedUserID != nil {
+		ticket.Status = StatusAssigned
 	}
 
 	h.tickets[ticket.ID.String()] = ticket
@@ -439,146 +366,45 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 
 // GetTicketDetails returns ticket information and comments thread.
 func (h *Handler) GetTicketDetails(w http.ResponseWriter, r *http.Request) {
-	ticketIDStr := chi.URLParam(r, "id")
-
 	if h.db != nil {
-		tID, err := uuid.Parse(ticketIDStr)
-		if err == nil {
-			orgID := getOrganizationID(r)
-			ctx := r.Context()
-
-			var t SupportTicket
-			var prioStr, statStr string
-			var resolvedAt *time.Time
-			tErr := h.db.QueryRow(ctx, `
-				SELECT st.id, st.organization_id, st.branch_id, st.ticket_number, st.title, st.description,
-				       st.category, st.source, st.priority, st.status,
-				       COALESCE(rep.name, 'Staff'), COALESCE(st.customer_phone, ''),
-				       COALESCE(asg.name, 'Unassigned'), st.sla_due_at, st.resolved_at,
-				       st.created_at, st.updated_at
-				FROM support_tickets st
-				LEFT JOIN users rep ON rep.id = st.reporter_user_id
-				LEFT JOIN users asg ON asg.id = st.assigned_user_id
-				WHERE st.id = $1 AND st.organization_id = $2
-			`, tID, orgID).Scan(
-				&t.ID, &t.OrganizationID, &t.BranchID, &t.TicketNumber, &t.Title, &t.Description,
-				&t.Category, &t.Source, &prioStr, &statStr,
-				&t.ReporterName, &t.CustomerPhone, &t.AssignedTo,
-				&t.SLADueAt, &resolvedAt, &t.CreatedAt, &t.UpdatedAt,
-			)
-			if tErr == nil {
-				t.Priority = TicketPriority(prioStr)
-				t.Status = TicketStatus(statStr)
-				t.ResolvedAt = resolvedAt
-
-				comments := make([]*TicketComment, 0)
-				cRows, cErr := h.db.Query(ctx, `
-					SELECT tc.id, tc.ticket_id, COALESCE(u.name, 'Staff'),
-					       tc.comment_text, tc.is_internal_note, tc.created_at
-					FROM ticket_comments tc
-					LEFT JOIN users u ON u.id = tc.author_user_id
-					WHERE tc.ticket_id = $1
-					ORDER BY tc.created_at ASC
-				`, tID)
-				if cErr == nil {
-					for cRows.Next() {
-						var c TicketComment
-						if scErr := cRows.Scan(&c.ID, &c.TicketID, &c.AuthorName, &c.CommentText, &c.IsInternalNote, &c.CreatedAt); scErr == nil {
-							comments = append(comments, &c)
-						}
-					}
-					cRows.Close()
-				}
-				t.CommentsCount = len(comments)
-
-				data := map[string]interface{}{
-					"ticket":   t,
-					"comments": comments,
-				}
-				response.JSON(w, http.StatusOK, data)
-				return
-			}
-		}
+		h.ticketDetailsDB(w, r)
+		return
 	}
+	ticketID := chi.URLParam(r, "id")
 
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
-	ticket, exists := h.tickets[ticketIDStr]
-	if !exists {
+	ticket, exists := h.tickets[ticketID]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
 
-	comments := h.comments[ticketIDStr]
+	comments := h.comments[ticketID]
 	if comments == nil {
 		comments = make([]*TicketComment, 0)
 	}
 
-	data := map[string]interface{}{
-		"ticket":   ticket,
-		"comments": comments,
-	}
-
-	response.JSON(w, http.StatusOK, data)
+	response.JSON(w, http.StatusOK, map[string]interface{}{"ticket": ticket, "comments": comments})
 }
 
 // UpdateTicketStatus transitions the state machine.
 func (h *Handler) UpdateTicketStatus(w http.ResponseWriter, r *http.Request) {
-	ticketIDStr := chi.URLParam(r, "id")
-
 	var req UpdateTicketStatusRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if h.db != nil {
+		h.updateStatusDB(w, r, req)
 		return
 	}
 
-	if h.db != nil {
-		tID, err := uuid.Parse(ticketIDStr)
-		if err == nil {
-			orgID := getOrganizationID(r)
-			ctx := r.Context()
-
-			var curStatusStr string
-			err = h.db.QueryRow(ctx, `SELECT status FROM support_tickets WHERE id = $1 AND organization_id = $2`, tID, orgID).Scan(&curStatusStr)
-			if err != nil {
-				goto mockUpdateFallback
-			}
-
-			if err := h.service.ValidateStatusTransition(TicketStatus(curStatusStr), req.Status); err != nil {
-				response.Error(w, http.StatusBadRequest, "INVALID_TRANSITION", err.Error())
-				return
-			}
-
-			now := time.Now().UTC()
-			var resolvedAt *time.Time
-			if req.Status == StatusResolved || req.Status == StatusClosed {
-				resolvedAt = &now
-			}
-
-			_, err = h.db.Exec(ctx, `
-				UPDATE support_tickets
-				SET status = $1, resolved_at = $2, updated_at = $3
-				WHERE id = $4 AND organization_id = $5
-			`, string(req.Status), resolvedAt, now, tID, orgID)
-			if err != nil {
-				goto mockUpdateFallback
-			}
-
-			response.JSON(w, http.StatusOK, map[string]interface{}{
-				"id":     tID,
-				"status": req.Status,
-			})
-			return
-		}
-	}
-
-mockUpdateFallback:
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	ticket, exists := h.tickets[ticketIDStr]
-	if !exists {
+	ticket, exists := h.tickets[chi.URLParam(r, "id")]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
@@ -593,6 +419,8 @@ mockUpdateFallback:
 	if req.Status == StatusResolved || req.Status == StatusClosed {
 		now := time.Now()
 		ticket.ResolvedAt = &now
+	} else {
+		ticket.ResolvedAt = nil
 	}
 
 	response.JSON(w, http.StatusOK, ticket)
@@ -600,72 +428,25 @@ mockUpdateFallback:
 
 // PostComment appends a comment or internal note to a ticket.
 func (h *Handler) PostComment(w http.ResponseWriter, r *http.Request) {
-	ticketIDStr := chi.URLParam(r, "id")
-
 	var req PostCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
 		return
 	}
-
 	if req.CommentText == "" {
 		response.Error(w, http.StatusBadRequest, "EMPTY_COMMENT", "comment text is required")
 		return
 	}
-
 	if h.db != nil {
-		tID, err := uuid.Parse(ticketIDStr)
-		if err == nil {
-			orgID := getOrganizationID(r)
-			ctx := r.Context()
-
-			var existsID uuid.UUID
-			err = h.db.QueryRow(ctx, `SELECT id FROM support_tickets WHERE id = $1 AND organization_id = $2`, tID, orgID).Scan(&existsID)
-			if err != nil {
-				goto mockCommentFallback
-			}
-
-			var authorIDPtr *uuid.UUID
-			authorID := getUserID(r)
-			if authorID == uuid.Nil {
-				_ = h.db.QueryRow(ctx, `SELECT id FROM users WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&authorID)
-			}
-			if authorID != uuid.Nil {
-				authorIDPtr = &authorID
-			}
-
-			now := time.Now().UTC()
-			commentID := uuid.New()
-			_, err = h.db.Exec(ctx, `
-				INSERT INTO ticket_comments (
-					id, ticket_id, author_user_id, comment_text, is_internal_note, created_at
-				) VALUES ($1, $2, $3, $4, $5, $6)
-			`, commentID, tID, authorIDPtr, req.CommentText, req.IsInternalNote, now)
-			if err != nil {
-				goto mockCommentFallback
-			}
-
-			_, _ = h.db.Exec(ctx, `UPDATE support_tickets SET updated_at = $1 WHERE id = $2`, now, tID)
-
-			comment := &TicketComment{
-				ID:             commentID,
-				TicketID:       tID,
-				AuthorName:     req.AuthorName,
-				CommentText:    req.CommentText,
-				IsInternalNote: req.IsInternalNote,
-				CreatedAt:      now,
-			}
-			response.JSON(w, http.StatusCreated, comment)
-			return
-		}
+		h.postCommentDB(w, r, req)
+		return
 	}
 
-mockCommentFallback:
+	ticketID := chi.URLParam(r, "id")
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	ticket, exists := h.tickets[ticketIDStr]
-	if !exists {
+	ticket, exists := h.tickets[ticketID]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
@@ -679,11 +460,52 @@ mockCommentFallback:
 		CreatedAt:      time.Now(),
 	}
 
-	h.comments[ticketIDStr] = append(h.comments[ticketIDStr], comment)
-	ticket.CommentsCount = len(h.comments[ticketIDStr])
+	h.comments[ticketID] = append(h.comments[ticketID], comment)
+	ticket.CommentsCount = len(h.comments[ticketID])
 	ticket.UpdatedAt = time.Now()
 
 	response.JSON(w, http.StatusCreated, comment)
+}
+
+// AssignTicket assigns a ticket to a staff member of the caller's organization, or unassigns it
+// when assigned_user_id is null.
+func (h *Handler) AssignTicket(w http.ResponseWriter, r *http.Request) {
+	var req AssignTicketRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if h.db != nil {
+		h.assignDB(w, r, req)
+		return
+	}
+	h.mockMu.Lock()
+	defer h.mockMu.Unlock()
+	ticket, exists := h.tickets[chi.URLParam(r, "id")]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
+		return
+	}
+	ticket.AssignedUserID, ticket.AssignedTo = nil, ""
+	if req.AssignedUserID != nil {
+		ticket.AssignedUserID = req.AssignedUserID
+		ticket.AssignedTo = "Staff " + req.AssignedUserID.String()[:8]
+		if ticket.Status == StatusNew {
+			ticket.Status = StatusAssigned
+		}
+	} else if ticket.Status == StatusAssigned {
+		ticket.Status = StatusNew
+	}
+	ticket.UpdatedAt = time.Now()
+	response.JSON(w, http.StatusOK, ticket)
+}
+
+// GetAssignees lists the active staff of the caller's organization a ticket can be assigned to.
+func (h *Handler) GetAssignees(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		h.listAssigneesDB(w, r)
+		return
+	}
+	response.JSON(w, http.StatusOK, []Assignee{})
 }
 
 // GetChannels returns list of active team chat channels.
