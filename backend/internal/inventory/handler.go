@@ -27,13 +27,13 @@ import (
 )
 
 var (
-	ErrInsufficientStock  = errors.New("insufficient available stock on hand")
-	ErrTransferNotFound   = errors.New("stock transfer not found")
-	ErrTransferNotDraft   = errors.New("only draft transfers can be dispatched")
-	ErrTransferNotSent    = errors.New("only dispatched transfers can be received")
-	ErrInvalidWarehouse   = errors.New("warehouse not found or inactive in organization")
-	ErrInvalidVariant     = errors.New("product variant SKU not found in organization")
-	ErrInvalidQuantity    = errors.New("quantity must be greater than zero")
+	ErrInsufficientStock = errors.New("insufficient available stock on hand")
+	ErrTransferNotFound  = errors.New("stock transfer not found")
+	ErrTransferNotDraft  = errors.New("only draft transfers can be dispatched")
+	ErrTransferNotSent   = errors.New("only dispatched transfers can be received")
+	ErrInvalidWarehouse  = errors.New("warehouse not found or inactive in organization")
+	ErrInvalidVariant    = errors.New("product variant SKU not found in organization")
+	ErrInvalidQuantity   = errors.New("quantity must be greater than zero")
 )
 
 // Handler manages multi-warehouse stock balances, ledger audit, and transfers.
@@ -84,6 +84,13 @@ func (h *Handler) Routes() http.Handler {
 
 	// Mutating routes
 	r.With(need(rbac.InventoryAdjustCreate)).Post("/adjustments", h.CreateAdjustment)
+	r.With(need(rbac.InventoryStocktakeManage)).Get("/stocktakes", h.ListStocktakes)
+	r.With(need(rbac.InventoryStocktakeManage)).Get("/stocktakes/{id}", h.GetStocktake)
+	r.With(need(rbac.InventoryStocktakeManage)).Post("/stocktakes", h.CreateStocktake)
+	r.With(need(rbac.InventoryStocktakeManage)).Put("/stocktakes/{id}/counts", h.SaveStocktakeCounts)
+	r.With(need(rbac.InventoryStocktakeManage)).Post("/stocktakes/{id}/submit", h.SubmitStocktake)
+	r.With(need(rbac.InventoryStocktakeManage)).Post("/stocktakes/{id}/approve", h.ApproveStocktake)
+	r.With(need(rbac.InventoryStocktakeManage)).Post("/stocktakes/{id}/cancel", h.CancelStocktake)
 	r.With(need(rbac.InventoryTransferCreate)).Post("/transfers", h.CreateTransfer)
 	r.With(need(rbac.InventoryTransferApprove)).Post("/transfers/{id}/dispatch", h.DispatchTransfer)
 	r.With(need(rbac.InventoryTransferReceive)).Post("/transfers/{id}/receive", h.ReceiveTransfer)
@@ -552,101 +559,19 @@ func (h *Handler) CreateAdjustment(w http.ResponseWriter, r *http.Request) {
 
 		var finalBalance decimal.Decimal
 		err := database.WithTransaction(ctx, h.db, func(tx pgx.Tx) error {
-			// Verify warehouse belongs to organization
-			var whExists bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM warehouses WHERE id = $1 AND organization_id = $2 AND is_active = TRUE)
-			`, req.WarehouseID, orgID).Scan(&whExists); err != nil || !whExists {
-				return ErrInvalidWarehouse
+			if blocked, err := warehouseHasOpenStocktake(ctx, tx, orgID, req.WarehouseID); err != nil {
+				return err
+			} else if blocked {
+				return ErrStocktakeInProgress
 			}
-
-			// Verify variant belongs to organization and capture unit cost
-			var unitCost decimal.Decimal
-			if err := tx.QueryRow(ctx, `
-				SELECT cost_price FROM product_variants WHERE id = $1 AND organization_id = $2
-			`, req.VariantID, orgID).Scan(&unitCost); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return ErrInvalidVariant
-				}
+			bal, err := applyAdjustmentTx(ctx, tx, orgID, id.UserID, adjustmentInput{
+				AdjID: adjID, AdjNumber: adjNumber, WarehouseID: req.WarehouseID, VariantID: req.VariantID,
+				Quantity: req.QuantityAdjusted, ReasonCode: req.ReasonCode, Notes: req.Notes,
+			})
+			if err != nil {
 				return err
 			}
-
-			// Ensure stock_levels row exists before taking exclusive FOR UPDATE lock
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
-				VALUES ($1, $2, $3, 0)
-				ON CONFLICT (warehouse_id, variant_id) DO NOTHING
-			`, orgID, req.WarehouseID, req.VariantID); err != nil {
-				return fmt.Errorf("initializing stock level row: %w", err)
-			}
-
-			var currentStock decimal.Decimal
-			if err := tx.QueryRow(ctx, `
-				SELECT quantity_on_hand FROM stock_levels
-				WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3
-				FOR UPDATE
-			`, orgID, req.WarehouseID, req.VariantID).Scan(&currentStock); err != nil {
-				return fmt.Errorf("locking stock level: %w", err)
-			}
-
-			newBalance := currentStock.Add(req.QuantityAdjusted)
-			if newBalance.IsNegative() {
-				return ErrInsufficientStock
-			}
-
-			if _, err := tx.Exec(ctx, `
-				UPDATE stock_levels
-				SET quantity_on_hand = $1, updated_at = NOW()
-				WHERE organization_id = $2 AND warehouse_id = $3 AND variant_id = $4
-			`, newBalance, orgID, req.WarehouseID, req.VariantID); err != nil {
-				return fmt.Errorf("updating stock level: %w", err)
-			}
-
-			// Record adjustment header & item if authorized user exists in DB
-			if id.UserID != uuid.Nil {
-				var userExists bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND organization_id = $2)`, id.UserID, orgID).Scan(&userExists); err == nil && userExists {
-					if _, err := tx.Exec(ctx, `
-						INSERT INTO stock_adjustments (
-							id, organization_id, warehouse_id, adjustment_number, reason_code, authorized_by_user_id, notes
-						) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
-					`, adjID, orgID, req.WarehouseID, adjNumber, req.ReasonCode, id.UserID, strings.TrimSpace(req.Notes)); err != nil {
-						return fmt.Errorf("inserting stock adjustment header: %w", err)
-					}
-					if _, err := tx.Exec(ctx, `
-						INSERT INTO stock_adjustment_items (
-							adjustment_id, variant_id, quantity_adjusted, unit_cost
-						) VALUES ($1, $2, $3, $4)
-					`, adjID, req.VariantID, req.QuantityAdjusted, unitCost); err != nil {
-						return fmt.Errorf("inserting stock adjustment item: %w", err)
-					}
-				}
-			}
-
-			// Insert immutable stock ledger entry
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO stock_ledger_entries (
-					organization_id, warehouse_id, variant_id, quantity_change, balance_after,
-					unit_cost, reference_type, reference_id
-				) VALUES ($1, $2, $3, $4, $5, $6, 'adjustment', $7)
-			`, orgID, req.WarehouseID, req.VariantID, req.QuantityAdjusted, newBalance, unitCost, adjID); err != nil {
-				return fmt.Errorf("inserting stock ledger entry: %w", err)
-			}
-
-			adjValue := req.QuantityAdjusted.Abs().Mul(unitCost).Round(2)
-			if adjValue.GreaterThan(decimal.Zero) {
-				debitAcct, creditAcct := accounting.AcctInventory, accounting.AcctInventoryShrinkage
-				if req.QuantityAdjusted.IsNegative() {
-					debitAcct, creditAcct = accounting.AcctInventoryShrinkage, accounting.AcctInventory
-				}
-				if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "stock_adjustment", adjID,
-					fmt.Sprintf("Stock Adjustment %s (%s)", adjNumber, req.ReasonCode), nil,
-					debitAcct, creditAcct, adjValue); err != nil {
-					return fmt.Errorf("posting stock adjustment journal: %w", err)
-				}
-			}
-
-			finalBalance = newBalance
+			finalBalance = bal
 			return nil
 		})
 
@@ -654,6 +579,8 @@ func (h *Handler) CreateAdjustment(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case errors.Is(err, ErrInsufficientStock):
 				response.Error(w, http.StatusConflict, "INSUFFICIENT_STOCK", err.Error())
+			case errors.Is(err, ErrStocktakeInProgress):
+				response.Error(w, http.StatusConflict, "STOCKTAKE_IN_PROGRESS", err.Error())
 			case errors.Is(err, ErrInvalidWarehouse):
 				response.Error(w, http.StatusNotFound, "WAREHOUSE_NOT_FOUND", err.Error())
 			case errors.Is(err, ErrInvalidVariant):
@@ -1116,10 +1043,10 @@ func (h *Handler) DispatchTransfer(w http.ResponseWriter, r *http.Request) {
 			}
 
 			type dispatchLine struct {
-				variantID  uuid.UUID
-				sku        string
-				baseQty    decimal.Decimal
-				unitCost   decimal.Decimal
+				variantID uuid.UUID
+				sku       string
+				baseQty   decimal.Decimal
+				unitCost  decimal.Decimal
 			}
 			lines := []dispatchLine{}
 			for rows.Next() {
@@ -1734,4 +1661,116 @@ func (h *Handler) seedMockInventory() {
 			},
 		},
 	}
+}
+
+// adjustmentInput is one signed stock adjustment line applied by applyAdjustmentTx.
+type adjustmentInput struct {
+	AdjID       uuid.UUID
+	AdjNumber   string
+	WarehouseID uuid.UUID
+	VariantID   uuid.UUID
+	Quantity    decimal.Decimal // positive = surplus, negative = shrinkage
+	ReasonCode  string
+	Notes       string
+}
+
+// applyAdjustmentTx is the single posting path for stock adjustments: it locks the stock row
+// (FOR UPDATE), refuses to drive stock negative, writes the adjustment header/item, the immutable
+// stock ledger entry and the balanced journal (1300 Inventory vs 6030 Shrinkage). The caller owns
+// the transaction. It returns the new balance.
+func applyAdjustmentTx(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, in adjustmentInput) (decimal.Decimal, error) {
+	// Verify warehouse belongs to organization
+	var whExists bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM warehouses WHERE id = $1 AND organization_id = $2 AND is_active = TRUE)
+	`, in.WarehouseID, orgID).Scan(&whExists); err != nil || !whExists {
+		return decimal.Zero, ErrInvalidWarehouse
+	}
+
+	// Verify variant belongs to organization and capture unit cost
+	var unitCost decimal.Decimal
+	if err := tx.QueryRow(ctx, `
+		SELECT cost_price FROM product_variants WHERE id = $1 AND organization_id = $2
+	`, in.VariantID, orgID).Scan(&unitCost); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return decimal.Zero, ErrInvalidVariant
+		}
+		return decimal.Zero, err
+	}
+
+	// Ensure stock_levels row exists before taking exclusive FOR UPDATE lock
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 0)
+		ON CONFLICT (warehouse_id, variant_id) DO NOTHING
+	`, orgID, in.WarehouseID, in.VariantID); err != nil {
+		return decimal.Zero, fmt.Errorf("initializing stock level row: %w", err)
+	}
+
+	var currentStock decimal.Decimal
+	if err := tx.QueryRow(ctx, `
+		SELECT quantity_on_hand FROM stock_levels
+		WHERE organization_id = $1 AND warehouse_id = $2 AND variant_id = $3
+		FOR UPDATE
+	`, orgID, in.WarehouseID, in.VariantID).Scan(&currentStock); err != nil {
+		return decimal.Zero, fmt.Errorf("locking stock level: %w", err)
+	}
+
+	newBalance := currentStock.Add(in.Quantity)
+	if newBalance.IsNegative() {
+		return decimal.Zero, ErrInsufficientStock
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE stock_levels
+		SET quantity_on_hand = $1, updated_at = NOW()
+		WHERE organization_id = $2 AND warehouse_id = $3 AND variant_id = $4
+	`, newBalance, orgID, in.WarehouseID, in.VariantID); err != nil {
+		return decimal.Zero, fmt.Errorf("updating stock level: %w", err)
+	}
+
+	// Record adjustment header & item if authorized user exists in DB
+	if userID != uuid.Nil {
+		var userExists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND organization_id = $2)`, userID, orgID).Scan(&userExists); err == nil && userExists {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO stock_adjustments (
+					id, organization_id, warehouse_id, adjustment_number, reason_code, authorized_by_user_id, notes
+				) VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+			`, in.AdjID, orgID, in.WarehouseID, in.AdjNumber, in.ReasonCode, userID, strings.TrimSpace(in.Notes)); err != nil {
+				return decimal.Zero, fmt.Errorf("inserting stock adjustment header: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO stock_adjustment_items (
+					adjustment_id, variant_id, quantity_adjusted, unit_cost
+				) VALUES ($1, $2, $3, $4)
+			`, in.AdjID, in.VariantID, in.Quantity, unitCost); err != nil {
+				return decimal.Zero, fmt.Errorf("inserting stock adjustment item: %w", err)
+			}
+		}
+	}
+
+	// Insert immutable stock ledger entry
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO stock_ledger_entries (
+			organization_id, warehouse_id, variant_id, quantity_change, balance_after,
+			unit_cost, reference_type, reference_id
+		) VALUES ($1, $2, $3, $4, $5, $6, 'adjustment', $7)
+	`, orgID, in.WarehouseID, in.VariantID, in.Quantity, newBalance, unitCost, in.AdjID); err != nil {
+		return decimal.Zero, fmt.Errorf("inserting stock ledger entry: %w", err)
+	}
+
+	adjValue := in.Quantity.Abs().Mul(unitCost).Round(2)
+	if adjValue.GreaterThan(decimal.Zero) {
+		debitAcct, creditAcct := accounting.AcctInventory, accounting.AcctInventoryShrinkage
+		if in.Quantity.IsNegative() {
+			debitAcct, creditAcct = accounting.AcctInventoryShrinkage, accounting.AcctInventory
+		}
+		if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "stock_adjustment", in.AdjID,
+			fmt.Sprintf("Stock Adjustment %s (%s)", in.AdjNumber, in.ReasonCode), nil,
+			debitAcct, creditAcct, adjValue); err != nil {
+			return decimal.Zero, fmt.Errorf("posting stock adjustment journal: %w", err)
+		}
+	}
+	return newBalance, nil
 }

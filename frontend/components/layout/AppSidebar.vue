@@ -221,6 +221,7 @@ const navSections: NavSection[] = [
           { label: 'Promotions & Coupons', to: '/inventory/promotions', icon: 'ri-coupon-3-line', permissionsAny: ['promotions:promotion:manage', 'catalog:product:view'] },
           { label: 'Stock Balances', to: '/inventory/stock', icon: 'ri-stack-line', permissionsAny: ['inventory:stock:view', 'inventory:adjust:create'] },
           { label: 'Stock Transfers', to: '/inventory/transfers', icon: 'ri-exchange-line', permissionsAny: ['inventory:stock:view', 'inventory:transfer:create', 'inventory:transfer:approve', 'inventory:transfer:receive'] },
+          { label: 'Stocktake', to: '/inventory/stocktake', icon: 'ri-clipboard-line', permissionsAny: ['inventory:stocktake:manage'] },
           { label: 'Stock Ledger', to: '/inventory/ledger', icon: 'ri-history-line', permissionsAny: ['inventory:ledger:view'] },
         ],
       },
