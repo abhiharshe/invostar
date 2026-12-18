@@ -40,7 +40,9 @@ func TestRoutePermissions(t *testing.T) {
 			"PUT /users/{id}":    any(rbac.RbacUserManage),
 			"DELETE /users/{id}": any(rbac.RbacUserManage),
 
-			"POST /uoms": any(rbac.SettingsUomManage),
+			"POST /uoms":        any(rbac.SettingsUomManage),
+			"PUT /uoms/{id}":    any(rbac.SettingsUomManage),
+			"DELETE /uoms/{id}": any(rbac.SettingsUomManage),
 
 			"GET /fiscal-years":               any(rbac.AccountingFiscalYearManage, rbac.AccountingPeriodLock),
 			"POST /fiscal-years":              any(rbac.AccountingFiscalYearManage),

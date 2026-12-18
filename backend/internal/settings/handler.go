@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/invostar/invostar/pkg/authctx"
@@ -86,6 +87,8 @@ func (h *Handler) Routes() chi.Router {
 	// Units of Measure (UOM)
 	r.Get("/uoms", h.ListUOMs)
 	r.With(need(rbac.SettingsUomManage)).Post("/uoms", h.CreateUOM)
+	r.With(need(rbac.SettingsUomManage)).Put("/uoms/{id}", h.UpdateUOM)
+	r.With(need(rbac.SettingsUomManage)).Delete("/uoms/{id}", h.DeleteUOM)
 
 	// Fiscal Years & Periods
 	r.With(needAny(rbac.AccountingFiscalYearManage, rbac.AccountingPeriodLock)).Get("/fiscal-years", h.ListFiscalYears)
@@ -1149,7 +1152,7 @@ func (h *Handler) ListUOMs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT u.id, u.name, u.symbol, u.is_base_unit, u.conversion_rate, u.decimal_places,
+		SELECT u.id, u.name, COALESCE(u.symbol, u.code), u.is_base_unit, u.conversion_rate, u.decimal_places,
 		       u.is_discrete, u.is_active, c.id, c.name
 		FROM uoms u
 		JOIN uom_categories c ON c.id = u.category_id
@@ -1239,15 +1242,24 @@ func (h *Handler) CreateUOM(w http.ResponseWriter, r *http.Request) {
 	if req.ConversionRate <= 0 {
 		req.ConversionRate = 1.0
 	}
+	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Symbol) == "" {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Name and symbol are required")
+		return
+	}
 
+	// uoms.code is NOT NULL and unique per organization; the symbol doubles as the code.
 	var newID string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO uoms (organization_id, category_id, name, symbol, is_base_unit, conversion_rate, decimal_places, is_discrete, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
+		INSERT INTO uoms (organization_id, category_id, name, code, symbol, is_base_unit, is_base_for_category, conversion_rate, decimal_places, is_discrete, is_active)
+		VALUES ($1, $2, $3, $4, $4, $5, $5, $6, $7, $8, TRUE)
 		RETURNING id
-	`, id.OrganizationID, catID, req.Name, req.Symbol, req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete).Scan(&newID)
+	`, id.OrganizationID, catID, req.Name, strings.TrimSpace(req.Symbol), req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete).Scan(&newID)
 
 	if err != nil {
+		if isPgCode(err, "23505") {
+			response.Error(w, http.StatusConflict, "DUPLICATE_UOM", "A unit with this symbol already exists")
+			return
+		}
 		response.Error(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
@@ -1258,6 +1270,105 @@ func (h *Handler) CreateUOM(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusCreated, map[string]interface{}{"id": newID, "message": "UOM created successfully"})
+}
+
+func isPgCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
+// UpdateUOM edits a unit of measure of the caller's organization. The category cannot change.
+func (h *Handler) UpdateUOM(w http.ResponseWriter, r *http.Request) {
+	id, ok := authctx.FromContext(r.Context())
+	if !ok || id.OrganizationID == uuid.Nil {
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing organization identity")
+		return
+	}
+	uomID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid unit id")
+		return
+	}
+	var req struct {
+		Name           string  `json:"name"`
+		Symbol         string  `json:"symbol"`
+		IsBaseUnit     bool    `json:"is_base_unit"`
+		ConversionRate float64 `json:"conversion_rate"`
+		DecimalPlaces  int     `json:"decimal_places"`
+		IsDiscrete     bool    `json:"is_discrete"`
+		IsActive       *bool   `json:"is_active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "Malformed request body")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.Symbol = strings.TrimSpace(req.Symbol)
+	if req.Name == "" || req.Symbol == "" {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Name and symbol are required")
+		return
+	}
+	if req.ConversionRate <= 0 {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Conversion rate must be positive")
+		return
+	}
+	if req.DecimalPlaces < 0 || req.DecimalPlaces > 6 {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Decimal places must be between 0 and 6")
+		return
+	}
+
+	tag, err := h.db.Exec(r.Context(), `
+		UPDATE uoms
+		SET name = $3, code = $4, symbol = $4, is_base_unit = $5, is_base_for_category = $5,
+		    conversion_rate = $6, decimal_places = $7, is_discrete = $8,
+		    is_active = COALESCE($9, is_active)
+		WHERE id = $1 AND organization_id = $2
+	`, uomID, id.OrganizationID, req.Name, req.Symbol, req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete, req.IsActive)
+	if err != nil {
+		if isPgCode(err, "23505") {
+			response.Error(w, http.StatusConflict, "DUPLICATE_UOM", "A unit with this symbol already exists")
+			return
+		}
+		slog.Error("Failed to update uom", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update unit of measure")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Unit of measure not found")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]string{"message": "UOM updated successfully"})
+}
+
+// DeleteUOM removes a unit of measure that nothing references. Every referencing table
+// (products, conversions, stock, documents) holds a RESTRICT foreign key, so an in-use unit is
+// refused by Postgres (23503) and reported as 409; deactivate it instead.
+func (h *Handler) DeleteUOM(w http.ResponseWriter, r *http.Request) {
+	id, ok := authctx.FromContext(r.Context())
+	if !ok || id.OrganizationID == uuid.Nil {
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing organization identity")
+		return
+	}
+	uomID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid unit id")
+		return
+	}
+	tag, err := h.db.Exec(r.Context(), `DELETE FROM uoms WHERE id = $1 AND organization_id = $2`, uomID, id.OrganizationID)
+	if err != nil {
+		if isPgCode(err, "23503") || isPgCode(err, "23001") {
+			response.Error(w, http.StatusConflict, "UOM_IN_USE", "This unit is used by products, conversions or documents; deactivate it instead")
+			return
+		}
+		slog.Error("Failed to delete uom", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to delete unit of measure")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Unit of measure not found")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]string{"message": "UOM deleted successfully"})
 }
 
 // -----------------------------------------------------------------------------

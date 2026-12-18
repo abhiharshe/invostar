@@ -84,6 +84,10 @@
       </BaseCard>
     </div>
 
+    <p v-if="actionError" class="p-4 rounded-md bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-800 dark:text-rose-300">
+      {{ actionError }}
+    </p>
+
     <!-- Navigation Tabs & Content Section -->
     <BaseCard class="p-4 space-y-4">
       <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
@@ -138,13 +142,14 @@
               <th class="py-2 px-4">Member Tax Rates</th>
               <th class="py-2 px-4 text-center">Pricing Mode Default</th>
               <th class="py-2 px-4 text-center">Status</th>
+              <th class="py-2 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
             <!-- Loading Skeleton -->
             <template v-if="isLoadingGroups">
               <tr v-for="n in 3" :key="'skel-g-' + n" class="animate-pulse">
-                <td colspan="5" class="py-4 px-4">
+                <td colspan="6" class="py-4 px-4">
                   <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
                 </td>
               </tr>
@@ -152,7 +157,7 @@
 
             <!-- Empty State -->
             <tr v-else-if="filteredGroups.length === 0">
-              <td colspan="5" class="py-8 text-center text-neutral-400">
+              <td colspan="6" class="py-8 text-center text-neutral-400">
                 No tax groups found. Click "New Tax Group" to bundle statutory rates.
               </td>
             </tr>
@@ -189,6 +194,24 @@
               <td class="py-4 px-4 text-center">
                 <BaseBadge variant="success" size="sm">Active</BaseBadge>
               </td>
+              <td class="py-4 px-4 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  title="Edit Tax Group"
+                  @click="openEditGroupModal(g)"
+                >
+                  <i class="ri-edit-line text-sm" />
+                </button>
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Delete Tax Group"
+                  @click="confirmDelete('group', g)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -204,13 +227,14 @@
               <th class="py-2 px-4 text-right">Percentage Rate</th>
               <th class="py-2 px-4 text-center">Compound Type</th>
               <th class="py-2 px-4 text-center">Status</th>
+              <th class="py-2 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
             <!-- Loading Skeleton -->
             <template v-if="isLoadingRates">
               <tr v-for="n in 3" :key="'skel-r-' + n" class="animate-pulse">
-                <td colspan="5" class="py-4 px-4">
+                <td colspan="6" class="py-4 px-4">
                   <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
                 </td>
               </tr>
@@ -218,7 +242,7 @@
 
             <!-- Empty State -->
             <tr v-else-if="filteredRates.length === 0">
-              <td colspan="5" class="py-8 text-center text-neutral-400">
+              <td colspan="6" class="py-8 text-center text-neutral-400">
                 No statutory rates defined. Click "New Tax Rate" to configure one.
               </td>
             </tr>
@@ -246,6 +270,24 @@
               </td>
               <td class="py-4 px-4 text-center">
                 <BaseBadge variant="success" size="sm">Active</BaseBadge>
+              </td>
+              <td class="py-4 px-4 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  title="Edit Tax Rate"
+                  @click="openEditRateModal(rate)"
+                >
+                  <i class="ri-edit-line text-sm" />
+                </button>
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Delete Tax Rate"
+                  @click="confirmDelete('rate', rate)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -438,11 +480,12 @@
     <!-- BaseDrawer 1: New Statutory Tax Rate (Task 4.3) -->
     <BaseDrawer
       v-model="showRateModal"
-      title="New Statutory Tax Rate"
-      subtitle="Create a configurable VAT, GST, or compound cascading statutory tax rate"
+      :title="editingRateId ? 'Edit Statutory Tax Rate' : 'New Statutory Tax Rate'"
+      subtitle="Configure a VAT, GST, or compound cascading statutory tax rate"
       size="md"
     >
       <form class="space-y-4" @submit.prevent="submitRate">
+        <p v-if="actionError" class="text-xs text-rose-600 dark:text-rose-400">{{ actionError }}</p>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Rate Name *</label>
           <input
@@ -459,6 +502,7 @@
           <input
             v-model="newRateCode"
             type="text"
+            :disabled="!!editingRateId"
             placeholder="e.g. PST_7"
             class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono uppercase text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
           />
@@ -520,7 +564,7 @@
             :disabled="!newRateName || newRatePercent === undefined || newRatePercent < 0"
             @click="submitRate"
           >
-            Save Rate
+            {{ editingRateId ? 'Update Rate' : 'Save Rate' }}
           </BaseButton>
         </div>
       </template>
@@ -529,11 +573,12 @@
     <!-- BaseDrawer 2: New Tax Group (Task 4.3) -->
     <BaseDrawer
       v-model="showGroupModal"
-      title="New Tax Group & Jurisdiction Bundle"
+      :title="editingGroupId ? 'Edit Tax Group' : 'New Tax Group & Jurisdiction Bundle'"
       subtitle="Combine multiple statutory rates into a single operational tax group"
       size="lg"
     >
       <form class="space-y-4" @submit.prevent="submitGroup">
+        <p v-if="actionError" class="text-xs text-rose-600 dark:text-rose-400">{{ actionError }}</p>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Group Name *</label>
           <input
@@ -550,6 +595,7 @@
           <input
             v-model="newGroupCode"
             type="text"
+            :disabled="!!editingGroupId"
             placeholder="e.g. HST_13"
             class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono uppercase text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
           />
@@ -607,11 +653,21 @@
             :disabled="!newGroupName || selectedGroupRateIDs.length === 0"
             @click="submitGroup"
           >
-            Create Tax Group
+            {{ editingGroupId ? 'Update Tax Group' : 'Create Tax Group' }}
           </BaseButton>
         </div>
       </template>
     </BaseDrawer>
+
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      :title="deleteTarget?.kind === 'group' ? 'Delete Tax Group' : 'Delete Tax Rate'"
+      :message="`Delete ${deleteTarget?.item.name} (${deleteTarget?.item.code})? This cannot be undone.`"
+      confirm-text="Delete"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -670,6 +726,12 @@ const isLoadingRates = ref(false)
 const isLoadingCategories = ref(false)
 
 const isSubmittingRate = ref(false)
+const editingRateId = ref('')
+const editingGroupId = ref('')
+const showDeleteDialog = ref(false)
+const isDeleting = ref(false)
+const deleteTarget = ref<{ kind: 'rate' | 'group'; item: any } | null>(null)
+const actionError = ref('')
 const isSubmittingGroup = ref(false)
 
 // Rate form state
@@ -939,6 +1001,8 @@ function loadFallbackGroups() {
 
 // Action Handlers
 function openCreateRateModal() {
+  actionError.value = ''
+  editingRateId.value = ''
   newRateName.value = ''
   newRateCode.value = ''
   newRatePercent.value = undefined
@@ -947,9 +1011,39 @@ function openCreateRateModal() {
   showRateModal.value = true
 }
 
+function openEditRateModal(rate: TaxRate) {
+  actionError.value = ''
+  editingRateId.value = rate.id
+  newRateName.value = rate.name
+  newRateCode.value = rate.code
+  newRatePercent.value = parseFloat(rate.rate?.toString() || '0')
+  newRateCategoryID.value = rate.tax_category_id || ''
+  newRateIsCompound.value = !!rate.is_compound
+  showRateModal.value = true
+}
+
 async function submitRate() {
   if (!newRateName.value || newRatePercent.value === undefined) return
   isSubmittingRate.value = true
+
+  if (editingRateId.value) {
+    actionError.value = ''
+    const res = await api.put(`/tax/rates/${editingRateId.value}`, {
+      name: newRateName.value.trim(),
+      rate: String(newRatePercent.value),
+      is_compound: newRateIsCompound.value,
+      compound_priority: newRateIsCompound.value ? 1 : 0,
+      tax_category_id: newRateCategoryID.value || undefined,
+    })
+    isSubmittingRate.value = false
+    if (res.success) {
+      showRateModal.value = false
+      await fetchTaxRates()
+    } else {
+      actionError.value = res.error?.message || 'Failed to update tax rate'
+    }
+    return
+  }
 
   const payload = {
     name: newRateName.value.trim(),
@@ -992,6 +1086,8 @@ async function submitRate() {
 }
 
 function openCreateGroupModal() {
+  actionError.value = ''
+  editingGroupId.value = ''
   newGroupName.value = ''
   newGroupCode.value = ''
   newGroupIsInclusive.value = false
@@ -999,9 +1095,36 @@ function openCreateGroupModal() {
   showGroupModal.value = true
 }
 
+function openEditGroupModal(g: TaxGroup) {
+  actionError.value = ''
+  editingGroupId.value = g.id
+  newGroupName.value = g.name
+  newGroupCode.value = g.code
+  newGroupIsInclusive.value = !!(g.is_inclusive || g.is_inclusive_default)
+  selectedGroupRateIDs.value = (g.rates || []).map((it: any) => it.tax_rate_id).filter(Boolean)
+  showGroupModal.value = true
+}
+
 async function submitGroup() {
   if (!newGroupName.value || selectedGroupRateIDs.value.length === 0) return
   isSubmittingGroup.value = true
+
+  if (editingGroupId.value) {
+    actionError.value = ''
+    const res = await api.put(`/tax/groups/${editingGroupId.value}`, {
+      name: newGroupName.value.trim(),
+      is_inclusive_default: newGroupIsInclusive.value,
+      rates: selectedGroupRateIDs.value.map((id, idx) => ({ tax_rate_id: id, sequence_order: idx + 1 })),
+    })
+    isSubmittingGroup.value = false
+    if (res.success) {
+      showGroupModal.value = false
+      await fetchTaxGroups()
+    } else {
+      actionError.value = res.error?.message || 'Failed to update tax group'
+    }
+    return
+  }
 
   const selectedRates = rates.value.filter((r) => selectedGroupRateIDs.value.includes(r.id))
   const payload = {
@@ -1052,6 +1175,28 @@ async function submitGroup() {
     activeTab.value = 'groups'
   } finally {
     isSubmittingGroup.value = false
+  }
+}
+
+function confirmDelete(kind: 'rate' | 'group', item: any) {
+  actionError.value = ''
+  deleteTarget.value = { kind, item }
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!deleteTarget.value) return
+  isDeleting.value = true
+  const { kind, item } = deleteTarget.value
+  const res = await api.delete(`/tax/${kind === 'group' ? 'groups' : 'rates'}/${item.id}`)
+  isDeleting.value = false
+  showDeleteDialog.value = false
+  deleteTarget.value = null
+  if (res.success) {
+    await (kind === 'group' ? fetchTaxGroups() : fetchTaxRates())
+  } else {
+    // 409 TAX_RATE_IN_USE etc: surface the server's reason.
+    actionError.value = res.error?.message || 'Delete failed'
   }
 }
 

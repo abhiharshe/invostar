@@ -18,6 +18,15 @@
             Add Account
           </BaseButton>
           <BaseButton
+            v-else-if="activeTab === 'assets'"
+            variant="secondary"
+            size="sm"
+            @click="openNewAssetDrawer"
+          >
+            <i class="ri-add-line mr-2" />
+            Add Fixed Asset
+          </BaseButton>
+          <BaseButton
             v-else
             variant="secondary"
             size="sm"
@@ -631,6 +640,88 @@
       </template>
     </BaseDrawer>
 
+    <!-- BaseDrawer: Register Fixed Asset -->
+    <BaseDrawer
+      v-model="showNewAssetDrawer"
+      title="Create Fixed Asset"
+      subtitle="Register a capitalised asset; optionally post its acquisition to the ledger"
+      size="md"
+    >
+      <form class="space-y-4" @submit.prevent="submitCreateAsset">
+        <p v-if="assetError" class="text-xs text-rose-600 dark:text-rose-400">{{ assetError }}</p>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Asset Code *</label>
+          <input v-model="assetForm.asset_code" type="text" required placeholder="e.g. AST-VAN-01" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Asset Name *</label>
+          <input v-model="assetForm.name" type="text" required placeholder="e.g. Delivery Van" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Category *</label>
+          <select v-model="assetForm.category" required class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
+            <option value="pos_hardware">POS Hardware</option>
+            <option value="store_fixtures">Store Fixtures</option>
+            <option value="vehicles">Vehicles</option>
+            <option value="machinery">Machinery</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Purchase Date *</label>
+          <input v-model="assetForm.purchase_date" type="date" required class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Purchase Cost *</label>
+          <input v-model="assetForm.purchase_cost" type="number" required min="0.01" step="0.01" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Salvage Value</label>
+          <input v-model="assetForm.salvage_value" type="number" min="0" step="0.01" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Useful Life (months) *</label>
+          <input v-model="assetForm.useful_life_months" type="number" required min="1" step="1" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary" />
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Asset Cost Account *</label>
+          <select v-model="assetForm.asset_account_id" required class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
+            <option value="" disabled>Select an asset account</option>
+            <option v-for="a in assetAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Paid From / Funding Account</label>
+          <select v-model="assetForm.funding_account_id" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
+            <option value="">None: register only, do not post a journal entry</option>
+            <option v-for="a in fundingAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
+          </select>
+          <p class="text-2xs text-neutral-500 mt-1">
+            With a funding account, Dr Asset Cost / Cr Funding is posted for the purchase cost dated the purchase date.
+            Without one, nothing is posted to the ledger.
+          </p>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex items-center justify-between w-full">
+          <BaseButton variant="outline" size="sm" @click="showNewAssetDrawer = false">
+            Cancel
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            size="sm"
+            :loading="isSubmittingAsset"
+            :disabled="!canSubmitAsset"
+            @click="submitCreateAsset"
+          >
+            Create Asset
+          </BaseButton>
+        </div>
+      </template>
+    </BaseDrawer>
+
     <!-- Modal 2: Reversal Reason Modal (Task 4.2) -->
     <div
       v-if="showReversalModal && selectedEntry"
@@ -756,6 +847,35 @@ const isLoadingAssets = ref(false)
 
 const showNewEntryModal = ref(false)
 const showNewAccountDrawer = ref(false)
+const showNewAssetDrawer = ref(false)
+const isSubmittingAsset = ref(false)
+const assetError = ref('')
+const assetForm = reactive({
+  asset_code: '',
+  name: '',
+  category: 'pos_hardware',
+  purchase_date: '',
+  purchase_cost: '',
+  salvage_value: '0',
+  useful_life_months: '36',
+  asset_account_id: '',
+  funding_account_id: '',
+})
+const assetAccounts = computed(() => accounts.value.filter((a) => a.account_type === 'asset'))
+const fundingAccounts = computed(() =>
+  accounts.value.filter((a) => (a.account_type === 'asset' || a.account_type === 'liability') && a.id !== assetForm.asset_account_id),
+)
+const canSubmitAsset = computed(
+  () =>
+    !!assetForm.asset_code.trim() &&
+    !!assetForm.name.trim() &&
+    !!assetForm.purchase_date &&
+    parseFloat(assetForm.purchase_cost) > 0 &&
+    parseFloat(assetForm.salvage_value || '0') >= 0 &&
+    parseFloat(assetForm.salvage_value || '0') <= parseFloat(assetForm.purchase_cost) &&
+    parseInt(assetForm.useful_life_months, 10) > 0 &&
+    !!assetForm.asset_account_id,
+)
 const showReversalModal = ref(false)
 
 const isSubmittingEntry = ref(false)
@@ -1297,6 +1417,45 @@ async function submitCreateAccount() {
     showNewAccountDrawer.value = false
   } finally {
     isSubmittingAccount.value = false
+  }
+}
+
+function openNewAssetDrawer() {
+  assetError.value = ''
+  assetForm.asset_code = ''
+  assetForm.name = ''
+  assetForm.category = 'pos_hardware'
+  assetForm.purchase_date = new Date().toISOString().slice(0, 10)
+  assetForm.purchase_cost = ''
+  assetForm.salvage_value = '0'
+  assetForm.useful_life_months = '36'
+  assetForm.asset_account_id = ''
+  assetForm.funding_account_id = ''
+  showNewAssetDrawer.value = true
+}
+
+async function submitCreateAsset() {
+  if (!canSubmitAsset.value) return
+  isSubmittingAsset.value = true
+  assetError.value = ''
+  // Money goes as decimal strings; never floats.
+  const res = await api.post<any>('/accounting/fixed-assets', {
+    asset_code: assetForm.asset_code.trim(),
+    name: assetForm.name.trim(),
+    category: assetForm.category,
+    purchase_date: assetForm.purchase_date,
+    purchase_cost: String(assetForm.purchase_cost),
+    salvage_value: String(assetForm.salvage_value || '0'),
+    useful_life_months: parseInt(assetForm.useful_life_months, 10),
+    asset_account_id: assetForm.asset_account_id,
+    funding_account_id: assetForm.funding_account_id || undefined,
+  })
+  isSubmittingAsset.value = false
+  if (res.success) {
+    showNewAssetDrawer.value = false
+    await Promise.allSettled([fetchFixedAssets(), fetchAccounts(), fetchJournalEntries(), fetchTrialBalance()])
+  } else {
+    assetError.value = res.error?.message || 'Failed to create fixed asset'
   }
 }
 

@@ -208,9 +208,13 @@ func (h *Handler) Routes() chi.Router {
 
 	r.With(need(rbac.TaxRateView)).Get("/rates", h.ListRates)
 	r.With(need(rbac.TaxRateManage)).Post("/rates", h.CreateRate)
+	r.With(need(rbac.TaxRateManage)).Put("/rates/{id}", h.UpdateRate)
+	r.With(need(rbac.TaxRateManage)).Delete("/rates/{id}", h.DeleteRate)
 
 	r.With(need(rbac.TaxRateView)).Get("/groups", h.ListGroups)
 	r.With(need(rbac.TaxRateManage)).Post("/groups", h.CreateGroup)
+	r.With(need(rbac.TaxRateManage)).Put("/groups/{id}", h.UpdateGroup)
+	r.With(need(rbac.TaxRateManage)).Delete("/groups/{id}", h.DeleteGroup)
 
 	r.With(need(rbac.TaxRateView)).Post("/calculate", h.Calculate)
 
@@ -627,4 +631,3 @@ func (h *Handler) Calculate(w http.ResponseWriter, r *http.Request) {
 	result := h.engine.Calculate(req.Amount, group, mode)
 	response.JSON(w, http.StatusOK, result)
 }
-

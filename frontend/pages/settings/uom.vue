@@ -20,6 +20,10 @@
       </BaseButton>
     </div>
 
+    <p v-if="errorMsg && !isModalOpen" class="p-4 rounded-md bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-800 dark:text-rose-300">
+      {{ errorMsg }}
+    </p>
+
     <!-- Feedback Message -->
     <div
       v-if="feedbackMsg"
@@ -42,14 +46,15 @@
               <th class="px-4 py-3">Conversion Rate</th>
               <th class="px-4 py-3">Decimal Precision</th>
               <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <tr v-if="isLoading" class="text-center py-6">
-              <td colspan="7" class="py-8 text-neutral-400">Loading units of measure...</td>
+              <td colspan="8" class="py-8 text-neutral-400">Loading units of measure...</td>
             </tr>
             <tr v-else-if="uoms.length === 0" class="text-center py-6">
-              <td colspan="7" class="py-8 text-neutral-400">No units configured yet.</td>
+              <td colspan="8" class="py-8 text-neutral-400">No units configured yet.</td>
             </tr>
             <tr
               v-for="u in uoms"
@@ -84,6 +89,24 @@
                   {{ u.is_active ? 'Active' : 'Disabled' }}
                 </BaseBadge>
               </td>
+              <td class="px-4 py-3 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  title="Edit Unit"
+                  @click="openEditModal(u)"
+                >
+                  <i class="ri-edit-line text-sm" />
+                </button>
+                <button
+                  type="button"
+                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Delete Unit"
+                  @click="confirmDelete(u)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -93,10 +116,11 @@
     <!-- Drawer -->
     <BaseDrawer
       v-model="isModalOpen"
-      title="Create Unit of Measure"
+      :title="editingId ? 'Edit Unit of Measure' : 'Create Unit of Measure'"
       size="md"
     >
       <form @submit.prevent="saveUOM" class="space-y-4">
+        <p v-if="errorMsg" class="text-xs text-rose-600 dark:text-rose-400">{{ errorMsg }}</p>
         <div>
           <BaseInput
             v-model="modalForm.category_name"
@@ -104,6 +128,7 @@
             required
             placeholder="e.g. Weight"
             prefix-icon="ri-folder-line"
+            :disabled="!!editingId"
           />
         </div>
 
@@ -179,11 +204,21 @@
             Cancel
           </BaseButton>
           <BaseButton variant="primary" size="sm" :loading="isSaving" @click="saveUOM">
-            Create Unit
+            {{ editingId ? 'Update Unit' : 'Create Unit' }}
           </BaseButton>
         </div>
       </template>
     </BaseDrawer>
+
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Delete Unit of Measure"
+      :message="`Delete ${itemToDelete?.name} (${itemToDelete?.symbol})? Units used by products or documents cannot be deleted.`"
+      confirm-text="Delete Unit"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -194,6 +229,7 @@ import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
   layout: 'settings',
@@ -205,6 +241,11 @@ const isLoading = ref(false)
 const isSaving = ref(false)
 const isModalOpen = ref(false)
 const feedbackMsg = ref('')
+const errorMsg = ref('')
+const editingId = ref('')
+const showDeleteDialog = ref(false)
+const isDeleting = ref(false)
+const itemToDelete = ref<any>(null)
 
 const modalForm = reactive({
   category_name: 'Packaging',
@@ -230,7 +271,45 @@ async function fetchUOMs() {
   }
 }
 
+function openEditModal(u: any) {
+  editingId.value = u.id
+  errorMsg.value = ''
+  modalForm.category_name = u.category_name
+  modalForm.name = u.name
+  modalForm.symbol = u.symbol
+  modalForm.conversion_rate = u.conversion_rate
+  modalForm.decimal_places = u.decimal_places
+  modalForm.is_base_unit = u.is_base_unit
+  modalForm.is_discrete = u.is_discrete
+  isModalOpen.value = true
+}
+
+function confirmDelete(u: any) {
+  itemToDelete.value = u
+  feedbackMsg.value = ''
+  errorMsg.value = ''
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!itemToDelete.value) return
+  isDeleting.value = true
+  const res = await api.delete(`/settings/uoms/${itemToDelete.value.id}`)
+  isDeleting.value = false
+  showDeleteDialog.value = false
+  if (res.success) {
+    feedbackMsg.value = `Unit ${itemToDelete.value.name} deleted`
+    await fetchUOMs()
+  } else {
+    // 409 UOM_IN_USE: show the server's reason.
+    errorMsg.value = res.error?.message || 'Failed to delete unit'
+  }
+  itemToDelete.value = null
+}
+
 function openCreateModal() {
+  editingId.value = ''
+  errorMsg.value = ''
   modalForm.category_name = 'Packaging'
   modalForm.name = ''
   modalForm.symbol = ''
@@ -245,9 +324,10 @@ async function saveUOM() {
   if (!modalForm.name || !modalForm.symbol) return
   isSaving.value = true
   feedbackMsg.value = ''
+  errorMsg.value = ''
 
   try {
-    const res = await api.post('/settings/uoms', {
+    const payload = {
       category_name: modalForm.category_name,
       name: modalForm.name,
       symbol: modalForm.symbol,
@@ -255,12 +335,17 @@ async function saveUOM() {
       decimal_places: modalForm.decimal_places,
       is_base_unit: modalForm.is_base_unit,
       is_discrete: modalForm.is_discrete,
-    })
+    }
+    const res = editingId.value
+      ? await api.put(`/settings/uoms/${editingId.value}`, payload)
+      : await api.post('/settings/uoms', payload)
 
     if (res.success) {
-      feedbackMsg.value = 'Unit of measure created successfully'
+      feedbackMsg.value = editingId.value ? 'Unit of measure updated successfully' : 'Unit of measure created successfully'
       isModalOpen.value = false
       await fetchUOMs()
+    } else {
+      errorMsg.value = res.error?.message || 'Failed to save unit'
     }
   } catch (err: any) {
     console.error(err)

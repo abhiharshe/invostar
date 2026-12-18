@@ -20,6 +20,7 @@ func TestRoutePermissions(t *testing.T) {
 			"GET /trial-balance":                 any(rbac.AccountingReportFinancial),
 			"GET /fiscal-years":                  any(rbac.AccountingJournalView),
 			"POST /fiscal-years/{id}/close":      any(rbac.AccountingFiscalYearManage),
+			"POST /fixed-assets":                 any(rbac.AccountingAssetManage),
 			"GET /fixed-assets":                  any(rbac.AccountingAssetView),
 			"POST /fixed-assets/{id}/depreciate": any(rbac.AccountingAssetManage),
 		},
