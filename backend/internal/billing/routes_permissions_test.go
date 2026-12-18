@@ -25,6 +25,7 @@ func TestRoutePermissions(t *testing.T) {
 			"POST /quotations":                 any(rbac.InvoicingQuoteCreate),
 			"POST /quotations/{id}/convert":    any(rbac.InvoicingInvoiceCreate),
 			"GET /credit-notes":                any(rbac.InvoicingInvoiceView),
+			"GET /credit-notes/{id}":           any(rbac.InvoicingInvoiceView),
 			"POST /credit-notes":               any(rbac.InvoicingCreditNoteCreate),
 		},
 	}.Check(t, NewHandler(nil).Routes())
