@@ -136,6 +136,14 @@
 
       <CreditNotesLedger v-if="activeTab === 'credit_notes'" :search="searchQuery" :refresh-key="creditNoteRefresh" />
 
+      <DeliveryChallansTab
+        v-else-if="activeTab === 'challans'"
+        :search="searchQuery"
+        :customers="customerList"
+        :invoices="invoices"
+        :product-choices="productChoices"
+      />
+
       <!-- Invoices / Quotations Table -->
       <div v-else class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
@@ -143,7 +151,7 @@
             <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
               <th class="py-2 px-4">Document #</th>
               <th class="py-2 px-4">Customer Name</th>
-              <th class="py-2 px-4">{{ activeTab === 'quotations' ? 'Valid Until' : 'Due Date' }}</th>
+              <th class="py-2 px-4">{{ activeTab === 'quotations' ? 'Valid Until' : activeTab === 'proformas' ? 'Quotation #' : 'Due Date' }}</th>
               <th class="py-2 px-4 text-right">Total Amount</th>
               <th v-if="activeTab !== 'quotations'" class="py-2 px-4 text-right">Balance Due</th>
               <th class="py-2 px-4 text-center">Status</th>
@@ -151,8 +159,68 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <!-- Proforma Invoices View -->
+            <template v-if="activeTab === 'proformas'">
+              <tr v-if="filteredProformas.length === 0">
+                <td colspan="7" class="py-8 text-center text-neutral-400">
+                  No proforma invoices found. Convert a quotation to create a proforma invoice.
+                </td>
+              </tr>
+              <tr
+                v-for="p in filteredProformas"
+                :key="p.id"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              >
+                <td class="py-4 px-4 font-mono font-medium text-primary">
+                  {{ p.proforma_number }}
+                </td>
+                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                  {{ p.customer_name || '-' }}
+                </td>
+                <td class="py-4 px-4 font-mono text-neutral-500">
+                  {{ p.quotation_number || '-' }}
+                </td>
+                <td class="py-4 px-4 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">
+                  ${{ parseFloat(p.total_amount).toFixed(2) }}
+                </td>
+                <td class="py-4 px-4 text-right font-mono">
+                  <span class="font-medium text-neutral-900 dark:text-neutral-100">${{ parseFloat(p.balance_due).toFixed(2) }}</span>
+                  <span v-if="parseFloat(p.advance_paid_amount) > 0" class="block text-xs text-emerald-600 dark:text-emerald-400">
+                    Adv: ${{ parseFloat(p.advance_paid_amount).toFixed(2) }}
+                  </span>
+                </td>
+                <td class="py-4 px-4 text-center">
+                  <BaseBadge :variant="statusBadgeVariant(p.status)">
+                    {{ p.status.replace('_', ' ') }}
+                  </BaseBadge>
+                </td>
+                <td class="py-4 px-4 text-right">
+                  <div class="flex items-center justify-end gap-2">
+                    <button
+                      v-if="p.status !== 'finalized' && parseFloat(p.balance_due) > 0 && p.quotation_id"
+                      type="button"
+                      class="px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400 text-xs font-medium transition-colors"
+                      title="Record Advance Payment"
+                      @click="openProformaAdvanceModal(p)"
+                    >
+                      Advance
+                    </button>
+                    <button
+                      v-if="p.status !== 'finalized' && p.quotation_id"
+                      type="button"
+                      class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                      title="Finalize to Commercial Tax Invoice"
+                      @click="finalizeProforma(p)"
+                    >
+                      Finalize
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </template>
+
             <!-- Quotations View -->
-            <template v-if="activeTab === 'quotations'">
+            <template v-else-if="activeTab === 'quotations'">
               <tr v-if="filteredQuotations.length === 0">
                 <td colspan="6" class="py-8 text-center text-neutral-400">
                   No sales quotations found. Click "New Quotation" to create one.
@@ -380,6 +448,17 @@
                       <i class="ri-edit-line text-base" />
                     </button>
 
+                    <!-- Discuss Transaction -->
+                    <button
+                      v-can="'chat:message:view'"
+                      type="button"
+                      class="p-2 rounded-md text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      title="Discuss Invoice"
+                      @click="openDiscussInvoice(inv)"
+                    >
+                      <i class="ri-chat-3-line text-base" />
+                    </button>
+
                     <!-- Void: only while nothing has been paid against the invoice -->
                     <button
                       v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
@@ -451,7 +530,25 @@
               <option value="cheque">Physical Cheque</option>
               <option value="card">Corporate Card</option>
               <option value="cash">Cash Settlement</option>
+              <option value="store_credit">Store Credit</option>
             </select>
+            <p v-if="selectedInvoiceCustomerStoreCredit > 0" class="mt-2 text-xs text-emerald-600 dark:text-emerald-400 font-mono">
+              Available Store Credit: ${{ selectedInvoiceCustomerStoreCredit.toFixed(2) }}
+            </p>
+          </div>
+
+          <div>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Settlement FX Rate ({{ selectedInvoice.currency_code || 'USD' }} → Base)</label>
+            <input
+              v-model.number="paymentExchangeRate"
+              type="number"
+              step="0.000001"
+              min="0.000001"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            />
+            <p v-if="estimatedPaymentFxDiff !== 0" class="mt-2 text-xs font-mono" :class="estimatedPaymentFxDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-status-danger'">
+              Realized FX {{ estimatedPaymentFxDiff > 0 ? 'Gain' : 'Loss' }}: ${{ Math.abs(estimatedPaymentFxDiff).toFixed(2) }}
+            </p>
           </div>
 
           <div>
@@ -482,6 +579,83 @@
             @click="submitPayment"
           >
             Record Payment
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Record Proforma Advance Payment -->
+    <div
+      v-if="showProformaAdvanceModal && selectedProforma"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/50 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden">
+        <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <i class="ri-bank-card-line text-lg" />
+            <h3 class="text-sm font-semibold">Record Proforma Advance</h3>
+          </div>
+          <button type="button" class="text-white/80 hover:text-white" @click="showProformaAdvanceModal = false">
+            <i class="ri-close-line text-lg" />
+          </button>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+            <div class="text-xs text-neutral-500">Proforma #</div>
+            <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 font-mono">
+              {{ selectedProforma.proforma_number }} &bull; {{ selectedProforma.customer_name }}
+            </div>
+            <div class="mt-2 flex justify-between text-xs font-mono">
+              <span class="text-neutral-500">Remaining Balance:</span>
+              <span class="font-semibold text-amber-600 dark:text-amber-400">
+                ${{ parseFloat(selectedProforma.balance_due).toFixed(2) }}
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Advance Amount ($)</label>
+            <input
+              v-model.number="proformaAdvanceAmount"
+              type="number"
+              step="0.01"
+              :max="parseFloat(selectedProforma.balance_due)"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            />
+          </div>
+
+          <div>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Payment Instrument</label>
+            <select
+              v-model="proformaAdvanceMethod"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            >
+              <option value="bank_transfer">Wire / ACH Bank Transfer</option>
+              <option value="cheque">Physical Cheque</option>
+              <option value="card">Corporate Card</option>
+              <option value="cash">Cash Settlement</option>
+            </select>
+          </div>
+
+          <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="showProformaAdvanceModal = false"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            :disabled="!proformaAdvanceAmount || proformaAdvanceAmount <= 0 || isSubmittingProformaAdvance"
+            class="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            @click="submitProformaAdvance"
+          >
+            Record Advance
           </button>
         </div>
       </div>
@@ -725,6 +899,29 @@
                 {{ b.name }} ({{ b.code }})
               </option>
             </select>
+          </div>
+        </div>
+
+        <!-- Currency & FX Rate -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Currency</label>
+            <select
+              v-model="invoiceForm.currency_code"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            >
+              <option v-for="c in currencyOptions" :key="c" :value="c">{{ c }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Exchange Rate (to Base)</label>
+            <input
+              v-model.number="invoiceForm.exchange_rate"
+              type="number"
+              step="0.000001"
+              min="0.000001"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+            />
           </div>
         </div>
 
@@ -1003,6 +1200,29 @@
               </div>
             </div>
 
+            <!-- Currency & FX Rate -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Currency</label>
+                <select
+                  v-model="quoteForm.currency_code"
+                  class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+                >
+                  <option v-for="c in currencyOptions" :key="c" :value="c">{{ c }}</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Exchange Rate (to Base)</label>
+                <input
+                  v-model.number="quoteForm.exchange_rate"
+                  type="number"
+                  step="0.000001"
+                  min="0.000001"
+                  class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
+                />
+              </div>
+            </div>
+
             <!-- Notes -->
             <div>
               <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -1086,6 +1306,13 @@
         </div>
       </div>
     </div>
+
+    <DiscussTransactionDrawer
+      v-model="discussOpen"
+      reference-type="invoice"
+      :reference-id="discussId"
+      :title="discussTitle"
+    />
   </div>
 </template>
 
@@ -1097,6 +1324,8 @@ import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
 import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
 import CreditNoteDrawer from '~/components/sales/CreditNoteDrawer.vue'
 import CreditNotesLedger from '~/components/sales/CreditNotesLedger.vue'
+import DeliveryChallansTab from '~/components/sales/DeliveryChallansTab.vue'
+import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
   applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
@@ -1131,6 +1360,8 @@ interface Invoice {
   total_amount: string
   paid_amount: string
   balance_due: string
+  currency_code?: string
+  exchange_rate?: string
   status: string
   created_at: string
   items: InvoiceItem[]
@@ -1144,6 +1375,20 @@ interface Quotation {
   valid_until: string
   total_amount: string
   status: string
+}
+
+interface ProformaInvoice {
+  id: string
+  proforma_number: string
+  quotation_id?: string
+  quotation_number?: string
+  customer_id: string
+  customer_name?: string
+  total_amount: string
+  advance_paid_amount: string
+  balance_due: string
+  status: string
+  created_at: string
 }
 
 interface QuotationDetail {
@@ -1189,8 +1434,23 @@ const activeTab = ref('all')
 const searchQuery = ref('')
 const invoices = ref<Invoice[]>([])
 const quotations = ref<Quotation[]>([])
+const proformas = ref<ProformaInvoice[]>([])
 
 const showPaymentModal = ref(false)
+const discussOpen = ref(false)
+const discussId = ref('')
+const discussTitle = ref('')
+
+function openDiscussInvoice(inv: Invoice) {
+  discussId.value = inv.id
+  discussTitle.value = inv.invoice_number
+  discussOpen.value = true
+}
+const showProformaAdvanceModal = ref(false)
+const selectedProforma = ref<ProformaInvoice | null>(null)
+const proformaAdvanceAmount = ref<number | undefined>(undefined)
+const proformaAdvanceMethod = ref('bank_transfer')
+const isSubmittingProformaAdvance = ref(false)
 const showPdfModal = ref(false)
 const showCreditNoteModal = ref(false)
 const showQuotationDrawer = ref(false)
@@ -1216,6 +1476,8 @@ const invoiceForm = reactive({
   customer_id: '',
   branch_id: '',
   payment_terms_days: 30,
+  currency_code: 'USD',
+  exchange_rate: 1,
   notes: '',
   items: [blankLine()],
 })
@@ -1224,20 +1486,34 @@ const quoteForm = reactive({
   customer_id: '',
   branch_id: '',
   valid_until: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+  currency_code: 'USD',
+  exchange_rate: 1,
   notes: '',
   items: [blankLine()],
 })
+
+const currencyOptions = ['USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY']
 
 // Form inputs
 const paymentAmount = ref<number | undefined>(undefined)
 const paymentMethod = ref('bank_transfer')
 const paymentRefCode = ref('')
+const paymentExchangeRate = ref<number>(1)
+
+const estimatedPaymentFxDiff = computed(() => {
+  if (!selectedInvoice.value || !paymentAmount.value) return 0
+  const docRate = Number(selectedInvoice.value.exchange_rate || 1)
+  const setRate = Number(paymentExchangeRate.value || docRate)
+  return Math.round(paymentAmount.value * (setRate - docRate) * 100) / 100
+})
 
 const tabs = [
   { id: 'all', label: 'All Invoices' },
   { id: 'unpaid', label: 'Unpaid / Partially Paid' },
   { id: 'paid', label: 'Settled (Paid)' },
   { id: 'quotations', label: 'Quotations' },
+  { id: 'proformas', label: 'Proforma Invoices' },
+  { id: 'challans', label: 'Delivery Challans' },
   { id: 'credit_notes', label: 'Credit Notes' },
 ]
 
@@ -1245,15 +1521,15 @@ const tabs = [
 const totalInvoicedAmount = computed(() => {
   return invoices.value
     .filter(inv => inv.status !== 'cancelled')
-    .reduce((acc, inv) => acc + parseFloat(inv.total_amount), 0)
+    .reduce((acc, inv) => acc + parseFloat(inv.total_amount) * Number(inv.exchange_rate || 1), 0)
 })
 
 const totalOutstandingBalance = computed(() => {
-  return invoices.value.reduce((acc, inv) => acc + parseFloat(inv.balance_due), 0)
+  return invoices.value.reduce((acc, inv) => acc + parseFloat(inv.balance_due) * Number(inv.exchange_rate || 1), 0)
 })
 
 const totalCollectedAmount = computed(() => {
-  return invoices.value.reduce((acc, inv) => acc + parseFloat(inv.paid_amount), 0)
+  return invoices.value.reduce((acc, inv) => acc + parseFloat(inv.paid_amount) * Number(inv.exchange_rate || 1), 0)
 })
 
 // Filters
@@ -1285,6 +1561,23 @@ const filteredQuotations = computed(() => {
       q.customer_name.toLowerCase().includes(query)
     )
   })
+})
+
+const filteredProformas = computed(() => {
+  return proformas.value.filter((p) => {
+    const query = searchQuery.value.toLowerCase().trim()
+    return (
+      !query ||
+      p.proforma_number.toLowerCase().includes(query) ||
+      (p.customer_name || '').toLowerCase().includes(query) ||
+      (p.quotation_number || '').toLowerCase().includes(query)
+    )
+  })
+})
+
+const selectedInvoiceCustomerStoreCredit = computed(() => {
+  if (!selectedInvoice.value?.customer_id) return 0
+  return Number(customerList.value.find(c => c.id === selectedInvoice.value?.customer_id)?.store_credit_balance || 0)
 })
 
 function formatDate(dateStr: string) {
@@ -1370,6 +1663,8 @@ function resetInvoiceForm() {
   invoiceForm.customer_id = customerList.value[0]?.id || ''
   invoiceForm.branch_id = branchList.value[0]?.id || ''
   invoiceForm.payment_terms_days = 30
+  invoiceForm.currency_code = 'USD'
+  invoiceForm.exchange_rate = 1
   invoiceForm.notes = ''
   invoiceForm.items = [blankLine()]
 }
@@ -1396,6 +1691,8 @@ async function openEditInvoiceDrawer(inv: Invoice) {
   editingInvoice.value = inv
   invoiceForm.customer_id = inv.customer_id || ''
   invoiceForm.payment_terms_days = inv.payment_terms_days
+  invoiceForm.currency_code = res.data.currency_code || 'USD'
+  invoiceForm.exchange_rate = Number(res.data.exchange_rate || 1)
   invoiceForm.notes = inv.notes || ''
   invoiceForm.items = res.data.items.length > 0 ? res.data.items.map(lineFromSaved) : [blankLine()]
   formError.value = ''
@@ -1419,6 +1716,8 @@ async function submitCreateInvoice() {
       customer_tax_id: selectedCust?.tax_id || undefined,
       branch_id: invoiceForm.branch_id || (branchList.value[0]?.id ?? undefined),
       payment_terms_days: Number(invoiceForm.payment_terms_days || 30),
+      currency_code: invoiceForm.currency_code || 'USD',
+      exchange_rate: Number(invoiceForm.exchange_rate || 1),
       notes: invoiceForm.notes,
       items: invoiceForm.items.map(it => ({
         variant_id: it.variant_id,
@@ -1457,6 +1756,7 @@ async function submitCreateInvoice() {
 function openPaymentModal(inv: Invoice) {
   selectedInvoice.value = inv
   paymentAmount.value = parseFloat(inv.balance_due)
+  paymentExchangeRate.value = Number(inv.exchange_rate || 1)
   paymentRefCode.value = ''
   formError.value = ''
   showPaymentModal.value = true
@@ -1471,6 +1771,7 @@ async function submitPayment() {
     amount: paymentAmount.value,
     payment_method: paymentMethod.value,
     reference_code: paymentRefCode.value || undefined,
+    exchange_rate: paymentExchangeRate.value || undefined,
   })
   isSubmittingPayment.value = false
   if (!res.success) {
@@ -1479,7 +1780,7 @@ async function submitPayment() {
   }
   showPaymentModal.value = false
   toast.success(`Payment recorded on ${selectedInvoice.value.invoice_number}`)
-  await fetchLiveInvoices()
+  await Promise.all([fetchLiveInvoices(), loadDependencies()])
 }
 
 /** What credit notes took off the balance: the part of the total neither paid nor still due. */
@@ -1659,6 +1960,8 @@ function resetQuoteForm() {
   quoteForm.customer_id = customerList.value[0]?.id || ''
   quoteForm.branch_id = branchList.value[0]?.id || ''
   quoteForm.valid_until = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+  quoteForm.currency_code = 'USD'
+  quoteForm.exchange_rate = 1
   quoteForm.notes = ''
   quoteForm.items = [blankLine()]
 }
@@ -1674,6 +1977,8 @@ async function openEditQuotationDrawer(q: Quotation) {
   quoteForm.customer_id = res.data.customer_id
   quoteForm.branch_id = res.data.branch_id
   quoteForm.valid_until = (res.data.valid_until || '').slice(0, 10)
+  quoteForm.currency_code = (res.data as any).currency_code || 'USD'
+  quoteForm.exchange_rate = Number((res.data as any).exchange_rate || 1)
   quoteForm.notes = res.data.notes || ''
   quoteForm.items = (res.data.items || []).length > 0
     ? res.data.items.map(it => lineFromSaved({
@@ -1719,6 +2024,8 @@ async function submitCreateQuotation() {
     customer_id: quoteForm.customer_id,
     branch_id: quoteForm.branch_id,
     valid_until: quoteForm.valid_until,
+    currency_code: quoteForm.currency_code || 'USD',
+    exchange_rate: Number(quoteForm.exchange_rate || 1),
     notes: quoteForm.notes,
     discount_amount: quoteDiscountTotal.value,
     tax_amount: quoteTaxTotal.value,
@@ -1774,6 +2081,64 @@ async function convertQuoteToProforma(quoteId: string) {
   }
   const q = quotations.value.find(item => item.id === quoteId)
   if (q) q.status = 'converted'
+  toast.success('Quotation converted to Proforma Invoice')
+  activeTab.value = 'proformas'
+  await fetchLiveProformas()
+}
+
+async function fetchLiveProformas() {
+  try {
+    const res = await api.get<ProformaInvoice[]>('/crm/proforma')
+    if (res?.success && Array.isArray(res.data)) {
+      proformas.value = res.data.map(p => ({
+        ...p,
+        total_amount: String(p.total_amount),
+        advance_paid_amount: String(p.advance_paid_amount),
+        balance_due: String(p.balance_due),
+      }))
+    }
+  } catch (e) {
+    console.error('Failed to fetch proforma invoices', e)
+  }
+}
+
+function openProformaAdvanceModal(p: ProformaInvoice) {
+  selectedProforma.value = p
+  proformaAdvanceAmount.value = parseFloat(p.balance_due)
+  proformaAdvanceMethod.value = 'bank_transfer'
+  formError.value = ''
+  showProformaAdvanceModal.value = true
+}
+
+async function submitProformaAdvance() {
+  if (!selectedProforma.value || !proformaAdvanceAmount.value) return
+  isSubmittingProformaAdvance.value = true
+  formError.value = ''
+
+  const res = await api.post(`/crm/proforma/${selectedProforma.value.id}/advance-payment`, {
+    amount: proformaAdvanceAmount.value,
+    payment_method: proformaAdvanceMethod.value,
+  })
+  isSubmittingProformaAdvance.value = false
+  if (!res.success) {
+    formError.value = res.error?.message || 'Failed to record advance payment'
+    return
+  }
+  showProformaAdvanceModal.value = false
+  toast.success(`Advance payment recorded on ${selectedProforma.value.proforma_number}`)
+  await fetchLiveProformas()
+}
+
+async function finalizeProforma(p: ProformaInvoice) {
+  pageError.value = ''
+  const res = await api.post<{ invoice_number?: string }>(`/crm/proforma/${p.id}/finalize`, {})
+  if (!res.success) {
+    pageError.value = res.error?.message || 'Failed to finalize proforma invoice'
+    return
+  }
+  toast.success(`Finalized ${p.proforma_number} into Tax Invoice ${res.data?.invoice_number || ''}`)
+  activeTab.value = 'all'
+  await Promise.all([fetchLiveProformas(), fetchLiveInvoices()])
 }
 
 async function convertQuoteToInvoice(quoteId: string) {
@@ -1804,6 +2169,7 @@ onMounted(() => {
   loadDependencies()
   fetchLiveInvoices()
   fetchLiveQuotations()
+  fetchLiveProformas()
   const route = useRoute()
   if (route.query.action === 'new') {
     openCreateInvoiceDrawer()

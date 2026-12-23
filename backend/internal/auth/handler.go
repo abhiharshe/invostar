@@ -916,12 +916,16 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		tokenStr := ""
+		if strings.HasPrefix(authHeader, "Bearer ") {
+			tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
+		} else if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			tokenStr = strings.TrimSpace(r.URL.Query().Get("token"))
+		}
+		if tokenStr == "" {
 			response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing or invalid Authorization header")
 			return
 		}
-
-		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
 		claims, err := h.jwtManager.ValidateAccessToken(tokenStr)
 		if err != nil {
 			response.Error(w, http.StatusUnauthorized, "INVALID_TOKEN", err.Error())

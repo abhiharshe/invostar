@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/inventory"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
@@ -88,7 +89,7 @@ func sortedMoves(moves []stockMove) []stockMove {
 }
 
 // moveStock changes one warehouse's stock by delta and records it in the stock ledger.
-func moveStock(ctx context.Context, tx pgx.Tx, orgID, warehouseID uuid.UUID, m stockMove, delta decimal.Decimal, refType string, refID uuid.UUID) (decimal.Decimal, error) {
+func moveStock(ctx context.Context, tx pgx.Tx, orgID, warehouseID uuid.UUID, m stockMove, delta decimal.Decimal, refType string, refID, batchSource uuid.UUID) (decimal.Decimal, error) {
 	var balance decimal.Decimal
 	// The upsert locks the row until commit.
 	if err := tx.QueryRow(ctx, `
@@ -105,6 +106,13 @@ func moveStock(ctx context.Context, tx pgx.Tx, orgID, warehouseID uuid.UUID, m s
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`, orgID, warehouseID, m.variantID, delta, balance, m.unitCost, refType, refID); err != nil {
 		return decimal.Zero, fmt.Errorf("writing stock ledger: %w", err)
+	}
+	if delta.IsNegative() {
+		if err := inventory.DeductBatchesFEFOTx(ctx, tx, orgID, warehouseID, m.variantID, delta.Abs(), batchSource); err != nil {
+			return decimal.Zero, err
+		}
+	} else if err := inventory.RestoreBatchesTx(ctx, tx, orgID, warehouseID, m.variantID, delta, batchSource); err != nil {
+		return decimal.Zero, err
 	}
 	return balance, nil
 }
@@ -166,7 +174,7 @@ func issueInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, branchID, wareho
 	}
 	cost := decimal.Zero
 	for _, m := range sortedMoves(moves) {
-		balance, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty.Neg(), "invoice_sale", invoiceID)
+		balance, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty.Neg(), "invoice_sale", invoiceID, invoiceID)
 		if err != nil {
 			return decimal.Zero, err
 		}
@@ -207,7 +215,7 @@ func restoreInvoiceStockTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, i
 		return fmt.Errorf("reading invoice stock: %w", err)
 	}
 	for _, m := range sortedMoves(moves) {
-		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, reason, invoiceID); err != nil {
+		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, reason, invoiceID, invoiceID); err != nil {
 			return err
 		}
 	}

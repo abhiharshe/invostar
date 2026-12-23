@@ -24,7 +24,11 @@
             <option value="cheque">Physical Cheque</option>
             <option value="card">Corporate Card</option>
             <option value="cash">Cash Settlement</option>
+            <option value="store_credit">Store Credit</option>
           </select>
+          <span v-if="selectedCustomerStoreCredit > 0" class="block mt-1 text-xs text-emerald-600 dark:text-emerald-400 font-mono">
+            Available Store Credit: ${{ selectedCustomerStoreCredit.toFixed(2) }}
+          </span>
         </label>
         <label class="block">
           <span :class="labelClass">Reference / UTR Code</span>
@@ -111,7 +115,7 @@ type ListedInvoice = OpenInvoice & { customer_id?: string }
 const props = defineProps<{
   modelValue: boolean
   invoices: ListedInvoice[]
-  customers: { id: string; name: string }[]
+  customers: { id: string; name: string; store_credit_balance?: number }[]
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', open: boolean): void
@@ -133,6 +137,7 @@ const error = ref('')
 const saving = ref(false)
 
 const open = computed(() => openInvoices(props.invoices.filter(i => i.customer_id === customerId.value)))
+const selectedCustomerStoreCredit = computed(() => Number(props.customers.find(c => c.id === customerId.value)?.store_credit_balance || 0))
 const allocatedCents = computed(() => Object.values(amounts).reduce<number>((sum, a) => sum + toCents(a || 0), 0))
 const unallocatedCents = computed(() => toCents(receipt.value || 0) - allocatedCents.value)
 

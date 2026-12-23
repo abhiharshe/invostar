@@ -28,7 +28,6 @@ import (
 	"github.com/invostar/invostar/internal/settings"
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
-	"github.com/invostar/invostar/internal/whatsapp"
 	"github.com/invostar/invostar/pkg/cache"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
@@ -237,10 +236,8 @@ func main() {
 	reportsHandler := reports.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/reports", reportsHandler.Routes())
 
-	whatsappHandler := whatsapp.NewHandler(pool, authHandler.AuthMiddleware)
-	r.Mount("/api/v1/whatsapp", whatsappHandler.Routes())
-
-	supportHandler := support.NewHandler(pool, authHandler.AuthMiddleware)
+	supportHandler := support.NewHandler(pool, authHandler.AuthMiddleware).WithRedis(rdb)
+	supportHandler.StartHub(context.Background())
 	r.Mount("/api/v1/support", supportHandler.Routes())
 
 	settingsHandler := settings.NewHandler(pool, authHandler.AuthMiddleware)

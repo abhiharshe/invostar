@@ -174,7 +174,9 @@
                 class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
               >
                 <td class="py-4 px-4 font-mono font-medium text-primary">
-                  {{ po.po_number }}
+                  <button type="button" class="hover:underline text-left" @click="openPoDetail(po)">
+                    {{ po.po_number }}
+                  </button>
                 </td>
                 <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ po.vendor_name || 'Vendor' }}
@@ -187,16 +189,24 @@
                 </td>
                 <td class="py-4 px-4 text-center">
                   <BaseBadge
-                    :variant="po.status === 'received' ? 'success' : po.status === 'approved' ? 'primary' : 'neutral'"
+                    :variant="po.status === 'received' ? 'success' : (po.status === 'approved' || po.status === 'partially_received') ? 'primary' : po.status === 'cancelled' ? 'danger' : 'neutral'"
                     size="sm"
                   >
-                    {{ po.status }}
+                    {{ po.status.replace('_', ' ') }}
                   </BaseBadge>
                 </td>
                 <td class="py-4 px-4 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <button
-                      v-if="po.status !== 'received'"
+                      type="button"
+                      class="p-2 rounded-md text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      title="View Purchase Order Details"
+                      @click="openPoDetail(po)"
+                    >
+                      <i class="ri-eye-line text-sm" />
+                    </button>
+                    <button
+                      v-if="po.status === 'approved' || po.status === 'partially_received'"
                       type="button"
                       class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
                       title="Receive physical goods with landed cost allocation"
@@ -623,121 +633,37 @@
           >
             Cancel
           </BaseButton>
-          <BaseButton
-            variant="primary"
-            size="sm"
-            :loading="isSubmittingPO"
-            :disabled="poForm.items.length === 0 || poSubtotal <= 0"
-            @click="submitCreatePO"
-          >
-            <i class="ri-check-line mr-2" />
-            Issue Purchase Order
-          </BaseButton>
+          <div class="flex items-center gap-2">
+            <BaseButton
+              v-if="!editingPoId"
+              variant="secondary"
+              size="sm"
+              :loading="isSubmittingPO"
+              :disabled="poForm.items.length === 0 || poSubtotal <= 0"
+              @click="submitCreatePO('draft')"
+            >
+              Save as Draft
+            </BaseButton>
+            <BaseButton
+              variant="primary"
+              size="sm"
+              :loading="isSubmittingPO"
+              :disabled="poForm.items.length === 0 || poSubtotal <= 0"
+              @click="submitCreatePO(editingPoId ? 'draft' : 'approved')"
+            >
+              <i class="ri-check-line mr-2" />
+              {{ editingPoId ? 'Save Draft Changes' : 'Issue Purchase Order' }}
+            </BaseButton>
+          </div>
         </div>
       </template>
     </BaseDrawer>
 
-    <!-- BaseDrawer: Receive GRN with Landed Cost Allocation -->
-    <BaseDrawer
-      v-if="selectedPO"
+    <GrnReceiveDrawer
       v-model="showGrnModal"
-      title="Goods Received Note & Landed Cost"
-      :subtitle="`Purchase Order ${selectedPO.po_number} • ${selectedPO.vendor_name || 'Vendor'}`"
-      size="lg"
-    >
-      <div class="space-y-4">
-        <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
-          <div class="text-xs text-neutral-500">Purchase Order</div>
-          <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 font-mono">
-            {{ selectedPO.po_number }} &bull; {{ selectedPO.vendor_name || 'Vendor' }}
-          </div>
-          <div class="text-xs text-neutral-500 mt-1">Total Contract Value: ${{ parseFloat(selectedPO.total_amount).toFixed(2) }}</div>
-        </div>
-
-        <!-- Landed Costs Allocation Inputs -->
-        <div class="grid grid-cols-2 gap-4">
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Ocean / Freight Cost ($)</label>
-            <input
-              v-model.number="grnFreightCost"
-              type="number"
-              step="0.01"
-              min="0"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-            />
-          </div>
-
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Customs & Duties ($)</label>
-            <input
-              v-model.number="grnCustomsCost"
-              type="number"
-              step="0.01"
-              min="0"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-            />
-          </div>
-        </div>
-
-        <!-- Batch & Expiry -->
-        <div class="grid grid-cols-2 gap-4">
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Batch / Lot Identifier</label>
-            <input
-              v-model="grnBatchNumber"
-              type="text"
-              placeholder="e.g. LOT-2026-B81"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-            />
-          </div>
-          <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Received Quantity</label>
-            <input
-              v-model.number="grnReceivedQuantity"
-              type="number"
-              min="1"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-            />
-          </div>
-        </div>
-
-        <!-- Final Landed Asset Valuation Preview -->
-        <div class="p-4 rounded-lg bg-primary-tint dark:bg-neutral-800/80 border border-primary/20 space-y-1">
-          <span class="text-xs font-semibold text-primary dark:text-neutral-200 block mb-1">Calculated Landed Asset Cost:</span>
-          <div class="flex justify-between text-xs">
-            <span class="text-neutral-500">Allocated Landed Freight/Duties:</span>
-            <span class="font-mono font-medium">${{ ((grnFreightCost || 0) + (grnCustomsCost || 0)).toFixed(2) }}</span>
-          </div>
-          <div class="flex justify-between text-xs">
-            <span class="text-neutral-500">Unit Valuation Base (Weighted):</span>
-            <span class="font-mono font-medium text-emerald-600 dark:text-emerald-400">
-              +${{ (((grnFreightCost || 0) + (grnCustomsCost || 0)) / (grnReceivedQuantity || 1)).toFixed(2) }} / unit
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="flex items-center justify-between w-full">
-          <BaseButton
-            variant="outline"
-            size="sm"
-            @click="showGrnModal = false"
-          >
-            Cancel
-          </BaseButton>
-          <BaseButton
-            variant="primary"
-            size="sm"
-            :loading="isSubmittingGRN"
-            class="bg-emerald-600 hover:bg-emerald-700"
-            @click="submitGRN"
-          >
-            Confirm Goods Intake & Post
-          </BaseButton>
-        </div>
-      </template>
-    </BaseDrawer>
+      :po="selectedPO"
+      @saved="async () => { activeTab = 'grn'; await Promise.all([fetchGRNs(), fetchPurchaseOrders()]) }"
+    />
 
     <!-- Modal 2: 3-Way Matching Audit Modal -->
     <div
@@ -872,6 +798,20 @@
           </div>
 
           <div>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Settlement FX Rate ({{ (selectedBill as any)?.currency_code || 'USD' }} → Base)</label>
+            <input
+              v-model.number="disbursementExchangeRate"
+              type="number"
+              step="0.000001"
+              min="0.000001"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+            />
+            <p v-if="estimatedDisbursementFxDiff !== 0" class="mt-2 text-xs font-mono" :class="estimatedDisbursementFxDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-status-danger'">
+              Realized FX {{ estimatedDisbursementFxDiff > 0 ? 'Gain' : 'Loss' }}: ${{ Math.abs(estimatedDisbursementFxDiff).toFixed(2) }}
+            </p>
+          </div>
+
+          <div>
             <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Reference / Transaction Code</label>
             <input
               v-model="disbursementReference"
@@ -902,6 +842,18 @@
         </div>
       </div>
     </div>
+
+    <PoDetailDrawer
+      v-model="showPoDetailDrawer"
+      :po="poDetail"
+      :loading="isLoadingPoDetail"
+      :updating-status="isUpdatingPoStatus"
+      @edit="openEditPoDrawer"
+      @status="updatePoStatus"
+      @receive="(po) => { showPoDetailDrawer = false; openGrnForPo(po as any) }"
+      @print="(po) => { poDetail = po; showPoPrintModal = true }"
+    />
+    <PoPrintModal v-model="showPoPrintModal" :po="poDetail" />
   </div>
 </template>
 
@@ -910,6 +862,9 @@ import { ref, computed, reactive, onMounted } from 'vue'
 import VendorDrawer, { type Vendor } from '~/components/procurement/VendorDrawer.vue'
 import VendorBillDrawer from '~/components/procurement/VendorBillDrawer.vue'
 import DebitNoteDrawer from '~/components/procurement/DebitNoteDrawer.vue'
+import PoDetailDrawer, { type PODetail } from '~/components/procurement/PoDetailDrawer.vue'
+import PoPrintModal from '~/components/procurement/PoPrintModal.vue'
+import GrnReceiveDrawer from '~/components/procurement/GrnReceiveDrawer.vue'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 import { useToast } from '~/composables/useToast'
 
@@ -1001,6 +956,12 @@ const isTableLoading = computed(() => {
 
 // Modals / Drawers
 const showPoDrawer = ref(false)
+const showPoDetailDrawer = ref(false)
+const showPoPrintModal = ref(false)
+const isLoadingPoDetail = ref(false)
+const isUpdatingPoStatus = ref(false)
+const poDetail = ref<PODetail | null>(null)
+const editingPoId = ref<string | null>(null)
 const showGrnModal = ref(false)
 const showMatchAuditModal = ref(false)
 const showDisbursementModal = ref(false)
@@ -1018,6 +979,8 @@ const poForm = reactive({
   vendor_name: '',
   warehouse_id: '',
   expected_delivery_days: 7,
+  currency_code: 'USD',
+  exchange_rate: 1,
   items: [
     {
       variant_id: '',
@@ -1040,6 +1003,14 @@ const grnReceivedQuantity = ref<number>(50)
 
 // Disbursement Form State
 const disbursementAmount = ref<number | undefined>(undefined)
+const disbursementExchangeRate = ref<number>(1)
+
+const estimatedDisbursementFxDiff = computed(() => {
+  if (!selectedBill.value || !disbursementAmount.value) return 0
+  const docRate = Number((selectedBill.value as any).exchange_rate || 1)
+  const setRate = Number(disbursementExchangeRate.value || docRate)
+  return Math.round(disbursementAmount.value * (docRate - setRate) * 100) / 100
+})
 const disbursementMethod = ref('bank_transfer')
 const disbursementReference = ref('')
 
@@ -1132,7 +1103,7 @@ const pendingGrnCount = computed(() => {
 })
 
 const totalApBalance = computed(() => {
-  return vendorBills.value.reduce((acc, b) => acc + (parseFloat(b.balance_due) || 0), 0)
+  return vendorBills.value.reduce((acc, b) => acc + (parseFloat(b.balance_due) || 0) * Number(b.exchange_rate || 1), 0)
 })
 
 const totalLandedCostAllocated = computed(() => {
@@ -1471,6 +1442,7 @@ function loadFallbackBills() {
 
 // Handlers
 function openCreatePoModal() {
+  editingPoId.value = null
   if (vendorList.value.length > 0 && !poForm.vendor_id) {
     poForm.vendor_id = vendorList.value[0].id
     poForm.vendor_name = vendorList.value[0].name
@@ -1496,7 +1468,61 @@ function openCreatePoModal() {
   showPoDrawer.value = true
 }
 
-async function submitCreatePO() {
+async function openPoDetail(po: PurchaseOrder) {
+  poDetail.value = po as unknown as PODetail
+  showPoDetailDrawer.value = true
+  isLoadingPoDetail.value = true
+  try {
+    const res = await api.get<PODetail>(`/procurement/purchase-orders/${po.id}`)
+    if (res?.success && res.data) {
+      poDetail.value = res.data
+    }
+  } finally {
+    isLoadingPoDetail.value = false
+  }
+}
+
+function openEditPoDrawer(po: PODetail) {
+  editingPoId.value = po.id
+  poForm.vendor_id = po.vendor_id || ''
+  poForm.vendor_name = po.vendor_name || ''
+  poForm.warehouse_id = po.warehouse_id || warehouseList.value[0]?.id || ''
+  poForm.expected_delivery_days = 7
+  poForm.items = (po.items || []).map(it => ({
+    variant_id: it.variant_id,
+    sku: it.sku,
+    product_name: it.product_name,
+    uom_id: it.uom_id || '',
+    uom_code: it.uom_code || 'PCS',
+    uom_conversion_factor: Number(it.uom_conversion_factor || 1),
+    quantity_ordered: Number(it.quantity_ordered),
+    unit_cost: Number(it.unit_cost),
+  }))
+  showPoDetailDrawer.value = false
+  showPoDrawer.value = true
+}
+
+async function updatePoStatus(po: PODetail, nextStatus: 'draft' | 'approved' | 'cancelled') {
+  isUpdatingPoStatus.value = true
+  try {
+    const res = await api.patch<{ id: string; status: string }>(`/procurement/purchase-orders/${po.id}/status`, {
+      status: nextStatus,
+    })
+    if (!res.success) {
+      toast.error(res.error?.message || 'Failed to update purchase order status')
+      return
+    }
+    toast.success(`Purchase order ${po.po_number} marked ${nextStatus}`)
+    if (poDetail.value && poDetail.value.id === po.id) {
+      poDetail.value = { ...poDetail.value, status: nextStatus }
+    }
+    await fetchPurchaseOrders()
+  } finally {
+    isUpdatingPoStatus.value = false
+  }
+}
+
+async function submitCreatePO(status: 'draft' | 'approved' = 'approved') {
   if (!poForm.vendor_id) return
   isSubmittingPO.value = true
 
@@ -1505,6 +1531,9 @@ async function submitCreatePO() {
     vendor_name: poForm.vendor_name,
     warehouse_id: poForm.warehouse_id,
     expected_delivery_days: poForm.expected_delivery_days || 7,
+    currency_code: poForm.currency_code || 'USD',
+    exchange_rate: Number(poForm.exchange_rate || 1),
+    status,
     items: poForm.items.map((it) => ({
       variant_id: it.variant_id,
       sku: it.sku,
@@ -1518,32 +1547,28 @@ async function submitCreatePO() {
   }
 
   try {
+    if (editingPoId.value) {
+      const res = await api.put<PurchaseOrder>(`/procurement/purchase-orders/${editingPoId.value}`, payload)
+      if (!res.success) {
+        toast.error(res.error?.message || 'Failed to update draft purchase order')
+        return
+      }
+      toast.success('Draft purchase order updated')
+      editingPoId.value = null
+      showPoDrawer.value = false
+      activeTab.value = 'po'
+      await fetchPurchaseOrders()
+      return
+    }
+
     const res = await api.post<PurchaseOrder>('/procurement/purchase-orders', payload)
     if (res?.success && res.data) {
       purchaseOrders.value.unshift(res.data)
+      toast.success(`Purchase order ${res.data.po_number} ${status === 'draft' ? 'saved as draft' : 'issued'}`)
     } else {
-      // Local fallback representation
-      purchaseOrders.value.unshift({
-        id: `po-${Date.now()}`,
-        po_number: `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
-        vendor_name: poForm.vendor_name || 'Vendor',
-        expected_delivery_date: new Date(Date.now() + (poForm.expected_delivery_days || 7) * 86400000).toISOString(),
-        total_amount: poGrandTotal.value.toFixed(2),
-        status: 'approved',
-      })
+      toast.error(res.error?.message || 'Failed to create purchase order')
+      return
     }
-    showPoDrawer.value = false
-    activeTab.value = 'po'
-  } catch (err) {
-    console.warn('Failed to submit purchase order to backend:', err)
-    purchaseOrders.value.unshift({
-      id: `po-${Date.now()}`,
-      po_number: `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
-      vendor_name: poForm.vendor_name || 'Vendor',
-      expected_delivery_date: new Date(Date.now() + (poForm.expected_delivery_days || 7) * 86400000).toISOString(),
-      total_amount: poGrandTotal.value.toFixed(2),
-      status: 'approved',
-    })
     showPoDrawer.value = false
     activeTab.value = 'po'
   } finally {
@@ -1553,19 +1578,13 @@ async function submitCreatePO() {
 
 function openGrnForPo(po: PurchaseOrder) {
   selectedPO.value = po
-  grnFreightCost.value = 500
-  grnCustomsCost.value = 350
-  grnBatchNumber.value = `LOT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
-  grnReceivedQuantity.value = 50
   showGrnModal.value = true
 }
 
 function openReceiveGrnModal() {
-  const pending = purchaseOrders.value.find((p) => p.status !== 'received')
+  const pending = purchaseOrders.value.find((p) => p.status === 'approved' || p.status === 'partially_received')
   if (pending) {
     openGrnForPo(pending)
-  } else if (purchaseOrders.value.length > 0) {
-    openGrnForPo(purchaseOrders.value[0])
   } else {
     openCreatePoModal()
   }
@@ -1634,6 +1653,7 @@ function openMatchAuditModal(bill: VendorBill) {
 function openDisbursementModal(bill: VendorBill) {
   selectedBill.value = bill
   disbursementAmount.value = parseFloat(bill.balance_due)
+  disbursementExchangeRate.value = Number((bill as any).exchange_rate || 1)
   disbursementReference.value = `WIRE-${Math.floor(100000 + Math.random() * 900000)}`
   showDisbursementModal.value = true
 }
@@ -1648,6 +1668,7 @@ async function submitDisbursement() {
     amount: disb,
     payment_method: disbursementMethod.value,
     reference_code: disbursementReference.value,
+    exchange_rate: disbursementExchangeRate.value || undefined,
   }
 
   try {

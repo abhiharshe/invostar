@@ -370,3 +370,47 @@ func TestSplitCreditSettlement(t *testing.T) {
 		}
 	}
 }
+
+func TestSpendStoreCreditOnInvoice(t *testing.T) {
+	f := newBillingFixture(t)
+	inv1 := f.invoice(t) // total 100
+
+	// Issue a 60 store_credit credit note on inv1.
+	rr := f.creditNote(t, inv1, CreateCreditNoteRequest{
+		Reason: "Goodwill credit", Amount: dec("60"), SettlementMode: "store_credit",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create store credit note: %d %s", rr.Code, rr.Body.String())
+	}
+	if sc := f.storeCredit(t); !sc.Equal(dec("60")) {
+		t.Fatalf("store credit balance: got %s want 60", sc)
+	}
+
+	// Issue a second invoice for 100 and pay 40 using store_credit.
+	inv2 := f.invoice(t)
+	rr = f.call(t, http.MethodPost, "/invoices/"+inv2+"/payments", RecordPaymentRequest{
+		Amount: dec("40"), PaymentMethod: "store_credit", ReferenceCode: "SC-USE-1",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("pay with store credit: %d %s", rr.Code, rr.Body.String())
+	}
+	if sc := f.storeCredit(t); !sc.Equal(dec("20")) {
+		t.Errorf("remaining store credit: got %s want 20", sc)
+	}
+	var paid, bal decimal.Decimal
+	var status string
+	if err := f.pool.QueryRow(context.Background(), `SELECT paid_amount, balance_due, status FROM invoices WHERE id=$1`, inv2).Scan(&paid, &bal, &status); err != nil {
+		t.Fatal(err)
+	}
+	if !paid.Equal(dec("40")) || !bal.Equal(dec("222.50")) || status != "partially_paid" {
+		t.Errorf("inv2 after store credit: paid=%s bal=%s status=%s", paid, bal, status)
+	}
+
+	// Spending more than remaining store credit (20) fails with 422.
+	rr = f.call(t, http.MethodPost, "/invoices/"+inv2+"/payments", RecordPaymentRequest{
+		Amount: dec("25"), PaymentMethod: "store_credit",
+	})
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Errorf("overdraft store credit: want 422, got %d %s", rr.Code, rr.Body.String())
+	}
+}

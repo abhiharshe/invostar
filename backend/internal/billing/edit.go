@@ -237,22 +237,29 @@ func (h *Handler) UpdateInvoice(w http.ResponseWriter, r *http.Request) {
 	if req.PaymentTermsDays <= 0 {
 		dueDate = createdAt
 	}
+	currencyCode, exchangeRate, err := resolveCurrencyAndRate(ctx, tx, orgID, req.CurrencyCode, req.ExchangeRate)
+	if err != nil {
+		writeLookupError(w, err, "resolving invoice currency", "organization_id", orgID)
+		return
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE invoices SET customer_id = $3, warehouse_id = $4, payment_terms_days = $5, due_date = $6,
 		       subtotal_amount = $7, discount_amount = $8, tax_amount = $9, total_amount = $10,
-		       balance_due = $10, notes = $11
+		       balance_due = $10, currency_code = $11, exchange_rate = $12, notes = $13
 		WHERE id = $1 AND organization_id = $2
 	`, invID, orgID, req.CustomerID, req.WarehouseID, req.PaymentTermsDays, dueDate,
-		subtotal, discountTotal, taxTotal, totalAmount, req.Notes); err != nil {
+		subtotal, discountTotal, taxTotal, totalAmount, currencyCode, exchangeRate, req.Notes); err != nil {
 		fail("updating invoice", err)
 		return
 	}
 
 	// 3. Book and issue the new lines.
 	jBranch := &branchID
+	baseTotal := totalAmount.Mul(exchangeRate).Round(2)
+	baseTax := taxTotal.Mul(exchangeRate).Round(2)
 	if _, err := ledger.PostSaleTx(ctx, tx, orgID, "invoice", invID,
 		fmt.Sprintf("Commercial Tax Invoice #%s (edited)", number), jBranch,
-		accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmount, taxTotal); err != nil {
+		accounting.AcctReceivable, accounting.AcctB2BRevenue, baseTotal, baseTax); err != nil {
 		if !closed(err) {
 			ledgerFail(err)
 		}

@@ -57,8 +57,6 @@ Permissions are defined in a structured hierarchy:
 | | | `chat:broadcast:send` | Send urgent broadcast announcements |
 | | Tickets | `tickets:ticket:view` | Access support tickets |
 | | | `tickets:ticket:manage` | Assign, prioritize, and close support tickets |
-| **WhatsApp** | Messages | `whatsapp:message:send` | Dispatch manual WhatsApp messages or invoices |
-| | Templates | `whatsapp:template:manage` | Configure Meta WhatsApp HSM templates |
 | **RBAC** | Roles | `rbac:role:manage` | Create, edit, and assign roles and permissions |
 
 > **Source of truth:** the code registry `backend/pkg/rbac/permissions.go` (`Registry`, 76 keys), mirrored in `backend/seeds/01_system_seed.sql` and migration `000011_permission_registry`; unit tests fail if they drift. The matrix above is the original subset: the registry also defines procurement, CRM, tax, reports, settings, audit, chat, promotions and further accounting/inventory/invoicing/POS keys (`pos:order:view`, `pos:order:create`, `accounting:period:lock`, ...). Two keys were renamed to the standard three-part form: `promotions:manage` -> `promotions:promotion:manage`, `invoicing:credit_note` -> `invoicing:credit_note:create`.

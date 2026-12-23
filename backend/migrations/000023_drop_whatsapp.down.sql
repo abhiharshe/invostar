@@ -1,0 +1,1 @@
+-- No-op down migration; WhatsApp integration has been permanently removed.

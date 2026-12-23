@@ -78,30 +78,41 @@ type TicketComment struct {
 	TicketID       uuid.UUID `json:"ticket_id"`
 	AuthorName     string    `json:"author_name"`
 	CommentText    string    `json:"comment_text"`
-	IsInternalNote bool      `json:"is_internal_note"` // Hidden from WhatsApp/Customer
+	IsInternalNote bool      `json:"is_internal_note"` // Hidden from customer portal/email
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+type ChatAttachment struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	MimeType  string `json:"mime_type,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
 }
 
 // ChatChannel represents a store room, department room, or transaction thread.
 type ChatChannel struct {
 	ID            uuid.UUID   `json:"id"`
+	BranchID      *uuid.UUID  `json:"branch_id,omitempty"`
 	Name          string      `json:"name"`
 	ChannelType   ChannelType `json:"channel_type"`
 	ReferenceType string      `json:"reference_type,omitempty"` // invoice, stock_transfer, pos_order
 	ReferenceID   *uuid.UUID  `json:"reference_id,omitempty"`
+	IsPrivate     bool        `json:"is_private"`
 	UnreadCount   int         `json:"unread_count"`
 	CreatedAt     time.Time   `json:"created_at"`
 }
 
 // ChatMessage represents a real-time message inside a channel.
 type ChatMessage struct {
-	ID          uuid.UUID `json:"id"`
-	ChannelID   uuid.UUID `json:"channel_id"`
-	SenderName  string    `json:"sender_name"`
-	SenderRole  string    `json:"sender_role"`
-	MessageText string    `json:"message_text"`
-	Attachment  string    `json:"attachment,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          uuid.UUID        `json:"id"`
+	ChannelID   uuid.UUID        `json:"channel_id"`
+	SenderID    uuid.UUID        `json:"sender_id,omitempty"`
+	SenderName  string           `json:"sender_name"`
+	SenderRole  string           `json:"sender_role"`
+	MessageText string           `json:"message_text"`
+	Attachment  string           `json:"attachment,omitempty"`
+	Attachments []ChatAttachment `json:"attachments"`
+	CreatedAt   time.Time        `json:"created_at"`
 }
 
 // Service provides ticketing state machine logic and chat workflows.

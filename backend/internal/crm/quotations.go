@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -186,13 +187,23 @@ func (h *Handler) UpdateQuotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cc := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
+	if cc == "" {
+		cc = "USD"
+	}
+	xr := req.ExchangeRate
+	if xr.LessThanOrEqual(decimal.Zero) {
+		xr = decimal.NewFromInt(1)
+	}
+	xr = xr.Round(6)
+
 	if _, err := tx.Exec(ctx, `
 		UPDATE quotations
 		SET valid_until = COALESCE(NULLIF($3, '')::date, valid_until),
 		    subtotal_amount = $4, discount_amount = $5, tax_amount = $6, total_amount = $7,
-		    notes = $8
+		    currency_code = $8, exchange_rate = $9, notes = $10
 		WHERE id = $1 AND organization_id = $2
-	`, qid, orgID, req.ValidUntil, totals.Subtotal, totals.Discount, totals.Tax, totals.Total, req.Notes); err != nil {
+	`, qid, orgID, req.ValidUntil, totals.Subtotal, totals.Discount, totals.Tax, totals.Total, cc, xr, req.Notes); err != nil {
 		writeQuoteError(w, err, "updating quotation", "quotation_id", qid, "organization_id", orgID)
 		return
 	}

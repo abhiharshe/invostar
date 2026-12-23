@@ -2,6 +2,7 @@ package crm
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
@@ -84,6 +86,7 @@ type Customer struct {
 	TaxID              *string                `json:"tax_id,omitempty"`
 	CreditLimit        float64                `json:"credit_limit"`
 	CurrentBalance     float64                `json:"current_balance"`
+	StoreCreditBalance float64                `json:"store_credit_balance"`
 	CreditUsagePercent float64                `json:"credit_usage_percent"`
 	PaymentTermsDays   int                    `json:"payment_terms_days"`
 	BillingAddress     map[string]interface{} `json:"billing_address,omitempty"`
@@ -135,6 +138,8 @@ type Quotation struct {
 	SubtotalAmount  float64         `json:"subtotal_amount"`
 	DiscountAmount  float64         `json:"discount_amount"`
 	TaxAmount       float64         `json:"tax_amount"`
+	CurrencyCode         string             `json:"currency_code,omitempty"`
+	ExchangeRate         decimal.Decimal    `json:"exchange_rate,omitempty"`
 	TotalAmount     float64         `json:"total_amount"`
 	Status          string          `json:"status"` // 'draft', 'sent', 'accepted', 'rejected', 'converted'
 	Notes           *string         `json:"notes,omitempty"`
@@ -163,9 +168,11 @@ type CreateQuotationRequest struct {
 	CustomerID     uuid.UUID                    `json:"customer_id"`
 	ValidUntil     string                       `json:"valid_until"` // YYYY-MM-DD
 	Notes          *string                      `json:"notes,omitempty"`
-	DiscountAmount decimal.Decimal              `json:"discount_amount"`
-	TaxAmount      decimal.Decimal              `json:"tax_amount"`
-	Items          []CreateQuotationItemRequest `json:"items"`
+	DiscountAmount  decimal.Decimal              `json:"discount_amount"`
+	TaxAmount       decimal.Decimal              `json:"tax_amount"`
+	CurrencyCode    string                       `json:"currency_code,omitempty"`
+	ExchangeRate    decimal.Decimal              `json:"exchange_rate,omitempty"`
+	Items           []CreateQuotationItemRequest `json:"items"`
 }
 
 type CreateQuotationItemRequest struct {
@@ -176,25 +183,6 @@ type CreateQuotationItemRequest struct {
 	UnitPrice           decimal.Decimal `json:"unit_price"`
 	DiscountAmount      decimal.Decimal `json:"discount_amount"`
 	TaxAmount           decimal.Decimal `json:"tax_amount"`
-}
-
-type ProformaInvoice struct {
-	ID                uuid.UUID `json:"id"`
-	OrganizationID    uuid.UUID `json:"organization_id"`
-	BranchID          uuid.UUID `json:"branch_id"`
-	BranchName        string    `json:"branch_name,omitempty"`
-	ProformaNumber    string    `json:"proforma_number"`
-	QuotationID       *uuid.UUID `json:"quotation_id,omitempty"`
-	QuotationNumber   *string   `json:"quotation_number,omitempty"`
-	CustomerID        uuid.UUID `json:"customer_id"`
-	CustomerName      string    `json:"customer_name,omitempty"`
-	SubtotalAmount    float64   `json:"subtotal_amount"`
-	TaxAmount         float64   `json:"tax_amount"`
-	TotalAmount       float64   `json:"total_amount"`
-	AdvancePaidAmount float64   `json:"advance_paid_amount"`
-	BalanceDue        float64   `json:"balance_due"`
-	Status            string    `json:"status"` // 'issued', 'partially_paid', 'fully_paid', 'finalized'
-	CreatedAt         time.Time `json:"created_at"`
 }
 
 type CRMMetrics struct {
@@ -252,7 +240,7 @@ func (h *Handler) GetCRMMetrics(w http.ResponseWriter, r *http.Request) {
 	err = h.db.QueryRow(r.Context(), `
 		SELECT 
 			COALESCE(COUNT(*), 0),
-			COALESCE(SUM(total_amount), 0.0)
+			COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0.0)
 		FROM quotations
 		WHERE organization_id = $1 AND status IN ('draft', 'sent', 'accepted')
 	`, orgID).Scan(
@@ -286,7 +274,7 @@ func (h *Handler) ListCustomers(w http.ResponseWriter, r *http.Request) {
 
 	query := `
 		SELECT id, organization_id, customer_type, name, phone, email, tax_id,
-		       credit_limit, current_balance, payment_terms_days,
+		       credit_limit, current_balance, COALESCE(store_credit_balance, 0), payment_terms_days,
 		       COALESCE(billing_address, '{}'::jsonb), COALESCE(shipping_address, '{}'::jsonb),
 		       is_tax_exempt, is_active, created_at, updated_at
 		FROM customers
@@ -323,7 +311,7 @@ func (h *Handler) ListCustomers(w http.ResponseWriter, r *http.Request) {
 		var billAddrBytes, shipAddrBytes []byte
 		err := rows.Scan(
 			&c.ID, &c.OrganizationID, &c.CustomerType, &c.Name, &c.Phone, &c.Email, &c.TaxID,
-			&c.CreditLimit, &c.CurrentBalance, &c.PaymentTermsDays,
+			&c.CreditLimit, &c.CurrentBalance, &c.StoreCreditBalance, &c.PaymentTermsDays,
 			&billAddrBytes, &shipAddrBytes,
 			&c.IsTaxExempt, &c.IsActive, &c.CreatedAt, &c.UpdatedAt,
 		)
@@ -426,14 +414,14 @@ func (h *Handler) GetCustomer(w http.ResponseWriter, r *http.Request) {
 
 	err = h.db.QueryRow(r.Context(), `
 		SELECT id, organization_id, customer_type, name, phone, email, tax_id,
-		       credit_limit, current_balance, payment_terms_days,
+		       credit_limit, current_balance, COALESCE(store_credit_balance, 0), payment_terms_days,
 		       COALESCE(billing_address, '{}'::jsonb), COALESCE(shipping_address, '{}'::jsonb),
 		       is_tax_exempt, is_active, created_at, updated_at
 		FROM customers
 		WHERE organization_id = $1 AND id = $2
 	`, orgID, custID).Scan(
 		&c.ID, &c.OrganizationID, &c.CustomerType, &c.Name, &c.Phone, &c.Email, &c.TaxID,
-		&c.CreditLimit, &c.CurrentBalance, &c.PaymentTermsDays,
+		&c.CreditLimit, &c.CurrentBalance, &c.StoreCreditBalance, &c.PaymentTermsDays,
 		&billAddrBytes, &shipAddrBytes,
 		&c.IsTaxExempt, &c.IsActive, &c.CreatedAt, &c.UpdatedAt,
 	)
@@ -594,7 +582,7 @@ func (h *Handler) ListQuotations(w http.ResponseWriter, r *http.Request) {
 		SELECT q.id, q.organization_id, q.branch_id, b.name, q.quotation_number,
 		       q.customer_id, c.name, c.email, c.phone, q.valid_until::text,
 		       q.subtotal_amount, q.discount_amount, q.tax_amount, q.total_amount,
-		       q.status, q.notes, q.created_at
+		       q.currency_code, q.exchange_rate, q.status, q.notes, q.created_at
 		FROM quotations q
 		JOIN customers c ON q.customer_id = c.id
 		JOIN branches b ON q.branch_id = b.id
@@ -632,7 +620,7 @@ func (h *Handler) ListQuotations(w http.ResponseWriter, r *http.Request) {
 			&q.ID, &q.OrganizationID, &q.BranchID, &q.BranchName, &q.QuotationNumber,
 			&q.CustomerID, &q.CustomerName, &q.CustomerEmail, &q.CustomerPhone, &q.ValidUntil,
 			&q.SubtotalAmount, &q.DiscountAmount, &q.TaxAmount, &q.TotalAmount,
-			&q.Status, &q.Notes, &q.CreatedAt,
+			&q.CurrencyCode, &q.ExchangeRate, &q.Status, &q.Notes, &q.CreatedAt,
 		)
 		if err != nil {
 			slog.Error("Failed to scan quotation row", "error", err)
@@ -694,19 +682,29 @@ func (h *Handler) CreateQuotation(w http.ResponseWriter, r *http.Request) {
 	// Generate Quotation Number QT-YYYYMMDD-XXXX
 	quotationNumber := fmt.Sprintf("QT-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
 
+	cc := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
+	if cc == "" {
+		cc = "USD"
+	}
+	xr := req.ExchangeRate
+	if xr.LessThanOrEqual(decimal.Zero) {
+		xr = decimal.NewFromInt(1)
+	}
+	xr = xr.Round(6)
+
 	var q Quotation
 	err = tx.QueryRow(ctx, `
 		INSERT INTO quotations (
 			organization_id, branch_id, quotation_number, customer_id, valid_until,
-			subtotal_amount, discount_amount, tax_amount, total_amount, status, notes
-		) VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, 'draft', $10)
+			subtotal_amount, discount_amount, tax_amount, total_amount, currency_code, exchange_rate, status, notes
+		) VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, 'draft', $12)
 		RETURNING id, organization_id, branch_id, quotation_number, customer_id, valid_until::text,
-		          subtotal_amount, discount_amount, tax_amount, total_amount, status, notes, created_at
+		          subtotal_amount, discount_amount, tax_amount, total_amount, currency_code, exchange_rate, status, notes, created_at
 	`, orgID, req.BranchID, quotationNumber, req.CustomerID, req.ValidUntil,
-		totals.Subtotal, totals.Discount, totals.Tax, totals.Total, req.Notes,
+		totals.Subtotal, totals.Discount, totals.Tax, totals.Total, cc, xr, req.Notes,
 	).Scan(
 		&q.ID, &q.OrganizationID, &q.BranchID, &q.QuotationNumber, &q.CustomerID, &q.ValidUntil,
-		&q.SubtotalAmount, &q.DiscountAmount, &q.TaxAmount, &q.TotalAmount, &q.Status, &q.Notes, &q.CreatedAt,
+		&q.SubtotalAmount, &q.DiscountAmount, &q.TaxAmount, &q.TotalAmount, &q.CurrencyCode, &q.ExchangeRate, &q.Status, &q.Notes, &q.CreatedAt,
 	)
 	if err != nil {
 		writeQuoteError(w, err, "inserting quotation", "organization_id", orgID)
@@ -743,7 +741,7 @@ func (h *Handler) GetQuotation(w http.ResponseWriter, r *http.Request) {
 		SELECT q.id, q.organization_id, q.branch_id, b.name, q.quotation_number,
 		       q.customer_id, c.name, c.email, c.phone, q.valid_until::text,
 		       q.subtotal_amount, q.discount_amount, q.tax_amount, q.total_amount,
-		       q.status, q.notes, q.created_at
+		       q.currency_code, q.exchange_rate, q.status, q.notes, q.created_at
 		FROM quotations q
 		JOIN customers c ON q.customer_id = c.id
 		JOIN branches b ON q.branch_id = b.id
@@ -752,7 +750,7 @@ func (h *Handler) GetQuotation(w http.ResponseWriter, r *http.Request) {
 		&q.ID, &q.OrganizationID, &q.BranchID, &q.BranchName, &q.QuotationNumber,
 		&q.CustomerID, &q.CustomerName, &q.CustomerEmail, &q.CustomerPhone, &q.ValidUntil,
 		&q.SubtotalAmount, &q.DiscountAmount, &q.TaxAmount, &q.TotalAmount,
-		&q.Status, &q.Notes, &q.CreatedAt,
+		&q.CurrencyCode, &q.ExchangeRate, &q.Status, &q.Notes, &q.CreatedAt,
 	)
 
 	if err == pgx.ErrNoRows {
@@ -793,77 +791,6 @@ func (h *Handler) GetQuotation(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, q)
 }
 
-func (h *Handler) ConvertQuotationToProforma(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	quotationIDStr := chi.URLParam(r, "id")
-	qid, err := uuid.Parse(quotationIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid quotation ID")
-		return
-	}
-
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to begin transaction")
-		return
-	}
-	defer tx.Rollback(r.Context())
-
-	var branchID, custID uuid.UUID
-	var subtotal, tax, total float64
-	var status string
-
-	err = tx.QueryRow(r.Context(), `
-		SELECT branch_id, customer_id, subtotal_amount, tax_amount, total_amount, status
-		FROM quotations
-		WHERE organization_id = $1 AND id = $2
-	`, orgID, qid).Scan(&branchID, &custID, &subtotal, &tax, &total, &status)
-
-	if err == pgx.ErrNoRows {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Quotation not found")
-		return
-	} else if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read quotation")
-		return
-	}
-
-	proformaNumber := fmt.Sprintf("PI-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
-
-	var pi ProformaInvoice
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO proforma_invoices (
-			organization_id, branch_id, proforma_number, quotation_id, customer_id,
-			subtotal_amount, tax_amount, total_amount, advance_paid_amount, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0.00, 'issued')
-		RETURNING id, organization_id, branch_id, proforma_number, quotation_id, customer_id,
-		          subtotal_amount, tax_amount, total_amount, advance_paid_amount, status, created_at
-	`, orgID, branchID, proformaNumber, qid, custID, subtotal, tax, total).Scan(
-		&pi.ID, &pi.OrganizationID, &pi.BranchID, &pi.ProformaNumber, &pi.QuotationID, &pi.CustomerID,
-		&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount, &pi.Status, &pi.CreatedAt,
-	)
-
-	if err != nil {
-		slog.Error("Failed to create proforma invoice", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create proforma invoice")
-		return
-	}
-
-	// Update quotation status to converted
-	_, _ = tx.Exec(r.Context(), "UPDATE quotations SET status = 'converted' WHERE id = $1", qid)
-
-	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit conversion")
-		return
-	}
-
-	pi.BalanceDue = pi.TotalAmount - pi.AdvancePaidAmount
-	response.JSON(w, http.StatusCreated, pi)
-}
-
 func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Request) {
 	orgID, ok := h.getOrgID(w, r)
 	if !ok {
@@ -877,7 +804,6 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Fetch default warehouse for branch
 	tx, err := h.db.Begin(r.Context())
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to begin transaction")
@@ -885,405 +811,39 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 	}
 	defer tx.Rollback(r.Context())
 
-	var branchID, custID uuid.UUID
-	var subtotal, discount, tax, total float64
-	var termsDays int
-
-	err = tx.QueryRow(r.Context(), `
-		SELECT q.branch_id, q.customer_id, q.subtotal_amount, q.discount_amount, q.tax_amount, q.total_amount, c.payment_terms_days
-		FROM quotations q
-		JOIN customers c ON q.customer_id = c.id
-		WHERE q.organization_id = $1 AND q.id = $2
-	`, orgID, qid).Scan(&branchID, &custID, &subtotal, &discount, &tax, &total, &termsDays)
-
-	if err == pgx.ErrNoRows {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Quotation not found")
-		return
-	} else if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read quotation")
-		return
-	}
-
-	// Get primary warehouse
-	var warehouseID uuid.UUID
-	err = tx.QueryRow(r.Context(), `
-		SELECT id FROM warehouses WHERE organization_id = $1 AND branch_id = $2 LIMIT 1
-	`, orgID, branchID).Scan(&warehouseID)
+	// Same path as every other conversion: one invoice per quotation, with stock and journals.
+	inv, err := billing.IssueInvoiceFromQuotationTx(r.Context(), tx, orgID, uuid.Nil, qid, nil, decimal.Zero, "")
 	if err != nil {
-		// Fallback to any warehouse in organization
-		_ = tx.QueryRow(r.Context(), `SELECT id FROM warehouses WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&warehouseID)
-	}
-
-	invoiceNumber := fmt.Sprintf("INV-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
-	dueDate := time.Now().AddDate(0, 0, termsDays)
-
-	var invoiceID uuid.UUID
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO invoices (
-			organization_id, branch_id, warehouse_id, invoice_number, customer_id,
-			payment_terms_days, due_date, subtotal_amount, discount_amount, tax_amount,
-			total_amount, paid_amount, balance_due, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11, 0.00, $11, 'issued')
-		RETURNING id
-	`, orgID, branchID, warehouseID, invoiceNumber, custID,
-		termsDays, dueDate.Format("2006-01-02"), subtotal, discount, tax, total,
-	).Scan(&invoiceID)
-
-	if err != nil {
-		slog.Error("Failed to insert invoice", "error", err)
+		var ce billing.ClientError
+		if errors.As(err, &ce) {
+			response.Error(w, ce.HTTPStatus(), ce.ErrorCode(), ce.Error())
+			return
+		}
+		slog.Error("converting quotation to invoice", "error", err, "quotation_id", qid, "organization_id", orgID)
 		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create invoice from quotation")
 		return
 	}
 
-	// Copy items from quotation_items to invoice_items
-	_, err = tx.Exec(r.Context(), `
-		INSERT INTO invoice_items (
-			invoice_id, variant_id, uom_id, uom_conversion_factor,
-			quantity, base_quantity, unit_price, discount_amount, tax_amount, line_total
-		)
-		SELECT $1, variant_id, uom_id, uom_conversion_factor,
-		       quantity, (quantity * uom_conversion_factor), unit_price, discount_amount, tax_amount, line_total
-		FROM quotation_items
-		WHERE quotation_id = $2
-	`, invoiceID, qid)
-
-	if err != nil {
-		slog.Error("Failed to copy quotation items to invoice items", "error", err)
-	}
-
-	// Update quotation status
-	_, _ = tx.Exec(r.Context(), "UPDATE quotations SET status = 'converted' WHERE id = $1", qid)
-
-	// Update customer balance
-	_, _ = tx.Exec(r.Context(), "UPDATE customers SET current_balance = current_balance + $2 WHERE id = $1", custID, total)
-
-	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit invoice conversion")
+	if _, err := tx.Exec(r.Context(), `UPDATE customers SET current_balance = current_balance + $2 WHERE id = $1 AND organization_id = $3`,
+		inv.CustomerID, inv.TotalAmount.Mul(inv.ExchangeRate).Round(2), orgID); err != nil {
+		slog.Error("updating customer balance", "error", err, "quotation_id", qid, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update the customer balance")
 		return
-	}
-
-	response.JSON(w, http.StatusCreated, map[string]interface{}{
-		"invoice_id":     invoiceID,
-		"invoice_number": invoiceNumber,
-		"total_amount":   total,
-		"balance_due":    total,
-		"status":         "issued",
-	})
-}
-
-// -----------------------------------------------------------------------------
-// Proforma Invoices Handlers
-// -----------------------------------------------------------------------------
-
-func (h *Handler) ListProformas(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	if h.db == nil {
-		response.JSON(w, http.StatusOK, []ProformaInvoice{})
-		return
-	}
-
-	query := `
-		SELECT pi.id, pi.organization_id, pi.branch_id, b.name, pi.proforma_number,
-		       pi.quotation_id, q.quotation_number,
-		       pi.customer_id, c.name,
-		       pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount,
-		       pi.status, pi.created_at
-		FROM proforma_invoices pi
-		JOIN customers c ON pi.customer_id = c.id
-		JOIN branches b ON pi.branch_id = b.id
-		LEFT JOIN quotations q ON pi.quotation_id = q.id
-		WHERE pi.organization_id = $1
-		ORDER BY pi.created_at DESC
-	`
-
-	rows, err := h.db.Query(r.Context(), query, orgID)
-	if err != nil {
-		slog.Error("Failed to query proforma invoices", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to retrieve proforma invoices")
-		return
-	}
-	defer rows.Close()
-
-	list := make([]ProformaInvoice, 0)
-	for rows.Next() {
-		var pi ProformaInvoice
-		err := rows.Scan(
-			&pi.ID, &pi.OrganizationID, &pi.BranchID, &pi.BranchName, &pi.ProformaNumber,
-			&pi.QuotationID, &pi.QuotationNumber,
-			&pi.CustomerID, &pi.CustomerName,
-			&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount,
-			&pi.Status, &pi.CreatedAt,
-		)
-		if err != nil {
-			slog.Error("Failed to scan proforma invoice row", "error", err)
-			continue
-		}
-		pi.BalanceDue = pi.TotalAmount - pi.AdvancePaidAmount
-		list = append(list, pi)
-	}
-
-	response.JSON(w, http.StatusOK, list)
-}
-
-func (h *Handler) CreateProforma(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		BranchID       uuid.UUID  `json:"branch_id"`
-		CustomerID     uuid.UUID  `json:"customer_id"`
-		QuotationID    *uuid.UUID `json:"quotation_id,omitempty"`
-		SubtotalAmount float64    `json:"subtotal_amount"`
-		TaxAmount      float64    `json:"tax_amount"`
-		TotalAmount    float64    `json:"total_amount"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_BODY", "Malformed payload")
-		return
-	}
-
-	if req.CustomerID == uuid.Nil || req.BranchID == uuid.Nil {
-		response.Error(w, http.StatusBadRequest, "VALIDATION_ERROR", "Customer and Branch are required")
-		return
-	}
-
-	proformaNumber := fmt.Sprintf("PI-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
-
-	var pi ProformaInvoice
-	err := h.db.QueryRow(r.Context(), `
-		INSERT INTO proforma_invoices (
-			organization_id, branch_id, proforma_number, quotation_id, customer_id,
-			subtotal_amount, tax_amount, total_amount, advance_paid_amount, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0.00, 'issued')
-		RETURNING id, organization_id, branch_id, proforma_number, quotation_id, customer_id,
-		          subtotal_amount, tax_amount, total_amount, advance_paid_amount, status, created_at
-	`, orgID, req.BranchID, proformaNumber, req.QuotationID, req.CustomerID,
-		req.SubtotalAmount, req.TaxAmount, req.TotalAmount,
-	).Scan(
-		&pi.ID, &pi.OrganizationID, &pi.BranchID, &pi.ProformaNumber, &pi.QuotationID, &pi.CustomerID,
-		&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount, &pi.Status, &pi.CreatedAt,
-	)
-
-	if err != nil {
-		slog.Error("Failed to create proforma", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create proforma invoice")
-		return
-	}
-
-	pi.BalanceDue = pi.TotalAmount - pi.AdvancePaidAmount
-	response.JSON(w, http.StatusCreated, pi)
-}
-
-func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	proformaIDStr := chi.URLParam(r, "id")
-	pid, err := uuid.Parse(proformaIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid proforma ID")
-		return
-	}
-
-	var pi ProformaInvoice
-	err = h.db.QueryRow(r.Context(), `
-		SELECT pi.id, pi.organization_id, pi.branch_id, b.name, pi.proforma_number,
-		       pi.quotation_id, q.quotation_number,
-		       pi.customer_id, c.name,
-		       pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount,
-		       pi.status, pi.created_at
-		FROM proforma_invoices pi
-		JOIN customers c ON pi.customer_id = c.id
-		JOIN branches b ON pi.branch_id = b.id
-		LEFT JOIN quotations q ON pi.quotation_id = q.id
-		WHERE pi.organization_id = $1 AND pi.id = $2
-	`, orgID, pid).Scan(
-		&pi.ID, &pi.OrganizationID, &pi.BranchID, &pi.BranchName, &pi.ProformaNumber,
-		&pi.QuotationID, &pi.QuotationNumber,
-		&pi.CustomerID, &pi.CustomerName,
-		&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount,
-		&pi.Status, &pi.CreatedAt,
-	)
-
-	if err == pgx.ErrNoRows {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Proforma invoice not found")
-		return
-	} else if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to get proforma invoice")
-		return
-	}
-
-	pi.BalanceDue = pi.TotalAmount - pi.AdvancePaidAmount
-	response.JSON(w, http.StatusOK, pi)
-}
-
-func (h *Handler) RecordAdvancePayment(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	proformaIDStr := chi.URLParam(r, "id")
-	pid, err := uuid.Parse(proformaIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid proforma ID")
-		return
-	}
-
-	var req struct {
-		Amount float64 `json:"amount"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Amount <= 0 {
-		response.Error(w, http.StatusBadRequest, "INVALID_AMOUNT", "Payment amount must be greater than zero")
-		return
-	}
-
-	var totalAmount, currentAdvance float64
-	err = h.db.QueryRow(r.Context(), `
-		SELECT total_amount, advance_paid_amount
-		FROM proforma_invoices
-		WHERE organization_id = $1 AND id = $2
-	`, orgID, pid).Scan(&totalAmount, &currentAdvance)
-
-	if err == pgx.ErrNoRows {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Proforma invoice not found")
-		return
-	} else if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read proforma")
-		return
-	}
-
-	newAdvance := currentAdvance + req.Amount
-	status := "partially_paid"
-	if newAdvance >= totalAmount {
-		status = "fully_paid"
-	}
-
-	_, err = h.db.Exec(r.Context(), `
-		UPDATE proforma_invoices
-		SET advance_paid_amount = $3, status = $4
-		WHERE organization_id = $1 AND id = $2
-	`, orgID, pid, newAdvance, status)
-
-	if err != nil {
-		slog.Error("Failed to record advance payment", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update proforma")
-		return
-	}
-
-	response.JSON(w, http.StatusOK, map[string]interface{}{
-		"proforma_id":         pid,
-		"advance_paid_amount": newAdvance,
-		"balance_due":         totalAmount - newAdvance,
-		"status":              status,
-	})
-}
-
-func (h *Handler) FinalizeProforma(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.getOrgID(w, r)
-	if !ok {
-		return
-	}
-
-	proformaIDStr := chi.URLParam(r, "id")
-	pid, err := uuid.Parse(proformaIDStr)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid proforma ID")
-		return
-	}
-
-	tx, err := h.db.Begin(r.Context())
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to start transaction")
-		return
-	}
-	defer tx.Rollback(r.Context())
-
-	var branchID, custID uuid.UUID
-	var subtotal, tax, total, advancePaid float64
-	var termsDays int
-
-	err = tx.QueryRow(r.Context(), `
-		SELECT pi.branch_id, pi.customer_id, pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount, c.payment_terms_days
-		FROM proforma_invoices pi
-		JOIN customers c ON pi.customer_id = c.id
-		WHERE pi.organization_id = $1 AND pi.id = $2
-	`, orgID, pid).Scan(&branchID, &custID, &subtotal, &tax, &total, &advancePaid, &termsDays)
-
-	if err == pgx.ErrNoRows {
-		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Proforma not found")
-		return
-	} else if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read proforma")
-		return
-	}
-
-	// Primary warehouse
-	var warehouseID uuid.UUID
-	_ = tx.QueryRow(r.Context(), `SELECT id FROM warehouses WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&warehouseID)
-
-	invoiceNumber := fmt.Sprintf("INV-%s-%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:6]))
-	dueDate := time.Now().AddDate(0, 0, termsDays)
-	balanceDue := total - advancePaid
-	status := "issued"
-	if balanceDue <= 0 {
-		status = "paid"
-	} else if advancePaid > 0 {
-		status = "partially_paid"
-	}
-
-	var invoiceID uuid.UUID
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO invoices (
-			organization_id, branch_id, warehouse_id, proforma_id, invoice_number, customer_id,
-			payment_terms_days, due_date, subtotal_amount, discount_amount, tax_amount,
-			total_amount, paid_amount, balance_due, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, 0.00, $9, $10, $11, $12, $13)
-		RETURNING id
-	`, orgID, branchID, warehouseID, pid, invoiceNumber, custID,
-		termsDays, dueDate.Format("2006-01-02"), subtotal, tax, total, advancePaid, balanceDue, status,
-	).Scan(&invoiceID)
-
-	if err != nil {
-		slog.Error("Failed to convert proforma to invoice", "error", err)
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create commercial invoice")
-		return
-	}
-
-	// Update proforma status to finalized
-	_, _ = tx.Exec(r.Context(), "UPDATE proforma_invoices SET status = 'finalized' WHERE id = $1", pid)
-
-	// Update customer balance for remaining amount
-	if balanceDue > 0 {
-		_, _ = tx.Exec(r.Context(), "UPDATE customers SET current_balance = current_balance + $2 WHERE id = $1", custID, balanceDue)
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit finalization")
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to commit the conversion")
 		return
 	}
 
-	response.JSON(w, http.StatusOK, map[string]interface{}{
-		"invoice_id":     invoiceID,
-		"invoice_number": invoiceNumber,
-		"total_amount":   total,
-		"paid_amount":    advancePaid,
-		"balance_due":    balanceDue,
-		"status":         status,
+	response.JSON(w, http.StatusCreated, map[string]any{
+		"invoice_id":     inv.ID,
+		"invoice_number": inv.InvoiceNumber,
+		"total_amount":   inv.TotalAmount,
+		"balance_due":    inv.BalanceDue,
+		"status":         inv.Status,
 	})
 }
-
-// -----------------------------------------------------------------------------
-// Context Helper
-// -----------------------------------------------------------------------------
 
 func (h *Handler) getOrgID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	id, ok := authctx.FromContext(r.Context())

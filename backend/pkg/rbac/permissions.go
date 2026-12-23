@@ -110,12 +110,6 @@ const (
 	TicketsTicketManage = "tickets:ticket:manage"
 )
 
-// WhatsApp Cloud API
-const (
-	WhatsappMessageSend    = "whatsapp:message:send"
-	WhatsappTemplateManage = "whatsapp:template:manage"
-)
-
 // RBAC, Settings & Audit
 const (
 	RbacRoleManage          = "rbac:role:manage"
@@ -215,9 +209,6 @@ var Registry = []PermissionDef{
 	{ChatMessageSend, "chat", "message", "send", "Send Chat Messages", "Post messages to team chat channels"},
 	{TicketsTicketView, "tickets", "ticket", "view", "View Support Tickets", "Access internal and customer support escalations"},
 	{TicketsTicketManage, "tickets", "ticket", "manage", "Manage Support Tickets", "Assign, update priority, and resolve support tickets"},
-	// WhatsApp Cloud API
-	{WhatsappMessageSend, "whatsapp", "message", "send", "Send WhatsApp Messages", "Dispatch receipts, e-invoices, and chat messages"},
-	{WhatsappTemplateManage, "whatsapp", "template", "manage", "Manage HSM Templates", "Configure and verify WhatsApp notification templates"},
 	// RBAC, Settings & Audit
 	{RbacRoleManage, "rbac", "role", "manage", "Manage Roles & Permissions", "Create dynamic roles and configure permission matrices"},
 	{RbacUserManage, "rbac", "user", "manage", "Manage User Accounts", "Invite, activate, lock, or reset user credentials"},

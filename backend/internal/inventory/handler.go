@@ -79,6 +79,7 @@ func (h *Handler) Routes() http.Handler {
 
 	// Read routes
 	r.With(need(rbac.InventoryStockView)).Get("/stock-matrix", h.GetStockMatrix)
+	r.With(need(rbac.InventoryStockView)).Get("/batches", h.ListBatches)
 	r.With(need(rbac.InventoryLedgerView)).Get("/ledger", h.GetLedger)
 	r.With(rbac.RequireAnyPermission(rbac.InventoryStockView, rbac.InventoryTransferCreate, rbac.InventoryTransferApprove, rbac.InventoryTransferReceive)).Get("/transfers", h.ListTransfers)
 
@@ -1104,6 +1105,9 @@ func (h *Handler) DispatchTransfer(w http.ResponseWriter, r *http.Request) {
 				`, orgID, srcWarehouseID, line.variantID, line.baseQty.Neg(), newBalance, line.unitCost, transferID); err != nil {
 					return fmt.Errorf("recording transfer_out ledger entry: %w", err)
 				}
+				if err := DeductBatchesFEFOTx(ctx, tx, orgID, srcWarehouseID, line.variantID, line.baseQty, transferID); err != nil {
+					return err
+				}
 			}
 
 			var dispatchedBy *uuid.UUID
@@ -1346,6 +1350,9 @@ func (h *Handler) ReceiveTransfer(w http.ResponseWriter, r *http.Request) {
 						) VALUES ($1, $2, $3, $4, $5, $6, 'transfer_in', $7)
 					`, orgID, dstWarehouseID, line.variantID, baseReceived, newBalance, line.unitCost, transferID); err != nil {
 						return fmt.Errorf("recording transfer_in ledger entry: %w", err)
+					}
+					if err := RestoreBatchesTx(ctx, tx, orgID, dstWarehouseID, line.variantID, baseReceived, transferID); err != nil {
+						return err
 					}
 				}
 			}
@@ -1758,6 +1765,11 @@ func applyAdjustmentTx(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, 
 		) VALUES ($1, $2, $3, $4, $5, $6, 'adjustment', $7)
 	`, orgID, in.WarehouseID, in.VariantID, in.Quantity, newBalance, unitCost, in.AdjID); err != nil {
 		return decimal.Zero, fmt.Errorf("inserting stock ledger entry: %w", err)
+	}
+	if in.Quantity.IsNegative() {
+		if err := DeductBatchesFEFOTx(ctx, tx, orgID, in.WarehouseID, in.VariantID, in.Quantity.Abs(), in.AdjID); err != nil {
+			return decimal.Zero, err
+		}
 	}
 
 	adjValue := in.Quantity.Abs().Mul(unitCost).Round(2)

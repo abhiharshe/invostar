@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
@@ -40,6 +41,8 @@ type PurchaseOrder struct {
 	SubtotalAmount       decimal.Decimal     `json:"subtotal_amount"`
 	TaxAmount            decimal.Decimal     `json:"tax_amount"`
 	TotalAmount          decimal.Decimal     `json:"total_amount"`
+	CurrencyCode         string              `json:"currency_code"`
+	ExchangeRate         decimal.Decimal     `json:"exchange_rate"`
 	Status               string              `json:"status"` // draft, approved, partially_received, received, cancelled
 	Items                []PurchaseOrderItem `json:"items"`
 	CreatedAt            time.Time           `json:"created_at"`
@@ -87,6 +90,8 @@ type GRNItem struct {
 	UOMCode              string          `json:"uom_code"`
 	UOMConversionFactor  decimal.Decimal `json:"uom_conversion_factor"`
 	QuantityReceived     decimal.Decimal `json:"quantity_received"`
+	QuantityRejected     decimal.Decimal `json:"quantity_rejected"`
+	RejectionReason      string          `json:"rejection_reason,omitempty"`
 	BaseQuantityReceived decimal.Decimal `json:"base_quantity_received"`
 	BatchNumber          string          `json:"batch_number,omitempty"`
 	ExpiryDate           *time.Time      `json:"expiry_date,omitempty"`
@@ -107,6 +112,8 @@ type VendorBill struct {
 	TotalAmount     decimal.Decimal     `json:"total_amount"`
 	PaidAmount      decimal.Decimal     `json:"paid_amount"`
 	BalanceDue      decimal.Decimal     `json:"balance_due"`
+	CurrencyCode    string              `json:"currency_code"`
+	ExchangeRate    decimal.Decimal     `json:"exchange_rate"`
 	Status          string              `json:"status"` // unpaid, partially_paid, paid
 	IsFlagged       bool                `json:"is_flagged"`
 	VarianceNotes   string              `json:"variance_notes,omitempty"`
@@ -146,6 +153,9 @@ type CreatePORequest struct {
 	VendorName           string             `json:"vendor_name"`
 	WarehouseID          uuid.UUID          `json:"warehouse_id"`
 	ExpectedDeliveryDays int                `json:"expected_delivery_days"`
+	CurrencyCode         string             `json:"currency_code,omitempty"`
+	ExchangeRate         decimal.Decimal    `json:"exchange_rate,omitempty"`
+	Status               string             `json:"status,omitempty"`
 	Items                []CreatePOLineItem `json:"items"`
 }
 
@@ -169,18 +179,22 @@ type ReceiveGRNRequest struct {
 type ReceiveGRNLineItem struct {
 	VariantID        uuid.UUID       `json:"variant_id"`
 	QuantityReceived decimal.Decimal `json:"quantity_received"`
+	QuantityRejected decimal.Decimal `json:"quantity_rejected"`
+	RejectionReason  string          `json:"rejection_reason,omitempty"`
 	BatchNumber      string          `json:"batch_number,omitempty"`
-	ExpiryDate       *time.Time      `json:"expiry_date,omitempty"`
+	ExpiryDate       string          `json:"expiry_date,omitempty"`
 }
 
 type CreateVendorBillRequest struct {
-	PurchaseOrderID *uuid.UUID            `json:"purchase_order_id,omitempty"`
-	VendorID        uuid.UUID             `json:"vendor_id"`
-	VendorName      string                `json:"vendor_name"`
-	BillNumber      string                `json:"bill_number"`
-	PaymentTermsDays int                  `json:"payment_terms_days"`
-	TotalAmount     decimal.Decimal       `json:"total_amount"`
-	BilledItems     []VendorBillBilledItem `json:"billed_items"`
+	PurchaseOrderID  *uuid.UUID             `json:"purchase_order_id,omitempty"`
+	VendorID         uuid.UUID              `json:"vendor_id"`
+	VendorName       string                 `json:"vendor_name"`
+	BillNumber       string                 `json:"bill_number"`
+	PaymentTermsDays int                    `json:"payment_terms_days"`
+	TotalAmount      decimal.Decimal        `json:"total_amount"`
+	CurrencyCode     string                 `json:"currency_code,omitempty"`
+	ExchangeRate     decimal.Decimal        `json:"exchange_rate,omitempty"`
+	BilledItems      []VendorBillBilledItem `json:"billed_items"`
 }
 
 type VendorBillBilledItem struct {
@@ -194,6 +208,7 @@ type RecordVendorPaymentRequest struct {
 	PaymentMethod string          `json:"payment_method"`
 	ReferenceCode string          `json:"reference_code,omitempty"`
 	Notes         string          `json:"notes,omitempty"`
+	ExchangeRate  decimal.Decimal `json:"exchange_rate,omitempty"`
 }
 
 type CreateDebitNoteRequest struct {
@@ -302,7 +317,10 @@ func (h *Handler) Routes() chi.Router {
 
 	r.With(need(rbac.ProcurementPoView)).Get("/purchase-orders", h.ListPurchaseOrders)
 	r.With(need(rbac.ProcurementPoCreate)).Post("/purchase-orders", h.CreatePurchaseOrder)
+	r.With(need(rbac.ProcurementPoCreate)).Post("/purchase-orders/auto-reorder", h.AutoReorderDraftPOs)
 	r.With(need(rbac.ProcurementPoView)).Get("/purchase-orders/{id}", h.GetPurchaseOrder)
+	r.With(need(rbac.ProcurementPoCreate)).Put("/purchase-orders/{id}", h.UpdatePurchaseOrder)
+	r.With(need(rbac.ProcurementPoApprove)).Patch("/purchase-orders/{id}/status", h.UpdatePOStatus)
 	r.With(need(rbac.ProcurementGrnCreate)).Post("/purchase-orders/{id}/grn", h.ReceiveGRN)
 
 	r.With(need(rbac.ProcurementGrnView)).Get("/grns", h.ListGRNs)
@@ -383,7 +401,8 @@ func (h *Handler) ListPurchaseOrders(w http.ResponseWriter, r *http.Request) {
 		query := `
 			SELECT po.id, po.organization_id, po.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
 			       po.warehouse_id, po.po_number, po.expected_delivery_date, po.subtotal_amount,
-			       po.tax_amount, po.total_amount, po.status, po.created_at
+			       po.tax_amount, po.total_amount, po.currency_code, po.exchange_rate,
+			       po.status, po.created_at
 			FROM purchase_orders po
 			LEFT JOIN vendors v ON v.id = po.vendor_id
 			WHERE po.organization_id = $1
@@ -427,7 +446,8 @@ func (h *Handler) ListPurchaseOrders(w http.ResponseWriter, r *http.Request) {
 			err := rows.Scan(
 				&po.ID, &po.OrganizationID, &po.VendorID, &po.VendorName,
 				&po.WarehouseID, &po.PONumber, &expectedDelivery, &po.SubtotalAmount,
-				&po.TaxAmount, &po.TotalAmount, &po.Status, &po.CreatedAt,
+				&po.TaxAmount, &po.TotalAmount, &po.CurrencyCode, &po.ExchangeRate,
+				&po.Status, &po.CreatedAt,
 			)
 			if err != nil {
 				response.Error(w, http.StatusInternalServerError, "SCAN_ERROR", "Failed to scan purchase order")
@@ -541,18 +561,37 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 			deliveryDate = &d
 		}
 
+		initialStatus := "approved"
+		if req.Status != "" {
+			if req.Status != "draft" && req.Status != "approved" {
+				response.Error(w, http.StatusBadRequest, "INVALID_STATUS", "Initial PO status must be draft or approved")
+				return
+			}
+			initialStatus = req.Status
+		}
+
+		currencyCode := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
+		if currencyCode == "" {
+			currencyCode = "USD"
+		}
+		exchangeRate := req.ExchangeRate
+		if exchangeRate.LessThanOrEqual(decimal.Zero) {
+			exchangeRate = decimal.NewFromInt(1)
+		}
+		exchangeRate = exchangeRate.Round(6)
+
 		_, err = tx.Exec(ctx, `
 			INSERT INTO purchase_orders (
 				id, organization_id, vendor_id, warehouse_id, po_number,
 				expected_delivery_date, subtotal_amount, tax_amount, total_amount,
-				status, created_at
+				currency_code, exchange_rate, status, created_at
 			) VALUES (
 				$1, $2, $3, $4, $5,
 				$6, $7, $8, $9,
-				'approved', NOW()
+				$10, $11, $12, NOW()
 			)
 		`, poID, orgID, req.VendorID, req.WarehouseID, poNumber,
-		   deliveryDate, subtotal, tax, total)
+		   deliveryDate, subtotal, tax, total, currencyCode, exchangeRate, initialStatus)
 		if err != nil {
 			slog.Error("inserting purchase order", "error", err)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert purchase order")
@@ -599,7 +638,9 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 			SubtotalAmount:       subtotal,
 			TaxAmount:            tax,
 			TotalAmount:          total,
-			Status:               "approved",
+			CurrencyCode:         currencyCode,
+			ExchangeRate:         exchangeRate,
+			Status:               initialStatus,
 			Items:                items,
 			CreatedAt:            time.Now().UTC(),
 		}
@@ -683,14 +724,16 @@ func (h *Handler) GetPurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		err = h.db.QueryRow(ctx, `
 			SELECT po.id, po.organization_id, po.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
 			       po.warehouse_id, po.po_number, po.expected_delivery_date, po.subtotal_amount,
-			       po.tax_amount, po.total_amount, po.status, po.created_at
+			       po.tax_amount, po.total_amount, po.currency_code, po.exchange_rate,
+			       po.status, po.created_at
 			FROM purchase_orders po
 			LEFT JOIN vendors v ON v.id = po.vendor_id
 			WHERE po.id = $1 AND po.organization_id = $2
 		`, poID, orgID).Scan(
 			&po.ID, &po.OrganizationID, &po.VendorID, &po.VendorName,
 			&po.WarehouseID, &po.PONumber, &expectedDelivery, &po.SubtotalAmount,
-			&po.TaxAmount, &po.TotalAmount, &po.Status, &po.CreatedAt,
+			&po.TaxAmount, &po.TotalAmount, &po.CurrencyCode, &po.ExchangeRate,
+			&po.Status, &po.CreatedAt,
 		)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Purchase order not found")
@@ -779,14 +822,19 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			warehouseID    uuid.UUID
 			currentStatus  string
 		)
-		err = tx.QueryRow(ctx, `
-			SELECT subtotal_amount, warehouse_id, status
+		var poRate decimal.Decimal
+err = tx.QueryRow(ctx, `
+			SELECT subtotal_amount, warehouse_id, status, exchange_rate
 			FROM purchase_orders
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, poID, orgID).Scan(&subtotalAmount, &warehouseID, &currentStatus)
+		`, poID, orgID).Scan(&subtotalAmount, &warehouseID, &currentStatus, &poRate)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Purchase order not found")
+			return
+		}
+		if currentStatus == "draft" || currentStatus == "cancelled" {
+			response.Error(w, http.StatusConflict, "PO_NOT_APPROVED", "Only approved or partially received purchase orders can receive goods")
 			return
 		}
 
@@ -820,7 +868,9 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			quantityReceived decimal.Decimal
 			unitCost         decimal.Decimal
 		}
+		// poItems is the first line per variant; poLines is every line, since a variant can repeat.
 		poItems := make(map[uuid.UUID]*poItemInfo)
+		var poLines []*poItemInfo
 		for rows.Next() {
 			var it poItemInfo
 			var dummyLineTotal decimal.Decimal
@@ -828,76 +878,111 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 				&it.id, &it.variantID, &it.sku, &it.productName, &it.uomID, &it.uomCode,
 				&it.convFactor, &it.quantityOrdered, &it.quantityReceived, &it.unitCost, &dummyLineTotal,
 			); err == nil {
-				poItems[it.variantID] = &it
+				poLines = append(poLines, &it)
+				if poItems[it.variantID] == nil {
+					poItems[it.variantID] = &it
+				}
 			}
 		}
 		rows.Close()
-
-		if len(req.Items) == 0 && len(poItems) > 0 {
-			for _, poi := range poItems {
-				remQty := poi.quantityOrdered.Sub(poi.quantityReceived)
-				if remQty.LessThanOrEqual(decimal.Zero) {
-					remQty = poi.quantityOrdered
+		outstanding := func(variantID uuid.UUID) decimal.Decimal {
+			total := decimal.Zero
+			for _, l := range poLines {
+				if l.variantID == variantID {
+					total = total.Add(decimal.Max(l.quantityOrdered.Sub(l.quantityReceived), decimal.Zero))
 				}
-				req.Items = append(req.Items, ReceiveGRNLineItem{
-					VariantID:        poi.variantID,
-					QuantityReceived: remQty,
-					BatchNumber:      "LOT-" + time.Now().Format("20060102"),
-				})
 			}
+			return total
+		}
+
+		// No lines given: receive whatever is still outstanding.
+		if len(req.Items) == 0 {
+			for _, poi := range poLines {
+				if remQty := poi.quantityOrdered.Sub(poi.quantityReceived); remQty.IsPositive() {
+					req.Items = append(req.Items, ReceiveGRNLineItem{
+						VariantID:        poi.variantID,
+						QuantityReceived: remQty,
+						BatchNumber:      "LOT-" + time.Now().Format("20060102"),
+					})
+				}
+			}
+		}
+
+		if req.LandedCostFreight.IsNegative() || req.LandedCostCustoms.IsNegative() {
+			response.Error(w, http.StatusBadRequest, "INVALID_AMOUNT", "Landed cost amounts cannot be negative")
+			return
 		}
 
 		grnID := uuid.New()
 		totalLandedCost := req.LandedCostFreight.Add(req.LandedCostCustoms)
-		grnItems := make([]GRNItem, len(req.Items))
+		grnItems := make([]GRNItem, 0, len(req.Items))
+		totalAcceptedSubtotal := decimal.Zero
 
-		for i, it := range req.Items {
-			if it.VariantID == uuid.Nil && len(poItems) > 0 {
+		for _, it := range req.Items {
+			if it.QuantityReceived.IsNegative() || it.QuantityRejected.IsNegative() {
+				response.Error(w, http.StatusBadRequest, "INVALID_QUANTITY", "Received and rejected quantities cannot be negative")
+				return
+			}
+			if it.QuantityReceived.IsZero() && it.QuantityRejected.IsZero() {
+				continue
+			}
+			if it.VariantID == uuid.Nil && len(poItems) == 1 {
 				for vid := range poItems {
 					it.VariantID = vid
-					break
 				}
 			}
+
+			var parsedExpiry *time.Time
+			if strings.TrimSpace(it.ExpiryDate) != "" {
+				tVal, err := time.Parse("2006-01-02", strings.TrimSpace(it.ExpiryDate))
+				if err != nil {
+					tVal, err = time.Parse(time.RFC3339, strings.TrimSpace(it.ExpiryDate))
+				}
+				if err != nil {
+					response.Error(w, http.StatusBadRequest, "INVALID_EXPIRY_DATE", "expiry_date must be YYYY-MM-DD or RFC3339")
+					return
+				}
+				parsedExpiry = &tVal
+			}
+
 			poItem, exists := poItems[it.VariantID]
-			baseUnitCost := decimal.Zero
-			sku := ""
-			productName := ""
-			uomID := uuid.Nil
-			uomCode := "PCS"
-			convFactor := decimal.NewFromInt(1)
+			if !exists {
+				response.Error(w, http.StatusUnprocessableEntity, "NOT_ON_ORDER", "A received product is not on this purchase order")
+				return
+			}
+			if left := outstanding(it.VariantID); it.QuantityReceived.GreaterThan(left) {
+				response.Error(w, http.StatusUnprocessableEntity, "EXCEEDS_ORDERED",
+					fmt.Sprintf("Cannot receive more than was ordered: %s of %s still outstanding", left.String(), poItem.sku))
+				return
+			}
+			baseUnitCost := poItem.unitCost
+			sku := poItem.sku
+			productName := poItem.productName
+			uomID := poItem.uomID
+			uomCode := poItem.uomCode
+			convFactor := poItem.convFactor
 
-			if exists {
-				baseUnitCost = poItem.unitCost
-				sku = poItem.sku
-				productName = poItem.productName
-				uomID = poItem.uomID
-				uomCode = poItem.uomCode
-				convFactor = poItem.convFactor
-
-				// Update PO item received quantity
-				newRec := poItem.quantityReceived.Add(it.QuantityReceived)
-				_, _ = tx.Exec(ctx, `UPDATE purchase_order_items SET quantity_received = $1 WHERE id = $2`, newRec, poItem.id)
-			} else {
-				// Query variant directly
-				_ = tx.QueryRow(ctx, `SELECT pv.sku, p.name FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id = $1`, it.VariantID).Scan(&sku, &productName)
-				_ = tx.QueryRow(ctx, `SELECT id, code FROM uoms LIMIT 1`).Scan(&uomID, &uomCode)
+			// Fill the variant's order lines in turn.
+			remaining := it.QuantityReceived
+			for _, l := range poLines {
+				take := decimal.Min(remaining, l.quantityOrdered.Sub(l.quantityReceived))
+				if l.variantID != it.VariantID || !take.IsPositive() {
+					continue
+				}
+				l.quantityReceived = l.quantityReceived.Add(take)
+				remaining = remaining.Sub(take)
+				if _, err := tx.Exec(ctx, `UPDATE purchase_order_items SET quantity_received = $1 WHERE id = $2`, l.quantityReceived, l.id); err != nil {
+					slog.Error("updating PO item quantity_received", "error", err, "po_item_id", l.id)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update PO item received quantity")
+					return
+				}
 			}
 
 			lineSubtotal := baseUnitCost.Mul(it.QuantityReceived)
-			allocatedLanded := decimal.Zero
-			if subtotalAmount.GreaterThan(decimal.Zero) {
-				allocatedLanded = lineSubtotal.Div(subtotalAmount).Mul(totalLandedCost)
-			}
-
-			unitLandedCost := decimal.Zero
-			if it.QuantityReceived.GreaterThan(decimal.Zero) {
-				unitLandedCost = allocatedLanded.Div(it.QuantityReceived)
-			}
-
-			unitCostFinal := baseUnitCost.Add(unitLandedCost)
+			totalAcceptedSubtotal = totalAcceptedSubtotal.Add(lineSubtotal)
 			baseQty := it.QuantityReceived.Mul(convFactor)
 
-			grnItems[i] = GRNItem{
+			grnItems = append(grnItems, GRNItem{
 				ID:                   uuid.New(),
 				GRNID:                grnID,
 				VariantID:            it.VariantID,
@@ -907,17 +992,58 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 				UOMCode:              uomCode,
 				UOMConversionFactor:  convFactor,
 				QuantityReceived:     it.QuantityReceived,
+				QuantityRejected:     it.QuantityRejected,
+				RejectionReason:      strings.TrimSpace(it.RejectionReason),
 				BaseQuantityReceived: baseQty,
-				BatchNumber:          it.BatchNumber,
-				ExpiryDate:           it.ExpiryDate,
+				BatchNumber:          strings.TrimSpace(it.BatchNumber),
+				ExpiryDate:           parsedExpiry,
 				BaseUnitCost:         baseUnitCost,
-				AllocatedLandedCost:  allocatedLanded,
-				UnitCostFinal:        unitCostFinal,
+			})
+		}
+
+		if len(grnItems) == 0 {
+			response.Error(w, http.StatusBadRequest, "EMPTY_RECEIPT", "At least one item must have a received or rejected quantity")
+			return
+		}
+
+		allocBase := subtotalAmount
+		if totalAcceptedSubtotal.GreaterThan(decimal.Zero) && totalAcceptedSubtotal.LessThan(subtotalAmount) {
+			// Allocate landed costs across the accepted lines in this GRN proportional to their value.
+			allocBase = totalAcceptedSubtotal
+		}
+		for i := range grnItems {
+			it := &grnItems[i]
+			if it.QuantityReceived.GreaterThan(decimal.Zero) && allocBase.GreaterThan(decimal.Zero) {
+				lineSubtotal := it.BaseUnitCost.Mul(it.QuantityReceived)
+				it.AllocatedLandedCost = lineSubtotal.Div(allocBase).Mul(totalLandedCost)
+				it.UnitCostFinal = it.BaseUnitCost.Add(it.AllocatedLandedCost.Div(it.QuantityReceived))
+			} else {
+				it.UnitCostFinal = it.BaseUnitCost
 			}
 		}
 
-		// Update purchase order status
-		_, _ = tx.Exec(ctx, `UPDATE purchase_orders SET status = 'received' WHERE id = $1`, poID)
+		// Determine partial vs full PO receipt status.
+		allReceived := len(poLines) > 0
+		anyReceived := false
+		for _, poi := range poLines {
+			if poi.quantityReceived.GreaterThan(decimal.Zero) {
+				anyReceived = true
+			}
+			if poi.quantityReceived.LessThan(poi.quantityOrdered) {
+				allReceived = false
+			}
+		}
+		nextPOStatus := currentStatus
+		if allReceived {
+			nextPOStatus = "received"
+		} else if anyReceived {
+			nextPOStatus = "partially_received"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE purchase_orders SET status = $1 WHERE id = $2 AND organization_id = $3`, nextPOStatus, poID, orgID); err != nil {
+			slog.Error("updating PO status after GRN", "error", err, "po_id", poID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update PO status")
+			return
+		}
 
 		// Determine user ID
 		var userID uuid.UUID
@@ -961,15 +1087,18 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			_, err = tx.Exec(ctx, `
 				INSERT INTO grn_items (
 					id, grn_id, variant_id, uom_id, uom_conversion_factor,
-					quantity_received, base_quantity_received, batch_number, expiry_date,
+					quantity_received, quantity_rejected, rejection_reason,
+					base_quantity_received, batch_number, expiry_date,
 					unit_cost_final, created_at
 				) VALUES (
 					$1, $2, $3, $4, $5,
-					$6, $7, $8, $9,
-					$10, NOW()
+					$6, $7, NULLIF($8, ''),
+					$9, NULLIF($10, ''), $11,
+					$12, NOW()
 				)
 			`, it.ID, grnID, it.VariantID, it.UOMID, it.UOMConversionFactor,
-			   it.QuantityReceived, it.BaseQuantityReceived, it.BatchNumber, it.ExpiryDate,
+			   it.QuantityReceived, it.QuantityRejected, it.RejectionReason,
+			   it.BaseQuantityReceived, it.BatchNumber, it.ExpiryDate,
 			   it.UnitCostFinal)
 			if err != nil {
 				slog.Error("inserting GRN item", "error", err)
@@ -977,18 +1106,45 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			// Update stock level for warehouse
-			_, _ = tx.Exec(ctx, `
-				INSERT INTO stock_levels (id, organization_id, warehouse_id, variant_id, quantity_on_hand, quantity_reserved, updated_at)
-				VALUES (gen_random_uuid(), $1, $2, $3, $4, 0, NOW())
-				ON CONFLICT (warehouse_id, variant_id)
-				DO UPDATE SET quantity_on_hand = stock_levels.quantity_on_hand + EXCLUDED.quantity_on_hand, updated_at = NOW()
-			`, orgID, warehouseID, it.VariantID, it.BaseQuantityReceived)
+			if it.BaseQuantityReceived.GreaterThan(decimal.Zero) {
+				var balanceAfter decimal.Decimal
+				if err := tx.QueryRow(ctx, `
+					INSERT INTO stock_levels (id, organization_id, warehouse_id, variant_id, quantity_on_hand, quantity_reserved, updated_at)
+					VALUES (gen_random_uuid(), $1, $2, $3, $4, 0, NOW())
+					ON CONFLICT (warehouse_id, variant_id)
+					DO UPDATE SET quantity_on_hand = stock_levels.quantity_on_hand + EXCLUDED.quantity_on_hand, updated_at = NOW()
+					RETURNING quantity_on_hand
+				`, orgID, warehouseID, it.VariantID, it.BaseQuantityReceived).Scan(&balanceAfter); err != nil {
+					slog.Error("updating stock level for GRN", "error", err, "variant_id", it.VariantID)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update warehouse stock")
+					return
+				}
 
-			grnTotalCost = grnTotalCost.Add(it.BaseQuantityReceived.Mul(it.UnitCostFinal))
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO stock_ledger_entries (organization_id, warehouse_id, variant_id, quantity_change, balance_after, unit_cost, reference_type, reference_id)
+					VALUES ($1, $2, $3, $4, $5, $6, 'grn', $7)
+				`, orgID, warehouseID, it.VariantID, it.BaseQuantityReceived, balanceAfter, it.UnitCostFinal.Mul(poRate).Round(4), grnID); err != nil {
+					slog.Error("writing stock ledger for GRN", "error", err, "variant_id", it.VariantID)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to record stock ledger entry")
+					return
+				}
+
+				batchNo := it.BatchNumber
+				if batchNo == "" {
+					batchNo = grnNumber
+				}
+				if err := inventory.UpsertBatchTx(ctx, tx, orgID, warehouseID, it.VariantID, batchNo, it.ExpiryDate, it.BaseQuantityReceived, it.UnitCostFinal.Mul(poRate).Round(4)); err != nil {
+					slog.Error("upserting stock batch for GRN", "error", err, "variant_id", it.VariantID)
+					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update stock batch")
+					return
+				}
+
+				grnTotalCost = grnTotalCost.Add(it.BaseQuantityReceived.Mul(it.UnitCostFinal))
+			}
 		}
 
-		if grnTotalCost.Round(2).GreaterThan(decimal.Zero) {
+		grnTotalCost = grnTotalCost.Mul(poRate).Round(2)
+		if grnTotalCost.GreaterThan(decimal.Zero) {
 			if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "grn", grnID,
 				fmt.Sprintf("GRN #%s", grnNumber), nil,
 				accounting.AcctInventory, accounting.AcctPayable, grnTotalCost); err != nil {
@@ -1067,6 +1223,13 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 
 		unitCostFinal := baseUnitCost.Add(unitLandedCost)
 
+		var parsedExp *time.Time
+		if it.ExpiryDate != "" {
+			if tVal, err := time.Parse("2006-01-02", it.ExpiryDate); err == nil {
+				parsedExp = &tVal
+			}
+		}
+
 		grnItems[i] = GRNItem{
 			ID:                   uuid.New(),
 			GRNID:                grnID,
@@ -1077,9 +1240,11 @@ func (h *Handler) ReceiveGRN(w http.ResponseWriter, r *http.Request) {
 			UOMCode:              uomCode,
 			UOMConversionFactor:  convFactor,
 			QuantityReceived:     it.QuantityReceived,
+			QuantityRejected:     it.QuantityRejected,
+			RejectionReason:      it.RejectionReason,
 			BaseQuantityReceived: it.QuantityReceived.Mul(convFactor),
 			BatchNumber:          it.BatchNumber,
-			ExpiryDate:           it.ExpiryDate,
+			ExpiryDate:           parsedExp,
 			BaseUnitCost:         baseUnitCost,
 			AllocatedLandedCost:  allocatedLanded,
 			UnitCostFinal:        unitCostFinal,
@@ -1262,23 +1427,70 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 		}
 		dueDate := time.Now().AddDate(0, 0, days)
 
+		billCurrency := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
+		if billCurrency == "" {
+			billCurrency = "USD"
+		}
+		billRate := req.ExchangeRate
+		// A bill against a PO is in the PO's currency, at the PO's rate unless the bill states one.
+		poBillRate := decimal.Zero
+		if req.PurchaseOrderID != nil {
+			var poCurrency string
+			if err := tx.QueryRow(ctx, `SELECT currency_code, exchange_rate FROM purchase_orders WHERE id = $1 AND organization_id = $2`,
+				*req.PurchaseOrderID, orgID).Scan(&poCurrency, &poBillRate); err != nil {
+				slog.Error("loading PO currency for bill", "error", err, "po_id", *req.PurchaseOrderID, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load the purchase order")
+				return
+			}
+			if req.CurrencyCode != "" && billCurrency != poCurrency {
+				response.Error(w, http.StatusUnprocessableEntity, "CURRENCY_MISMATCH", "The bill must be in the purchase order's currency, "+poCurrency)
+				return
+			}
+			billCurrency = poCurrency
+			if billRate.LessThanOrEqual(decimal.Zero) {
+				billRate = poBillRate
+			}
+		}
+		if billRate.LessThanOrEqual(decimal.Zero) {
+			billRate = decimal.NewFromInt(1)
+		}
+		billRate = billRate.Round(6)
+
 		billID := uuid.New()
 		_, err := tx.Exec(ctx, `
 			INSERT INTO vendor_bills (
 				id, organization_id, vendor_id, purchase_order_id, bill_number,
-				due_date, total_amount, paid_amount, status, is_flagged,
-				variance_notes, created_at
+				due_date, total_amount, paid_amount, currency_code, exchange_rate,
+				status, is_flagged, variance_notes, created_at
 			) VALUES (
 				$1, $2, $3, $4, $5,
-				$6, $7, 0.00, 'unpaid', $8,
-				$9, NOW()
+				$6, $7, 0.00, $8, $9,
+				'unpaid', $10, $11, NOW()
 			)
 		`, billID, orgID, req.VendorID, req.PurchaseOrderID, billNumber,
-		   dueDate, req.TotalAmount, isFlagged, varianceNotes)
+		   dueDate, req.TotalAmount, billCurrency, billRate, isFlagged, varianceNotes)
 		if err != nil {
 			slog.Error("inserting vendor bill", "error", err)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create vendor bill")
 			return
+		}
+
+		// The goods receipt booked AP at the PO rate and payments clear it at the bill rate, so a
+		// change between the two is an exchange difference, booked now.
+		if req.PurchaseOrderID != nil {
+			diff := req.TotalAmount.Mul(billRate).Round(2).Sub(req.TotalAmount.Mul(poBillRate).Round(2))
+			debit, credit := accounting.AcctFXLoss, accounting.AcctPayable
+			if diff.IsNegative() {
+				debit, credit = accounting.AcctPayable, accounting.AcctFXGain
+			}
+			if !diff.IsZero() {
+				if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "vendor_bill_fx", billID,
+					fmt.Sprintf("Exchange difference on Vendor Bill #%s", billNumber), nil, debit, credit, diff.Abs()); err != nil {
+					slog.Error("posting vendor bill FX difference", "error", err, "bill_id", billID, "organization_id", orgID)
+					response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the exchange difference to the ledger")
+					return
+				}
+			}
 		}
 
 		if commitErr := tx.Commit(ctx); commitErr != nil {
@@ -1304,6 +1516,8 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 			TotalAmount:     req.TotalAmount,
 			PaidAmount:      decimal.Zero,
 			BalanceDue:      req.TotalAmount,
+			CurrencyCode:    billCurrency,
+			ExchangeRate:    billRate,
 			Status:          "unpaid",
 			IsFlagged:       isFlagged,
 			VarianceNotes:   varianceNotes,
@@ -1384,7 +1598,8 @@ func (h *Handler) ListVendorBills(w http.ResponseWriter, r *http.Request) {
 		query := `
 			SELECT vb.id, vb.organization_id, vb.vendor_id, COALESCE(v.name, 'Vendor') as vendor_name,
 			       vb.purchase_order_id, vb.bill_number, vb.due_date, vb.total_amount,
-			       vb.paid_amount, vb.status, vb.is_flagged, COALESCE(vb.variance_notes, ''),
+			       vb.paid_amount, vb.currency_code, vb.exchange_rate,
+			       vb.status, vb.is_flagged, COALESCE(vb.variance_notes, ''),
 			       vb.created_at
 			FROM vendor_bills vb
 			LEFT JOIN vendors v ON v.id = vb.vendor_id
@@ -1419,7 +1634,8 @@ func (h *Handler) ListVendorBills(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(
 				&vb.ID, &vb.OrganizationID, &vb.VendorID, &vb.VendorName,
 				&vb.PurchaseOrderID, &vb.BillNumber, &vb.DueDate, &vb.TotalAmount,
-				&vb.PaidAmount, &vb.Status, &vb.IsFlagged, &vb.VarianceNotes,
+				&vb.PaidAmount, &vb.CurrencyCode, &vb.ExchangeRate,
+				&vb.Status, &vb.IsFlagged, &vb.VarianceNotes,
 				&vb.CreatedAt,
 			); err == nil {
 				vb.BalanceDue = vb.TotalAmount.Sub(vb.PaidAmount)
@@ -1476,6 +1692,7 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 			dueDate         time.Time
 			totalAmount     decimal.Decimal
 			paidAmount      decimal.Decimal
+			docRate         decimal.Decimal
 			status          string
 			isFlagged       bool
 			varianceNotes   *string
@@ -1483,13 +1700,13 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 		)
 		err = tx.QueryRow(ctx, `
 			SELECT vendor_id, purchase_order_id, bill_number, due_date, total_amount,
-			       paid_amount, status, is_flagged, variance_notes, created_at
+			       paid_amount, exchange_rate, status, is_flagged, variance_notes, created_at
 			FROM vendor_bills
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
 		`, billID, orgID).Scan(
 			&vendorID, &purchaseOrderID, &billNumber, &dueDate, &totalAmount,
-			&paidAmount, &status, &isFlagged, &varianceNotes, &createdAt,
+			&paidAmount, &docRate, &status, &isFlagged, &varianceNotes, &createdAt,
 		)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Vendor bill not found")
@@ -1513,16 +1730,37 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 		paymentID := uuid.New()
 		paymentDate := time.Now().UTC()
 
+		settleRate := req.ExchangeRate
+		if settleRate.LessThanOrEqual(decimal.Zero) {
+			settleRate = docRate
+		}
+		settleRate = settleRate.Round(6)
+
+		creditAcct := accounting.AcctBank
+		if strings.EqualFold(req.PaymentMethod, "cash") {
+			creditAcct = accounting.AcctCash
+		}
+		fxGainLoss, err := accounting.NewService().PostFXSettlementTx(ctx, tx, orgID, "vendor_bill_payment", paymentID,
+			fmt.Sprintf("Vendor Payment #%s", paymentNumber), nil,
+			creditAcct, accounting.AcctPayable, req.Amount, docRate, settleRate, false)
+		if err != nil {
+			slog.Error("posting vendor payment journal entry", "error", err, "payment_id", paymentID, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post vendor payment to the ledger")
+			return
+		}
+
 		_, err = tx.Exec(ctx, `
 			INSERT INTO vendor_bill_payments (
 				id, organization_id, vendor_bill_id, payment_number, payment_date,
-				amount, payment_method, reference_code, notes, created_at
+				amount, payment_method, reference_code, notes,
+				settlement_exchange_rate, realized_fx_gain_loss, created_at
 			) VALUES (
 				$1, $2, $3, $4, $5,
-				$6, $7, $8, $9, NOW()
+				$6, $7, $8, $9,
+				$10, $11, NOW()
 			)
 		`, paymentID, orgID, billID, paymentNumber, paymentDate,
-		   req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes)
+		   req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes, settleRate, fxGainLoss)
 		if err != nil {
 			slog.Error("inserting vendor payment", "error", err)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to insert vendor payment")
@@ -1540,18 +1778,6 @@ func (h *Handler) RecordVendorPayment(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.Exec(ctx, `UPDATE vendor_bills SET paid_amount = $1, status = $2 WHERE id = $3`, newPaid, newStatus, billID)
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update vendor bill status")
-			return
-		}
-
-		creditAcct := accounting.AcctBank
-		if strings.EqualFold(req.PaymentMethod, "cash") {
-			creditAcct = accounting.AcctCash
-		}
-		if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "vendor_bill_payment", paymentID,
-			fmt.Sprintf("Vendor Payment #%s", paymentNumber), nil,
-			accounting.AcctPayable, creditAcct, req.Amount); err != nil {
-			slog.Error("posting vendor payment journal entry", "error", err, "payment_id", paymentID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post vendor payment to the ledger")
 			return
 		}
 
@@ -1682,13 +1908,14 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 			totalAmount decimal.Decimal
 			paidAmount  decimal.Decimal
 			status      string
+			billRate    decimal.Decimal
 		)
 		err = tx.QueryRow(ctx, `
-			SELECT vendor_id, total_amount, paid_amount, status
+			SELECT vendor_id, total_amount, paid_amount, status, exchange_rate
 			FROM vendor_bills
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, billID, orgID).Scan(&vendorID, &totalAmount, &paidAmount, &status)
+		`, billID, orgID).Scan(&vendorID, &totalAmount, &paidAmount, &status, &billRate)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Vendor bill not found")
 			return
@@ -1742,7 +1969,7 @@ func (h *Handler) CreateDebitNote(w http.ResponseWriter, r *http.Request) {
 		if req.TotalAmount.Round(2).GreaterThan(decimal.Zero) {
 			if _, err := accounting.NewService().PostSettlementTx(ctx, tx, orgID, "debit_note", dnID,
 				fmt.Sprintf("Vendor Debit Note #%s", debitNoteNumber), nil,
-				accounting.AcctPayable, accounting.AcctInventory, req.TotalAmount); err != nil {
+				accounting.AcctPayable, accounting.AcctInventory, req.TotalAmount.Mul(billRate).Round(2)); err != nil {
 				slog.Error("posting debit note journal entry", "error", err, "debit_note_id", dnID, "organization_id", orgID)
 				response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post debit note to the ledger")
 				return

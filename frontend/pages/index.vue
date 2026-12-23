@@ -309,11 +309,6 @@ const recentTransactions = ref([
 
 const txActions: DropdownItem[] = [
   {
-    label: 'Send WhatsApp E-Receipt',
-    icon: 'ri-whatsapp-line',
-    action: () => alert('Sending digital receipt via WhatsApp...'),
-  },
-  {
     label: 'View Journal Entry',
     icon: 'ri-booklet-line',
     action: () => navigateTo('/accounting'),
@@ -369,12 +364,6 @@ const peripherals = [
     name: 'PostgreSQL 16 Multi-Tenant DB',
     icon: 'ri-database-2-line',
     status: 'Synced',
-    statusVariant: 'success' as const,
-  },
-  {
-    name: 'WhatsApp Cloud API Gateway',
-    icon: 'ri-cloud-line',
-    status: 'Active',
     statusVariant: 'success' as const,
   },
 ]

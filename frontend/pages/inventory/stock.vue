@@ -67,6 +67,33 @@
       </button>
     </div>
 
+    <!-- Expiry Alerts Banner -->
+    <div
+      v-if="expiredBatchCount > 0 || expiringSoonBatchCount > 0"
+      class="p-4 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/50 text-amber-800 dark:text-amber-200"
+    >
+      <div class="flex items-center gap-2">
+        <i class="ri-alarm-warning-line text-base shrink-0" />
+        <span>
+          <template v-if="expiredBatchCount > 0">
+            <span class="font-semibold">{{ expiredBatchCount }}</span> expired batch lot{{ expiredBatchCount === 1 ? '' : 's' }}
+          </template>
+          <template v-if="expiredBatchCount > 0 && expiringSoonBatchCount > 0"> and </template>
+          <template v-if="expiringSoonBatchCount > 0">
+            <span class="font-semibold">{{ expiringSoonBatchCount }}</span> lot{{ expiringSoonBatchCount === 1 ? '' : 's' }} expiring within 30 days
+          </template>
+        </span>
+      </div>
+      <BaseButton
+        variant="outline"
+        size="sm"
+        icon="ri-stack-line"
+        @click="openExpiringBatchesDrawer"
+      >
+        View Expiring Lots
+      </BaseButton>
+    </div>
+
     <!-- Stock KPI Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <BaseCard>
@@ -236,6 +263,14 @@
                   <BaseButton
                     variant="ghost"
                     size="sm"
+                    icon="ri-stack-line"
+                    @click="openBatchesDrawer(item)"
+                  >
+                    Batches
+                  </BaseButton>
+                  <BaseButton
+                    variant="ghost"
+                    size="sm"
                     icon="ri-history-line"
                     @click="openSkuLedger(item)"
                   >
@@ -375,6 +410,81 @@
         </div>
       </div>
     </div>
+
+    <!-- Batch & Expiry Lots Drawer -->
+    <BaseDrawer
+      v-model="isBatchesDrawerOpen"
+      :title="batchesDrawerTitle"
+      :subtitle="batchesDrawerSubtitle"
+      size="lg"
+    >
+      <div v-if="isBatchesLoading" class="space-y-2">
+        <BaseSkeleton variant="table-row" :count="3" />
+      </div>
+
+      <div v-else-if="batchesError" class="p-4 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
+        {{ batchesError }}
+      </div>
+
+      <div v-else-if="selectedBatches.length === 0" class="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <i class="ri-stack-line text-3xl mb-2 block" />
+        <span>No active batch lots found.</span>
+      </div>
+
+      <div v-else class="overflow-x-auto border border-neutral-200 dark:border-neutral-800 rounded-lg">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">
+            <tr>
+              <th class="py-2 px-4 font-medium">Batch #</th>
+              <th v-if="isExpiringView" class="py-2 px-4 font-medium">Item / Warehouse</th>
+              <th class="py-2 px-4 font-medium">Expiry</th>
+              <th class="py-2 px-4 font-medium text-right">Qty</th>
+              <th class="py-2 px-4 font-medium text-right">Unit Cost</th>
+              <th class="py-2 px-4 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+            <tr
+              v-for="batch in selectedBatches"
+              :key="batch.id"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
+            >
+              <td class="py-2 px-4 font-mono font-medium text-neutral-900 dark:text-neutral-100">
+                {{ batch.batch_number }}
+              </td>
+              <td v-if="isExpiringView" class="py-2 px-4 text-neutral-700 dark:text-neutral-300">
+                <span class="font-medium block">{{ batch.product_name || batch.sku }}</span>
+                <span class="text-neutral-500 dark:text-neutral-400 block">{{ batch.warehouse_name }}</span>
+              </td>
+              <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300">
+                {{ formatBatchDate(batch.expiry_date) }}
+              </td>
+              <td class="py-2 px-4 text-right font-medium text-neutral-900 dark:text-neutral-100">
+                {{ batch.quantity_on_hand }}
+              </td>
+              <td class="py-2 px-4 text-right text-neutral-700 dark:text-neutral-300">
+                {{ batch.unit_cost }}
+              </td>
+              <td class="py-2 px-4">
+                <BaseBadge
+                  :variant="batch.is_expired ? 'danger' : batch.is_expiring_soon ? 'warning' : 'success'"
+                  size="sm"
+                  dot
+                >
+                  {{ batch.is_expired ? 'Expired' : batch.is_expiring_soon ? `Expiring (${batch.days_to_expiry}d)` : 'OK' }}
+                </BaseBadge>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <template #footer>
+        <BaseButton variant="outline" size="sm" @click="isBatchesDrawerOpen = false">
+          Close
+        </BaseButton>
+      </template>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -392,6 +502,23 @@ import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vu
 import BaseToggle from '~/components/common/BaseToggle.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
+
+interface StockBatchDto {
+  id: string
+  warehouse_id: string
+  warehouse_name?: string
+  variant_id: string
+  sku?: string
+  product_name?: string
+  batch_number: string
+  expiry_date?: string | null
+  quantity_on_hand: string
+  unit_cost: string
+  days_to_expiry?: number | null
+  is_expired: boolean
+  is_expiring_soon: boolean
+}
 
 definePageMeta({
   layout: 'default',
@@ -417,6 +544,18 @@ const onlyLowStock = ref(false)
 const stockItems = ref<any[]>([])
 const warehouses = ref<any[]>([])
 const catalogProducts = ref<any[]>([])
+const expiringBatches = ref<StockBatchDto[]>([])
+
+const isBatchesDrawerOpen = ref(false)
+const isBatchesLoading = ref(false)
+const isExpiringView = ref(false)
+const batchesError = ref('')
+const batchesDrawerTitle = ref('Batch & Expiry Lots')
+const batchesDrawerSubtitle = ref('Sorted by FEFO (earliest expiry first)')
+const selectedBatches = ref<StockBatchDto[]>([])
+
+const expiredBatchCount = computed(() => expiringBatches.value.filter((b) => b.is_expired).length)
+const expiringSoonBatchCount = computed(() => expiringBatches.value.filter((b) => b.is_expiring_soon).length)
 
 const adjustmentForm = reactive({
   warehouse_id: '' as string | number,
@@ -616,6 +755,57 @@ function openSkuLedger(item: any) {
   router.push(`/inventory/ledger?warehouse_id=${item.warehouse_id}&variant_id=${item.variant_id}`)
 }
 
+function formatBatchDate(iso?: string | null): string {
+  if (!iso) return 'No Expiry'
+  return iso.slice(0, 10)
+}
+
+async function fetchExpiringBatches() {
+  try {
+    const res = await api.get<StockBatchDto[]>('/inventory/batches?expiring_days=30')
+    if (res?.success && Array.isArray(res.data)) {
+      expiringBatches.value = res.data
+    }
+  } catch {
+    // Non-blocking alert banner
+  }
+}
+
+async function openBatchesDrawer(item: any) {
+  isExpiringView.value = false
+  batchesDrawerTitle.value = `Batches — ${item.sku}`
+  batchesDrawerSubtitle.value = `${item.product_name} at ${item.warehouse_name} (FEFO order)`
+  batchesError.value = ''
+  selectedBatches.value = []
+  isBatchesDrawerOpen.value = true
+  isBatchesLoading.value = true
+  try {
+    const params = new URLSearchParams({
+      warehouse_id: String(item.warehouse_id),
+      variant_id: String(item.variant_id),
+    })
+    const res = await api.get<StockBatchDto[]>(`/inventory/batches?${params.toString()}`)
+    if (res?.success && Array.isArray(res.data)) {
+      selectedBatches.value = res.data
+    } else {
+      batchesError.value = res?.error?.message || 'Failed to load batch lots'
+    }
+  } catch {
+    batchesError.value = 'Network error loading batch lots'
+  } finally {
+    isBatchesLoading.value = false
+  }
+}
+
+function openExpiringBatchesDrawer() {
+  isExpiringView.value = true
+  batchesDrawerTitle.value = 'Expired & Expiring Batch Lots'
+  batchesDrawerSubtitle.value = 'Lots expired or expiring within 30 days (FEFO order)'
+  batchesError.value = ''
+  selectedBatches.value = expiringBatches.value
+  isBatchesDrawerOpen.value = true
+}
+
 async function submitAdjustment() {
   drawerError.value = ''
   if (!adjustmentForm.warehouse_id || !adjustmentForm.variant_id) {
@@ -723,6 +913,6 @@ watch(onlyLowStock, () => {
 })
 
 onMounted(async () => {
-  await Promise.all([fetchLookups(), fetchStockMatrix()])
+  await Promise.all([fetchLookups(), fetchStockMatrix(), fetchExpiringBatches()])
 })
 </script>

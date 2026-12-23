@@ -105,6 +105,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.AuditLogView)).Get("/audit/overrides", h.GetManagerOverrides)
 	r.With(need(rbac.AuditLogView)).Get("/audit/cash-drawer", h.GetCashDrawerPops)
 	r.With(need(rbac.ReportsAnalyticsView)).Get("/export", h.ExportReport)
+	r.With(need(rbac.ReportsAnalyticsView)).Post("/export/email", h.EmailReportExport)
 
 	return r
 }
@@ -487,8 +488,8 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 		var invGross, invDisc, invTax, invTotal decimal.Decimal
 		var invCount int64
 		_ = h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
-			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			SELECT COALESCE(SUM(ROUND(subtotal_amount * exchange_rate, 2)), 0), COALESCE(SUM(ROUND(discount_amount * exchange_rate, 2)), 0),
+			       COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0), COUNT(*)
 			FROM invoices
 			WHERE organization_id = $1 AND status != 'cancelled'
 		`, orgID).Scan(&invGross, &invDisc, &invTax, &invTotal, &invCount)
@@ -581,7 +582,7 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 		// 3. Uncollected AR
 		var uncollectedAR decimal.Decimal
 		_ = h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(balance_due), 0)
+			SELECT COALESCE(SUM(ROUND(balance_due * exchange_rate, 2)), 0)
 			FROM invoices
 			WHERE organization_id = $1 AND status IN ('issued', 'partially_paid', 'overdue')
 		`, orgID).Scan(&uncollectedAR)
@@ -589,7 +590,7 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 		// 4. Unpaid AP
 		var unpaidAP decimal.Decimal
 		_ = h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(total_amount - paid_amount), 0)
+			SELECT COALESCE(SUM(ROUND((total_amount - paid_amount) * exchange_rate, 2)), 0)
 			FROM vendor_bills
 			WHERE organization_id = $1 AND status IN ('unpaid', 'partially_paid')
 		`, orgID).Scan(&unpaidAP)
@@ -606,10 +607,8 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 
 		// 6. Top Products
 		topProducts := h.getTopProductsDB(ctx, orgID)
-		if len(topProducts) == 0 {
-			h.mockMu.RLock()
-			topProducts = h.abcRows
-			h.mockMu.RUnlock()
+		if topProducts == nil {
+			topProducts = make([]ABCClassificationRow, 0)
 		}
 
 		data := map[string]interface{}{
@@ -716,8 +715,8 @@ func (h *Handler) GetDailySales(w http.ResponseWriter, r *http.Request) {
 		var invGross, invDisc, invTax, invTotal decimal.Decimal
 		var invCount int64
 		_ = h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(subtotal_amount), 0), COALESCE(SUM(discount_amount), 0),
-			       COALESCE(SUM(tax_amount), 0), COALESCE(SUM(total_amount), 0), COUNT(*)
+			SELECT COALESCE(SUM(ROUND(subtotal_amount * exchange_rate, 2)), 0), COALESCE(SUM(ROUND(discount_amount * exchange_rate, 2)), 0),
+			       COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0), COUNT(*)
 			FROM invoices
 			WHERE organization_id = $1 AND status != 'cancelled' AND created_at::DATE = CURRENT_DATE
 		`, orgID).Scan(&invGross, &invDisc, &invTax, &invTotal, &invCount)
@@ -1013,11 +1012,11 @@ func (h *Handler) GetARAging(w http.ResponseWriter, r *http.Request) {
 				c.name,
 				COALESCE(c.credit_limit, 0),
 				MIN(inv.created_at) AS oldest_inv_date,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date <= 30 THEN inv.balance_due ELSE 0 END), 0) AS cur_bucket,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 30 AND CURRENT_DATE - inv.due_date <= 60 THEN inv.balance_due ELSE 0 END), 0) AS b31_60,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 60 AND CURRENT_DATE - inv.due_date <= 90 THEN inv.balance_due ELSE 0 END), 0) AS b61_90,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 90 THEN inv.balance_due ELSE 0 END), 0) AS b90_plus,
-				COALESCE(SUM(inv.balance_due), 0) AS total_outstanding
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date <= 30 THEN ROUND(inv.balance_due * inv.exchange_rate, 2) ELSE 0 END), 0) AS cur_bucket,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 30 AND CURRENT_DATE - inv.due_date <= 60 THEN ROUND(inv.balance_due * inv.exchange_rate, 2) ELSE 0 END), 0) AS b31_60,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 60 AND CURRENT_DATE - inv.due_date <= 90 THEN ROUND(inv.balance_due * inv.exchange_rate, 2) ELSE 0 END), 0) AS b61_90,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - inv.due_date > 90 THEN ROUND(inv.balance_due * inv.exchange_rate, 2) ELSE 0 END), 0) AS b90_plus,
+				COALESCE(SUM(ROUND(inv.balance_due * inv.exchange_rate, 2)), 0) AS total_outstanding
 			FROM customers c
 			JOIN invoices inv ON inv.customer_id = c.id
 			WHERE inv.organization_id = $1 AND c.organization_id = $1
@@ -1093,11 +1092,11 @@ func (h *Handler) GetCustomerStatement(w http.ResponseWriter, r *http.Request) {
 		running := decimal.Zero
 		if custID != uuid.Nil {
 			rows, err := h.db.Query(ctx, `
-				SELECT created_at, 'INVOICE', invoice_number, total_amount, 0::numeric
+				SELECT created_at, 'INVOICE', invoice_number, ROUND(total_amount * exchange_rate, 2), 0::numeric
 				FROM invoices
 				WHERE organization_id = $1 AND customer_id = $2 AND status != 'cancelled'
 				UNION ALL
-				SELECT ip.payment_date::timestamptz, 'PAYMENT', ip.payment_number, 0::numeric, ip.amount
+				SELECT ip.payment_date::timestamptz, 'PAYMENT', ip.payment_number, 0::numeric, ROUND(ip.amount * inv.exchange_rate, 2)
 				FROM invoice_payments ip
 				JOIN invoices inv ON inv.id = ip.invoice_id
 				WHERE inv.organization_id = $1 AND inv.customer_id = $2 AND inv.status != 'cancelled'
@@ -1161,10 +1160,10 @@ func (h *Handler) GetSalesFunnel(w http.ResponseWriter, r *http.Request) {
 		var qCount, qConvCount, invCount, invPaidCount int64
 		var qVal, qConvVal, invVal, invPaidVal decimal.Decimal
 
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1`, orgID).Scan(&qCount, &qVal)
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM quotations WHERE organization_id = $1 AND status IN ('accepted', 'converted')`, orgID).Scan(&qConvCount, &qConvVal)
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&invCount, &invVal)
-		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM invoices WHERE organization_id = $1 AND status = 'paid'`, orgID).Scan(&invPaidCount, &invPaidVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0) FROM quotations WHERE organization_id = $1`, orgID).Scan(&qCount, &qVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0) FROM quotations WHERE organization_id = $1 AND status IN ('accepted', 'converted')`, orgID).Scan(&qConvCount, &qConvVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&invCount, &invVal)
+		_ = h.db.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(ROUND(total_amount * exchange_rate, 2)), 0) FROM invoices WHERE organization_id = $1 AND status = 'paid'`, orgID).Scan(&invPaidCount, &invPaidVal)
 
 		if qCount > 0 || invCount > 0 {
 			fQVal, _ := qVal.Float64()
@@ -1212,11 +1211,11 @@ func (h *Handler) GetAPAging(w http.ResponseWriter, r *http.Request) {
 				v.name,
 				COALESCE(v.payment_terms_days, 30),
 				MIN(vb.due_date) AS earliest_due,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date <= 30 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS cur_bucket,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 30 AND CURRENT_DATE - vb.due_date <= 60 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b31_60,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 60 AND CURRENT_DATE - vb.due_date <= 90 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b61_90,
-				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 90 THEN (vb.total_amount - vb.paid_amount) ELSE 0 END), 0) AS b90_plus,
-				COALESCE(SUM(vb.total_amount - vb.paid_amount), 0) AS total_outstanding
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date <= 30 THEN ROUND((vb.total_amount - vb.paid_amount) * vb.exchange_rate, 2) ELSE 0 END), 0) AS cur_bucket,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 30 AND CURRENT_DATE - vb.due_date <= 60 THEN ROUND((vb.total_amount - vb.paid_amount) * vb.exchange_rate, 2) ELSE 0 END), 0) AS b31_60,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 60 AND CURRENT_DATE - vb.due_date <= 90 THEN ROUND((vb.total_amount - vb.paid_amount) * vb.exchange_rate, 2) ELSE 0 END), 0) AS b61_90,
+				COALESCE(SUM(CASE WHEN CURRENT_DATE - vb.due_date > 90 THEN ROUND((vb.total_amount - vb.paid_amount) * vb.exchange_rate, 2) ELSE 0 END), 0) AS b90_plus,
+				COALESCE(SUM(ROUND((vb.total_amount - vb.paid_amount) * vb.exchange_rate, 2)), 0) AS total_outstanding
 			FROM vendors v
 			JOIN vendor_bills vb ON vb.vendor_id = v.id
 			WHERE vb.organization_id = $1 AND vb.status IN ('unpaid', 'partially_paid') AND (vb.total_amount - vb.paid_amount) > 0
@@ -1421,11 +1420,11 @@ func (h *Handler) GetLowStockReport(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			rows.Close()
-			if len(list) > 0 {
-				response.JSON(w, http.StatusOK, list)
-				return
-			}
+			response.JSON(w, http.StatusOK, list)
+			return
 		}
+		response.JSON(w, http.StatusOK, []LowStockRow{})
+		return
 	}
 
 	h.mockMu.RLock()
@@ -1436,6 +1435,54 @@ func (h *Handler) GetLowStockReport(w http.ResponseWriter, r *http.Request) {
 
 // GetBatchExpiryReport returns lot expiration schedules.
 func (h *Handler) GetBatchExpiryReport(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		orgID := getOrganizationID(r)
+		rows, err := h.db.Query(r.Context(), `
+			SELECT sb.batch_number, COALESCE(pv.sku, ''), COALESCE(p.name, ''),
+			       COALESCE(sb.expiry_date, CURRENT_DATE), sb.quantity_on_hand, sb.unit_cost
+			FROM stock_batches sb
+			JOIN product_variants pv ON pv.id = sb.variant_id AND pv.organization_id = sb.organization_id
+			JOIN products p ON p.id = pv.product_id AND p.organization_id = sb.organization_id
+			WHERE sb.organization_id = $1 AND sb.quantity_on_hand > 0 AND sb.expiry_date IS NOT NULL
+			ORDER BY sb.expiry_date ASC
+		`, orgID)
+		if err != nil {
+			reportDBError(w, "querying batch expiry report", err, orgID)
+			return
+		}
+		defer rows.Close()
+		out := make([]map[string]interface{}, 0)
+		today := time.Now().UTC().Truncate(24 * time.Hour)
+		for rows.Next() {
+			var batchNo, sku, productName string
+			var expiry time.Time
+			var qty, unitCost decimal.Decimal
+			if err := rows.Scan(&batchNo, &sku, &productName, &expiry, &qty, &unitCost); err != nil {
+				continue
+			}
+			days := int(expiry.UTC().Truncate(24*time.Hour).Sub(today).Hours() / 24)
+			status := "OK"
+			if days < 0 {
+				status = "EXPIRED"
+			} else if days <= 30 {
+				status = "EXPIRING_SOON"
+			}
+			out = append(out, map[string]interface{}{
+				"batch_number":    batchNo,
+				"sku":             sku,
+				"product_name":    productName,
+				"expiry_date":     expiry.Format("2006-01-02"),
+				"days_to_expiry":  days,
+				"quantity":        qty,
+				"unit_cost":       unitCost,
+				"valuation_at_risk": qty.Mul(unitCost).Round(2),
+				"status":          status,
+			})
+		}
+		response.JSON(w, http.StatusOK, out)
+		return
+	}
+
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
@@ -1447,10 +1494,11 @@ func (h *Handler) GetABCClassification(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
 		items := h.getTopProductsDB(r.Context(), orgID)
-		if len(items) > 0 {
-			response.JSON(w, http.StatusOK, items)
-			return
+		if items == nil {
+			items = make([]ABCClassificationRow, 0)
 		}
+		response.JSON(w, http.StatusOK, items)
+		return
 	}
 
 	h.mockMu.RLock()
@@ -1470,13 +1518,13 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 			reportDBError(w, "summing POS tax", err, orgID)
 			return
 		}
-		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax); err != nil {
+		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax); err != nil {
 			reportDBError(w, "summing invoice tax", err, orgID)
 			return
 		}
 		// Input tax: tax on purchase orders that are approved or received (not drafts or cancelled).
 		if err := h.db.QueryRow(ctx, `
-			SELECT COALESCE(SUM(tax_amount), 0)
+			SELECT COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0)
 			FROM purchase_orders
 			WHERE organization_id = $1 AND status IN ('approved', 'partially_received', 'received')
 		`, orgID).Scan(&inTax); err != nil {

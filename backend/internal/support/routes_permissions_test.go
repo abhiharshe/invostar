@@ -20,8 +20,11 @@ func TestRoutePermissions(t *testing.T) {
 			"PATCH /tickets/{id}/status":   any(rbac.TicketsTicketManage),
 			"POST /tickets/{id}/comments":  any(rbac.TicketsTicketView),
 			"GET /channels":                any(rbac.ChatMessageView),
+			"POST /channels":               any(rbac.ChatChannelCreate),
 			"GET /channels/{id}/messages":  any(rbac.ChatMessageView),
 			"POST /channels/{id}/messages": any(rbac.ChatMessageSend),
+			"POST /channels/{id}/read":     any(rbac.ChatMessageView),
+			"GET /ws":                      any(rbac.ChatMessageView),
 		},
 	}.Check(t, NewHandler(nil).Routes())
 }

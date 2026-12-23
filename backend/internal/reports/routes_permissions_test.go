@@ -28,6 +28,7 @@ func TestRoutePermissions(t *testing.T) {
 			"GET /inventory/abc":           any(rbac.ReportsAnalyticsView),
 			"GET /tax/net-liability":       any(rbac.ReportsAnalyticsView),
 			"GET /export":                  any(rbac.ReportsAnalyticsView),
+			"POST /export/email":           any(rbac.ReportsAnalyticsView),
 			"GET /sales/cashier-z":         any(rbac.ReportsAnalyticsView, rbac.PosSessionClose),
 			"GET /financial/pnl":           any(rbac.AccountingReportFinancial),
 			"GET /financial/balance-sheet": any(rbac.AccountingReportFinancial),

@@ -1,7 +1,7 @@
 package support
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,6 +14,7 @@ import (
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 type CreateTicketRequest struct {
@@ -42,10 +43,11 @@ type PostCommentRequest struct {
 }
 
 type SendChatMessageRequest struct {
-	SenderName  string `json:"sender_name"`
-	SenderRole  string `json:"sender_role"`
-	MessageText string `json:"message_text"`
-	Attachment  string `json:"attachment,omitempty"`
+	SenderName  string           `json:"sender_name"`
+	SenderRole  string           `json:"sender_role"`
+	MessageText string           `json:"message_text"`
+	Attachment  string           `json:"attachment,omitempty"`
+	Attachments []ChatAttachment `json:"attachments,omitempty"`
 }
 
 // Handler handles HTTP requests for Support Tickets and Internal Chat.
@@ -53,6 +55,7 @@ type Handler struct {
 	db             *pgxpool.Pool
 	authMiddleware func(http.Handler) http.Handler
 	service        *Service
+	hub            *Hub
 	mockMu         sync.RWMutex
 	tickets        map[string]*SupportTicket
 	comments       map[string][]*TicketComment
@@ -70,6 +73,7 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 		db:             db,
 		authMiddleware: mw,
 		service:        NewService(),
+		hub:            NewHub(nil),
 		tickets:        make(map[string]*SupportTicket),
 		comments:       make(map[string][]*TicketComment),
 		channels:       make(map[string]*ChatChannel),
@@ -77,6 +81,17 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 	}
 	h.seedMockSupport()
 	return h
+}
+
+// WithRedis attaches a Redis client for multi-node WebSocket Pub/Sub broadcasts.
+func (h *Handler) WithRedis(rdb *redis.Client) *Handler {
+	h.hub.SetRedis(rdb)
+	return h
+}
+
+// StartHub starts the background Redis Pub/Sub subscriber for WebSocket broadcasts.
+func (h *Handler) StartHub(ctx context.Context) {
+	h.hub.StartSubscriber(ctx)
 }
 
 func getOrganizationID(r *http.Request) uuid.UUID {
@@ -115,8 +130,11 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.TicketsTicketView)).Post("/tickets/{id}/comments", h.PostComment)
 
 	r.With(need(rbac.ChatMessageView)).Get("/channels", h.GetChannels)
+	r.With(need(rbac.ChatChannelCreate)).Post("/channels", h.CreateChannel)
 	r.With(need(rbac.ChatMessageView)).Get("/channels/{id}/messages", h.GetChannelMessages)
 	r.With(need(rbac.ChatMessageSend)).Post("/channels/{id}/messages", h.SendChannelMessage)
+	r.With(need(rbac.ChatMessageView)).Post("/channels/{id}/read", h.MarkChannelRead)
+	r.With(need(rbac.ChatMessageView)).Get("/ws", h.HandleWS)
 
 	return r
 }
@@ -506,165 +524,4 @@ func (h *Handler) GetAssignees(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.JSON(w, http.StatusOK, []Assignee{})
-}
-
-// GetChannels returns list of active team chat channels.
-func (h *Handler) GetChannels(w http.ResponseWriter, r *http.Request) {
-	if h.db != nil {
-		orgID := getOrganizationID(r)
-		ctx := r.Context()
-
-		rows, err := h.db.Query(ctx, `
-			SELECT id, name, channel_type, reference_type, reference_id, created_at
-			FROM chat_channels
-			WHERE organization_id = $1
-			ORDER BY created_at ASC
-		`, orgID)
-		if err == nil {
-			var list []*ChatChannel
-			for rows.Next() {
-				var c ChatChannel
-				var cTypeStr string
-				if scanErr := rows.Scan(&c.ID, &c.Name, &cTypeStr, &c.ReferenceType, &c.ReferenceID, &c.CreatedAt); scanErr == nil {
-					c.ChannelType = ChannelType(cTypeStr)
-					list = append(list, &c)
-				}
-			}
-			rows.Close()
-			if len(list) > 0 {
-				response.JSON(w, http.StatusOK, list)
-				return
-			}
-		}
-	}
-
-	h.mockMu.RLock()
-	defer h.mockMu.RUnlock()
-
-	list := make([]*ChatChannel, 0, len(h.channels))
-	for _, c := range h.channels {
-		list = append(list, c)
-	}
-
-	response.JSON(w, http.StatusOK, list)
-}
-
-// GetChannelMessages returns chat history for a channel.
-func (h *Handler) GetChannelMessages(w http.ResponseWriter, r *http.Request) {
-	channelID := chi.URLParam(r, "id")
-
-	if h.db != nil {
-		cID, err := uuid.Parse(channelID)
-		if err == nil {
-			ctx := r.Context()
-			rows, err := h.db.Query(ctx, `
-				SELECT cm.id, cm.channel_id, COALESCE(u.name, 'Staff'), COALESCE(u.role, 'member'),
-				       cm.message_text, cm.created_at
-				FROM chat_messages cm
-				LEFT JOIN users u ON u.id = cm.sender_id
-				WHERE cm.channel_id = $1
-				ORDER BY cm.created_at ASC
-			`, cID)
-			if err == nil {
-				var messages []*ChatMessage
-				for rows.Next() {
-					var msg ChatMessage
-					if scanErr := rows.Scan(&msg.ID, &msg.ChannelID, &msg.SenderName, &msg.SenderRole, &msg.MessageText, &msg.CreatedAt); scanErr == nil {
-						messages = append(messages, &msg)
-					}
-				}
-				rows.Close()
-				if len(messages) > 0 {
-					response.JSON(w, http.StatusOK, messages)
-					return
-				}
-			}
-		}
-	}
-
-	h.mockMu.RLock()
-	defer h.mockMu.RUnlock()
-
-	messages := h.channelMsgs[channelID]
-	if messages == nil {
-		messages = make([]*ChatMessage, 0)
-	}
-
-	response.JSON(w, http.StatusOK, messages)
-}
-
-// SendChannelMessage sends a real-time message to a channel.
-func (h *Handler) SendChannelMessage(w http.ResponseWriter, r *http.Request) {
-	channelID := chi.URLParam(r, "id")
-
-	var req SendChatMessageRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
-		return
-	}
-
-	if req.MessageText == "" {
-		response.Error(w, http.StatusBadRequest, "EMPTY_MESSAGE", "message text is required")
-		return
-	}
-
-	cID, err := uuid.Parse(channelID)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_CHANNEL_ID", "invalid channel UUID")
-		return
-	}
-
-	if h.db != nil {
-		orgID := getOrganizationID(r)
-		ctx := r.Context()
-
-		senderID := getUserID(r)
-		if senderID == uuid.Nil {
-			_ = h.db.QueryRow(ctx, `SELECT id FROM users WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&senderID)
-		}
-		if senderID == uuid.Nil {
-			goto mockChatFallback
-		}
-
-		now := time.Now().UTC()
-		msgID := uuid.New()
-		_, err = h.db.Exec(ctx, `
-			INSERT INTO chat_messages (
-				id, channel_id, sender_id, message_text, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6)
-		`, msgID, cID, senderID, req.MessageText, now, now)
-		if err != nil {
-			goto mockChatFallback
-		}
-
-		msg := &ChatMessage{
-			ID:          msgID,
-			ChannelID:   cID,
-			SenderName:  req.SenderName,
-			SenderRole:  req.SenderRole,
-			MessageText: req.MessageText,
-			Attachment:  req.Attachment,
-			CreatedAt:   now,
-		}
-		response.JSON(w, http.StatusCreated, msg)
-		return
-	}
-
-mockChatFallback:
-	h.mockMu.Lock()
-	defer h.mockMu.Unlock()
-
-	msg := &ChatMessage{
-		ID:          uuid.New(),
-		ChannelID:   cID,
-		SenderName:  req.SenderName,
-		SenderRole:  req.SenderRole,
-		MessageText: req.MessageText,
-		Attachment:  req.Attachment,
-		CreatedAt:   time.Now(),
-	}
-
-	h.channelMsgs[channelID] = append(h.channelMsgs[channelID], msg)
-
-	response.JSON(w, http.StatusCreated, msg)
 }

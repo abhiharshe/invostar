@@ -15,8 +15,10 @@ const (
 	SeqInvoice        = "invoice"
 	SeqInvoicePayment = "invoice_payment"
 	SeqCreditNote     = "credit_note"
-	SeqQuotation      = "quotation"
-	SeqPOSReturn      = "pos_return"
+	SeqQuotation       = "quotation"
+	SeqProforma        = "proforma"
+	SeqDeliveryChallan = "delivery_challan"
+	SeqPOSReturn       = "pos_return"
 )
 
 // NextDocumentSequenceTx returns the next number (1, 2, 3, ...) for an organization and document

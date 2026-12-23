@@ -75,7 +75,6 @@ var SystemRoles = []SystemRole{
 		ChatMessageSend,
 		TicketsTicketView,
 		TicketsTicketManage,
-		WhatsappMessageSend,
 	}},
 	{Name: RoleCashier, Description: "Point-of-sale checkout counter and receipt printing", Grants: []string{
 		PosCartView,

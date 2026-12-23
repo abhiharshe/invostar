@@ -195,7 +195,6 @@ BEGIN
         ('Store Manager', 'chat:message:send'),
         ('Store Manager', 'tickets:ticket:view'),
         ('Store Manager', 'tickets:ticket:manage'),
-        ('Store Manager', 'whatsapp:message:send'),
         ('Cashier', 'pos:cart:view'),
         ('Cashier', 'pos:cart:discount'),
         ('Cashier', 'pos:cart:price_override'),

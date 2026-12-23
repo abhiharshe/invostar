@@ -14,7 +14,10 @@ func TestRoutePermissions(t *testing.T) {
 		Gated: map[string][]string{
 			"GET /purchase-orders":                any(rbac.ProcurementPoView),
 			"POST /purchase-orders":               any(rbac.ProcurementPoCreate),
+			"POST /purchase-orders/auto-reorder":  any(rbac.ProcurementPoCreate),
 			"GET /purchase-orders/{id}":           any(rbac.ProcurementPoView),
+			"PUT /purchase-orders/{id}":           any(rbac.ProcurementPoCreate),
+			"PATCH /purchase-orders/{id}/status":  any(rbac.ProcurementPoApprove),
 			"POST /purchase-orders/{id}/grn":      any(rbac.ProcurementGrnCreate),
 			"GET /grns":                           any(rbac.ProcurementGrnView),
 			"GET /vendor-bills":                   any(rbac.ProcurementBillView),

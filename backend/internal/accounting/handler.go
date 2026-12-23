@@ -191,6 +191,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.AccountingAssetView)).Get("/fixed-assets", h.ListFixedAssets)
 	r.With(need(rbac.AccountingAssetManage)).Post("/fixed-assets", h.CreateFixedAsset)
 	r.With(need(rbac.AccountingAssetManage)).Post("/fixed-assets/{id}/depreciate", h.DepreciateFixedAsset)
+	r.With(need(rbac.AccountingAssetManage)).Post("/fixed-assets/{id}/dispose", h.DisposeFixedAsset)
 
 	return r
 }

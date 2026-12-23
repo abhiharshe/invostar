@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/response"
@@ -261,6 +262,9 @@ func deductStock(ctx context.Context, tx pgx.Tx, orgID, warehouseID, orderID uui
 		VALUES ($1, $2, $3, $4, $5, $6, 'pos_sale', $7)`,
 		orgID, warehouseID, d.variantID, d.qty.Neg(), newBalance, d.unitCost, orderID); err != nil {
 		return decimal.Zero, fmt.Errorf("writing stock ledger: %w", err)
+	}
+	if err := inventory.DeductBatchesFEFOTx(ctx, tx, orgID, warehouseID, d.variantID, d.qty, orderID); err != nil {
+		return decimal.Zero, err
 	}
 	return overdraft, nil
 }
@@ -551,12 +555,28 @@ func (h *Handler) createOrderDB(w http.ResponseWriter, r *http.Request, req Crea
 }
 
 func (h *Handler) getOrderDB(w http.ResponseWriter, r *http.Request, orderID uuid.UUID) {
-	_, orgID, ok := identityOrFail(w, r)
+	id, orgID, ok := identityOrFail(w, r)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	if id.BranchID != nil && *id.BranchID != uuid.Nil {
+		var exists bool
+		err := h.db.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM pos_orders
+				WHERE id = $1 AND organization_id = $2 AND branch_id = $3
+			)`, orderID, orgID, *id.BranchID).Scan(&exists)
+		if err != nil {
+			writeDBError(w, "checking pos order branch", err)
+			return
+		}
+		if !exists {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Order receipt not found")
+			return
+		}
+	}
 	detail, err := loadOrderDetail(ctx, h.db, orgID, orderID)
 	if err != nil {
 		writeDBError(w, "loading pos order", err)

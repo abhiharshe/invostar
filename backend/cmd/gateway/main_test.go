@@ -14,7 +14,6 @@ import (
 	"github.com/invostar/invostar/internal/reports"
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
-	"github.com/invostar/invostar/internal/whatsapp"
 	"github.com/invostar/invostar/pkg/authctx"
 )
 
@@ -118,9 +117,6 @@ func TestGatewayEnforcesAuthOnAllCoreModules(t *testing.T) {
 	reportsH := reports.NewHandler(nil, mockAuthMiddleware)
 	router.Mount("/api/v1/reports", reportsH.Routes())
 
-	whatsappH := whatsapp.NewHandler(nil, mockAuthMiddleware)
-	router.Mount("/api/v1/whatsapp", whatsappH.Routes())
-
 	supportH := support.NewHandler(nil, mockAuthMiddleware)
 	router.Mount("/api/v1/support", supportH.Routes())
 
@@ -130,7 +126,6 @@ func TestGatewayEnforcesAuthOnAllCoreModules(t *testing.T) {
 		"/api/v1/tax/categories",
 		"/api/v1/accounting/accounts",
 		"/api/v1/reports/dashboard",
-		"/api/v1/whatsapp/messages",
 		"/api/v1/support/tickets",
 	}
 
@@ -156,15 +151,4 @@ func TestGatewayEnforcesAuthOnAllCoreModules(t *testing.T) {
 			}
 		})
 	}
-
-	// Verify WhatsApp webhook endpoint remains publicly accessible
-	t.Run("Public_WhatsApp_Webhook_Permitted", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=invostar_wa_verify_secret_2026&hub.challenge=test_challenge", nil)
-		rr := httptest.NewRecorder()
-		router.ServeHTTP(rr, req)
-
-		if rr.Code == http.StatusUnauthorized {
-			t.Errorf("expected whatsapp webhook to be public, got 401 Unauthorized")
-		}
-	})
 }

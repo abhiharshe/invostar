@@ -92,10 +92,6 @@ VALUES
     ('tickets:ticket:view', 'tickets', 'ticket', 'view', 'View Support Tickets', 'Access internal and customer support escalations'),
     ('tickets:ticket:manage', 'tickets', 'ticket', 'manage', 'Manage Support Tickets', 'Assign, update priority, and resolve support tickets'),
 
-    -- WhatsApp Cloud API
-    ('whatsapp:message:send', 'whatsapp', 'message', 'send', 'Send WhatsApp Messages', 'Dispatch receipts, e-invoices, and chat messages'),
-    ('whatsapp:template:manage', 'whatsapp', 'template', 'manage', 'Manage HSM Templates', 'Configure and verify WhatsApp notification templates'),
-
     -- RBAC, Settings & Audit
     ('rbac:role:manage', 'rbac', 'role', 'manage', 'Manage Roles & Permissions', 'Create dynamic roles and configure permission matrices'),
     ('rbac:user:manage', 'rbac', 'user', 'manage', 'Manage User Accounts', 'Invite, activate, lock, or reset user credentials'),

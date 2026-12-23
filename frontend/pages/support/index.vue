@@ -130,7 +130,7 @@
               Support Ticket Queue
             </h4>
             <p class="text-xs text-neutral-500">
-              Hardware issues, stock discrepancies, and customer WhatsApp inquiries
+              Hardware issues, stock discrepancies, and customer support inquiries
             </p>
           </div>
 
@@ -199,8 +199,8 @@
                 </td>
                 <td class="py-2 px-4">
                   <span class="inline-flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400">
-                    <i :class="t.source === 'whatsapp' ? 'ri-whatsapp-line text-emerald-500' : 'ri-user-line text-primary'" />
-                    {{ t.source === 'whatsapp' ? 'WhatsApp' : 'Internal Staff' }}
+                    <i :class="t.source === 'email' ? 'ri-mail-line text-emerald-500' : 'ri-user-line text-primary'" />
+                    {{ t.source === 'email' ? 'Email' : 'Internal Staff' }}
                   </span>
                 </td>
                 <td class="py-2 px-4">
@@ -244,11 +244,17 @@
       <!-- Channels Navigation Sidebar -->
       <BaseCard class="p-4 md:col-span-1 space-y-4">
         <div class="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-neutral-800">
-          <span class="text-xs font-semibold uppercase tracking-wider text-neutral-500">Channels</span>
-          <span class="text-xs text-neutral-400 font-mono">{{ channels.length }} active</span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-neutral-500">Channels ({{ channels.length }})</span>
+          <BaseButton v-can="'chat:channel:create'" variant="secondary" size="sm" @click="openCreateChannel">
+            <i class="ri-add-line mr-1" />
+            New
+          </BaseButton>
         </div>
 
         <div class="space-y-1">
+          <p v-if="channels.length === 0 && !isLoadingChannels" class="text-xs text-neutral-400 py-4 text-center">
+            No channels yet. Click "New" to start a channel or DM.
+          </p>
           <button
             v-for="c in channels"
             :key="c.id"
@@ -264,6 +270,7 @@
               <i
                 :class="[
                   c.channel_type === 'branch' ? 'ri-store-2-line text-primary' :
+                  c.channel_type === 'direct' ? 'ri-user-smile-line text-emerald-500' :
                   c.channel_type === 'transaction' ? 'ri-file-transfer-line text-cyan-500' : 'ri-hashtag text-neutral-400'
                 ]"
               />
@@ -315,28 +322,108 @@
                   {{ formatTime(msg.created_at) }}
                 </span>
               </div>
-              <div class="p-3 rounded-md bg-neutral-100 dark:bg-neutral-800/60 text-xs text-neutral-800 dark:text-neutral-200 leading-relaxed">
-                {{ msg.message_text }}
+              <div class="p-3 rounded-md bg-neutral-100 dark:bg-neutral-800/60 text-xs text-neutral-800 dark:text-neutral-200 leading-relaxed space-y-2">
+                <p>{{ msg.message_text }}</p>
+                <div v-if="msg.attachments && msg.attachments.length > 0" class="flex flex-wrap gap-2">
+                  <a
+                    v-for="(att, idx) in msg.attachments"
+                    :key="idx"
+                    :href="att.url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-primary hover:underline font-mono"
+                  >
+                    <i class="ri-attachment-2" />
+                    <span>{{ att.name || 'Attachment' }}</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         <!-- Chat Input Bar -->
-        <div class="pt-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
-          <BaseInput
-            v-model="chatInput"
-            placeholder="Send message to channel..."
-            class="flex-1"
-            @keyup.enter="sendChatMessage"
-          />
-          <BaseButton variant="primary" size="sm" :loading="isSendingMessage" @click="sendChatMessage">
-            <i class="ri-send-plane-fill mr-2" />
-            Send
-          </BaseButton>
+        <div class="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
+          <div v-if="showAttachInput" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <BaseInput v-model="chatAttachName" placeholder="Attachment name (e.g. invoice.pdf)" />
+            <BaseInput v-model="chatAttachUrl" placeholder="Attachment URL (https://...)" />
+          </div>
+          <div v-if="selectedChannel && (typingUsers[selectedChannel.id]?.length || 0) > 0" class="text-xs text-primary italic">
+            Teammate is typing...
+          </div>
+          <div class="flex items-center gap-2">
+            <BaseButton variant="secondary" size="sm" title="Attach file link" @click="showAttachInput = !showAttachInput">
+              <i class="ri-attachment-2" />
+            </BaseButton>
+            <BaseInput
+              v-model="chatInput"
+              placeholder="Send message to channel..."
+              class="flex-1"
+              @input="onChatInput"
+              @keyup.enter="sendChatMessage"
+            />
+            <BaseButton variant="primary" size="sm" :loading="isSendingMessage" @click="sendChatMessage">
+              <i class="ri-send-plane-fill mr-2" />
+              Send
+            </BaseButton>
+          </div>
         </div>
       </BaseCard>
     </div>
+
+    <BaseDrawer
+      v-model="showChannelDrawer"
+      title="New Channel or Direct Message"
+      subtitle="Create a team channel or start a private 1-on-1 conversation"
+      size="md"
+    >
+      <form class="space-y-4 text-xs" @submit.prevent="submitCreateChannel">
+        <p v-if="channelError" role="alert" class="text-xs text-status-danger">{{ channelError }}</p>
+
+        <label class="block">
+          <span class="block font-medium text-neutral-700 dark:text-neutral-300 mb-2">Channel Type</span>
+          <select
+            v-model="channelForm.channel_type"
+            class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100"
+          >
+            <option value="department">Department Channel</option>
+            <option value="branch">Branch / Store Channel</option>
+            <option value="direct">Direct Message (1-on-1)</option>
+          </select>
+        </label>
+
+        <label v-if="channelForm.channel_type === 'direct'" class="block">
+          <span class="block font-medium text-neutral-700 dark:text-neutral-300 mb-2">Staff Member *</span>
+          <select
+            v-model="channelForm.target_user_id"
+            required
+            class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100"
+          >
+            <option value="" disabled>Select teammate...</option>
+            <option v-for="u in assignees" :key="u.id" :value="u.id">{{ u.full_name }}</option>
+          </select>
+        </label>
+
+        <label v-else class="block">
+          <span class="block font-medium text-neutral-700 dark:text-neutral-300 mb-2">Channel Name *</span>
+          <input
+            v-model="channelForm.name"
+            type="text"
+            required
+            placeholder="e.g. #warehouse-ops"
+            class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100"
+          >
+        </label>
+      </form>
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <BaseButton variant="secondary" size="sm" @click="showChannelDrawer = false">Cancel</BaseButton>
+          <BaseButton variant="primary" size="sm" :loading="isCreatingChannel" @click="submitCreateChannel">
+            Create
+          </BaseButton>
+        </div>
+      </template>
+    </BaseDrawer>
 
     <TicketDetailDrawer
       v-model="showTicketDrawer"
@@ -363,14 +450,21 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { storeToRefs } from 'pinia'
 import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Assignee, type Ticket, type TicketComment } from '~/utils/supportTypes'
 import { avgResolutionMinutes, slaCompliancePercent, formatDuration } from '~/utils/supportKpis'
 import { useToast } from '~/composables/useToast'
+import { useChatStore, type ChatChannel as Channel, type ChatMessage as Message } from '~/stores/chat'
+import { useTicketsStore } from '~/stores/tickets'
+import { useAuthStore } from '~/stores/auth'
 import TicketDetailDrawer from '~/components/support/TicketDetailDrawer.vue'
 import TicketCreateDrawer from '~/components/support/TicketCreateDrawer.vue'
 
 const api = useApi()
 const toast = useToast()
+const chatStore = useChatStore()
+const ticketsStore = useTicketsStore()
+const authStore = useAuthStore()
 
 const activeView = ref<'tickets' | 'chat'>('tickets')
 const statusFilter = ref('all')
@@ -380,8 +474,19 @@ const assigneeFilter = ref('all')
 const searchQuery = ref('')
 const showTicketDrawer = ref(false)
 const showCreateModal = ref(false)
+const showChannelDrawer = ref(false)
 
 const chatInput = ref('')
+const showAttachInput = ref(false)
+const chatAttachName = ref('')
+const chatAttachUrl = ref('')
+const isCreatingChannel = ref(false)
+const channelError = ref('')
+const channelForm = reactive({
+  channel_type: 'department',
+  name: '',
+  target_user_id: '',
+})
 
 const isLoadingTickets = ref(false)
 const isUpdatingTicket = ref(false)
@@ -400,59 +505,30 @@ interface Channel {
   unread_count: number
 }
 
+interface ChatAttachment {
+  name: string
+  url: string
+}
+
 interface Message {
   id: string
   channel_id: string
   sender_name: string
   sender_role: string
   message_text: string
+  attachments?: ChatAttachment[]
   created_at: string
 }
 
 
-const tickets = ref<Ticket[]>([])
-const kpiTickets = ref<Ticket[]>([])
-const assignees = ref<Assignee[]>([])
-const commentsMap = ref<Record<string, TicketComment[]>>({})
+const { tickets, kpiTickets, assignees, commentsMap } = storeToRefs(ticketsStore)
+const { channels, messagesMap, selectedChannel, currentMessages, typingUsers } = storeToRefs(chatStore)
 
-const channels = ref<Channel[]>([
-  { id: '91000000-0000-0000-0000-000000000001', name: '#downtown-flagship-staff', channel_type: 'branch', unread_count: 0 },
-  { id: '91000000-0000-0000-0000-000000000002', name: '#accounting-and-finance', channel_type: 'department', unread_count: 1 },
-  { id: '91000000-0000-0000-0000-000000000003', name: 'Thread: Stock Transfer TR-0014', channel_type: 'transaction', unread_count: 0 },
-])
-
-const messagesMap = ref<Record<string, Message[]>>({
-  '91000000-0000-0000-0000-000000000001': [
-    {
-      id: 'm1',
-      channel_id: '91000000-0000-0000-0000-000000000001',
-      sender_name: 'Marcus Vance',
-      sender_role: 'Store Manager',
-      message_text: 'Good morning team! Remember we have a fresh delivery of artisan coffee arriving at 2 PM.',
-      created_at: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'm2',
-      channel_id: '91000000-0000-0000-0000-000000000001',
-      sender_name: 'Sarah Jenkins',
-      sender_role: 'Cashier',
-      message_text: 'Got it! Register 01 float has been counted and locked in.',
-      created_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-    },
-  ],
-})
-
-const selectedChannel = ref<Channel | null>(channels.value[0])
 const activeTicket = ref<Ticket | null>(null)
 
 const activeComments = computed(() => {
   if (!activeTicket.value) return []
   return commentsMap.value[activeTicket.value.id] || []
-})
-
-const currentMessages = computed(() => {
-  if (!selectedChannel.value) return []
-  return messagesMap.value[selectedChannel.value.id] || []
 })
 
 const openTicketCount = computed(() => {
@@ -617,52 +693,62 @@ const postTicketComment = async (payload: { text: string; internal: boolean }) =
   }
 }
 
-const fetchChannels = async () => {
-  isLoadingChannels.value = true
-  try {
-    const res = await api.get<Channel[]>('/support/channels')
-    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-      channels.value = res.data
-      if (!selectedChannel.value || !channels.value.find(c => c.id === selectedChannel.value?.id)) {
-        selectedChannel.value = channels.value[0]
-      }
-    }
-  } catch (err) {
-    console.error('Failed to fetch channels', err)
-  } finally {
-    isLoadingChannels.value = false
-  }
+const fetchChannels = () => chatStore.fetchChannels()
+const fetchChannelMessages = (channelId: string) => chatStore.fetchMessages(channelId)
+const selectChannel = (c: Channel) => chatStore.selectChannel(c)
+
+let typingTimer: ReturnType<typeof setTimeout> | undefined
+const onChatInput = () => {
+  if (!selectedChannel.value) return
+  chatStore.sendTyping(selectedChannel.value.id, true)
+  clearTimeout(typingTimer)
+  typingTimer = setTimeout(() => {
+    if (selectedChannel.value) chatStore.sendTyping(selectedChannel.value.id, false)
+  }, 1500)
 }
 
-const fetchChannelMessages = async (channelId: string) => {
-  isLoadingMessages.value = true
-  try {
-    const res = await api.get<Message[]>(`/support/channels/${channelId}/messages`)
-    if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-      messagesMap.value[channelId] = res.data
-    }
-  } catch (err) {
-    console.error('Failed to fetch channel messages', err)
-  } finally {
-    isLoadingMessages.value = false
-  }
+const openCreateChannel = () => {
+  channelError.value = ''
+  channelForm.channel_type = 'department'
+  channelForm.name = ''
+  channelForm.target_user_id = assignees.value[0]?.id || ''
+  showChannelDrawer.value = true
 }
 
-const selectChannel = (c: Channel) => {
-  selectedChannel.value = c
-  c.unread_count = 0
-  fetchChannelMessages(c.id)
+const submitCreateChannel = async () => {
+  channelError.value = ''
+  isCreatingChannel.value = true
+  try {
+    const payload = channelForm.channel_type === 'direct'
+      ? { channel_type: 'direct', target_user_id: channelForm.target_user_id }
+      : { channel_type: channelForm.channel_type, name: channelForm.name }
+    const res = await api.post<Channel>('/support/channels', payload)
+    if (!res.success || !res.data) {
+      channelError.value = res.error?.message || 'Failed to create channel'
+      return
+    }
+    showChannelDrawer.value = false
+    await fetchChannels()
+    const created = channels.value.find(c => c.id === res.data!.id) || res.data
+    await selectChannel(created)
+  } finally {
+    isCreatingChannel.value = false
+  }
 }
 
 const sendChatMessage = async () => {
-  if (!chatInput.value.trim() || !selectedChannel.value) return
+  if ((!chatInput.value.trim() && !chatAttachUrl.value.trim()) || !selectedChannel.value) return
   isSendingMessage.value = true
   const text = chatInput.value.trim()
   try {
+    const attachments = chatAttachUrl.value.trim()
+      ? [{ name: chatAttachName.value.trim() || 'Attachment', url: chatAttachUrl.value.trim() }]
+      : []
     const payload = {
       message_text: text,
       sender_name: 'Store Staff',
-      sender_role: 'Cashier / Staff',
+      sender_role: 'Staff',
+      attachments,
     }
     const res = await api.post<Message>(`/support/channels/${selectedChannel.value.id}/messages`, payload)
     if (res.success && res.data) {
@@ -671,20 +757,9 @@ const sendChatMessage = async () => {
       }
       messagesMap.value[selectedChannel.value.id].push(res.data)
       chatInput.value = ''
-    } else {
-      const msg: Message = {
-        id: Math.random().toString(),
-        channel_id: selectedChannel.value.id,
-        sender_name: 'Store Staff',
-        sender_role: 'Cashier / Staff',
-        message_text: text,
-        created_at: new Date().toISOString(),
-      }
-      if (!messagesMap.value[selectedChannel.value.id]) {
-        messagesMap.value[selectedChannel.value.id] = []
-      }
-      messagesMap.value[selectedChannel.value.id].push(msg)
-      chatInput.value = ''
+      chatAttachName.value = ''
+      chatAttachUrl.value = ''
+      showAttachInput.value = false
     }
   } catch (err) {
     console.error('Failed to send chat message', err)
@@ -705,6 +780,9 @@ const formatTime = (iso: string) => {
 onMounted(() => {
   fetchTickets()
   fetchAssignees()
+  if (authStore.accessToken) {
+    chatStore.connectWS(authStore.accessToken)
+  }
   fetchChannels().then(() => {
     if (selectedChannel.value) {
       fetchChannelMessages(selectedChannel.value.id)

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/response"
@@ -227,7 +228,7 @@ func stockToRestore(ctx context.Context, tx pgx.Tx, orgID, orderID uuid.UUID, l 
 }
 
 // restock puts goods back into the warehouse and writes the ledger entry.
-func restock(ctx context.Context, tx pgx.Tx, orgID, warehouseID, returnID uuid.UUID, s lineStock) error {
+func restock(ctx context.Context, tx pgx.Tx, orgID, warehouseID, orderID, returnID uuid.UUID, s lineStock) error {
 	var balance decimal.Decimal
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
@@ -242,6 +243,9 @@ func restock(ctx context.Context, tx pgx.Tx, orgID, warehouseID, returnID uuid.U
 		VALUES ($1, $2, $3, $4, $5, $6, 'pos_return', $7)`,
 		orgID, warehouseID, s.VariantID, s.Quantity, balance, s.UnitCost, returnID); err != nil {
 		return fmt.Errorf("writing return stock ledger: %w", err)
+	}
+	if err := inventory.RestoreBatchesTx(ctx, tx, orgID, warehouseID, s.VariantID, s.Quantity, orderID); err != nil {
+		return err
 	}
 	return nil
 }
@@ -383,7 +387,7 @@ func (h *Handler) createReturnTx(ctx context.Context, tx pgx.Tx, id authctx.Iden
 	}
 	// Same lock order as checkout, so the two cannot deadlock.
 	for _, s := range sortedStock(restore) {
-		if err := restock(ctx, tx, orgID, session.WarehouseID, returnID, s); err != nil {
+		if err := restock(ctx, tx, orgID, session.WarehouseID, orderID, returnID, s); err != nil {
 			return nil, false, err
 		}
 	}

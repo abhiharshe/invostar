@@ -23,6 +23,7 @@ func TestRoutePermissions(t *testing.T) {
 			"POST /fixed-assets":                 any(rbac.AccountingAssetManage),
 			"GET /fixed-assets":                  any(rbac.AccountingAssetView),
 			"POST /fixed-assets/{id}/depreciate": any(rbac.AccountingAssetManage),
+			"POST /fixed-assets/{id}/dispose":    any(rbac.AccountingAssetManage),
 		},
 	}.Check(t, NewHandler(nil).Routes())
 }

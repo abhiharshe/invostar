@@ -36,6 +36,11 @@ export default defineNuxtConfig({
     ],
   },
 
+  // Needed by server/api/v1/support/ws.ts.
+  nitro: {
+    experimental: { websocket: true },
+  },
+
   runtimeConfig: {
     apiProxyTarget: process.env.NUXT_API_PROXY_TARGET || 'http://localhost:8080',
     public: {

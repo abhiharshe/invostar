@@ -89,6 +89,8 @@ type Invoice struct {
 	TotalAmount      decimal.Decimal  `json:"total_amount"`
 	PaidAmount       decimal.Decimal  `json:"paid_amount"`
 	BalanceDue       decimal.Decimal  `json:"balance_due"`
+	CurrencyCode     string           `json:"currency_code"`
+	ExchangeRate     decimal.Decimal  `json:"exchange_rate"`
 	Status           string           `json:"status"` // issued, partially_paid, paid, overdue, cancelled
 	Notes            string           `json:"notes,omitempty"`
 	Items            []InvoiceItem    `json:"items"`
@@ -123,11 +125,13 @@ type InvoicePayment struct {
 	InvoiceID      uuid.UUID       `json:"invoice_id"`
 	PaymentNumber  string          `json:"payment_number"`
 	PaymentDate    time.Time       `json:"payment_date"`
-	Amount         decimal.Decimal `json:"amount"`
-	PaymentMethod  string          `json:"payment_method"` // bank_transfer, cheque, card, cash
-	ReferenceCode  string          `json:"reference_code,omitempty"`
-	Notes          string          `json:"notes,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
+	Amount                 decimal.Decimal  `json:"amount"`
+	PaymentMethod          string           `json:"payment_method"` // bank_transfer, cheque, card, cash, store_credit
+	ReferenceCode          string           `json:"reference_code,omitempty"`
+	Notes                  string           `json:"notes,omitempty"`
+	SettlementExchangeRate *decimal.Decimal `json:"settlement_exchange_rate,omitempty"`
+	RealizedFXGainLoss     decimal.Decimal  `json:"realized_fx_gain_loss"`
+	CreatedAt              time.Time        `json:"created_at"`
 }
 
 // CreditNote represents a credit note issued for returns or pricing adjustments.
@@ -174,6 +178,8 @@ type CreateInvoiceRequest struct {
 	CustomerName     string                  `json:"customer_name"`
 	CustomerTaxID    string                  `json:"customer_tax_id,omitempty"`
 	PaymentTermsDays int                     `json:"payment_terms_days"`
+	CurrencyCode     string                  `json:"currency_code,omitempty"`
+	ExchangeRate     decimal.Decimal         `json:"exchange_rate,omitempty"`
 	Notes            string                  `json:"notes,omitempty"`
 	Items            []CreateInvoiceLineItem `json:"items"`
 }
@@ -197,6 +203,7 @@ type RecordPaymentRequest struct {
 	PaymentMethod string          `json:"payment_method"`
 	ReferenceCode string          `json:"reference_code,omitempty"`
 	Notes         string          `json:"notes,omitempty"`
+	ExchangeRate  decimal.Decimal `json:"exchange_rate,omitempty"`
 }
 
 // CreateCreditNoteRequest is the payload to issue a credit note.
@@ -369,6 +376,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/invoices/{id}/credit-notes", h.CreateCreditNote)
 	r.With(need(rbac.InvoicingPaymentRecord)).Post("/payments/allocate", h.AllocatePayment)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/invoices/{id}/pdf-data", h.GetInvoicePdfData)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/invoices/{id}/email", h.EmailInvoice)
 
 	r.With(need(rbac.InvoicingQuoteView)).Get("/quotations", h.ListQuotations)
 	r.With(need(rbac.InvoicingQuoteCreate)).Post("/quotations", h.CreateQuotation)
@@ -377,6 +385,13 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/credit-notes", h.ListCreditNotes)
 	r.With(need(rbac.InvoicingInvoiceView)).Get("/credit-notes/{id}", h.GetCreditNote)
 	r.With(need(rbac.InvoicingCreditNoteCreate)).Post("/credit-notes", h.CreateCreditNote)
+
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/challans", h.ListChallans)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/challans", h.CreateChallan)
+	r.With(need(rbac.InvoicingInvoiceView)).Get("/challans/{id}", h.GetChallan)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/challans/{id}/dispatch", h.DispatchChallan)
+	r.With(need(rbac.InvoicingInvoiceCreate)).Post("/challans/{id}/deliver", h.DeliverChallan)
+	r.With(need(rbac.InvoicingInvoiceCancel)).Post("/challans/{id}/cancel", h.CancelChallan)
 
 	return r
 }
@@ -394,7 +409,8 @@ func (h *Handler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 			       i.invoice_number, i.customer_id, COALESCE(c.name, 'Customer') as customer_name,
 			       COALESCE(c.tax_id, '') as customer_tax_id, i.payment_terms_days, i.due_date,
 			       i.subtotal_amount, i.discount_amount, i.tax_amount, i.total_amount,
-			       i.paid_amount, i.balance_due, i.status, COALESCE(i.notes, '') as notes, i.created_at
+			       i.paid_amount, i.balance_due, i.currency_code, i.exchange_rate,
+			       i.status, COALESCE(i.notes, '') as notes, i.created_at
 			FROM invoices i
 			LEFT JOIN customers c ON c.id = i.customer_id
 			WHERE i.organization_id = $1
@@ -440,7 +456,7 @@ func (h *Handler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 				&inv.InvoiceNumber, &inv.CustomerID, &inv.CustomerName, &inv.CustomerTaxID,
 				&inv.PaymentTermsDays, &dueDate, &inv.SubtotalAmount, &inv.DiscountAmount,
 				&inv.TaxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.BalanceDue,
-				&inv.Status, &inv.Notes, &inv.CreatedAt,
+				&inv.CurrencyCode, &inv.ExchangeRate, &inv.Status, &inv.Notes, &inv.CreatedAt,
 			)
 			if err != nil {
 				response.Error(w, http.StatusInternalServerError, "SCAN_ERROR", "Failed to scan invoice")
@@ -539,19 +555,28 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		invoiceNumber := fmt.Sprintf("INV-%s-%04d-%s", time.Now().Format("20060102"), seq, strings.ToUpper(uuid.New().String()[:4]))
 
+		currencyCode, exchangeRate, err := resolveCurrencyAndRate(ctx, tx, orgID, req.CurrencyCode, req.ExchangeRate)
+		if err != nil {
+			writeLookupError(w, err, "resolving invoice currency", "organization_id", orgID)
+			return
+		}
+
 		_, err = tx.Exec(ctx, `
 			INSERT INTO invoices (
 				id, organization_id, branch_id, warehouse_id, invoice_number, customer_id,
 				payment_terms_days, due_date, subtotal_amount, discount_amount, tax_amount,
-				total_amount, paid_amount, balance_due, status, notes, created_at
+				total_amount, paid_amount, balance_due, currency_code, exchange_rate,
+				status, notes, created_at
 			) VALUES (
 				$1, $2, $3, $4, $5, $6,
 				$7, $8, $9, $10, $11,
-				$12, $13, $14, $15, $16, NOW()
+				$12, $13, $14, $15, $16,
+				$17, $18, NOW()
 			)
 		`, invoiceID, orgID, req.BranchID, req.WarehouseID, invoiceNumber, req.CustomerID,
 		   req.PaymentTermsDays, dueDate, subtotal, discountTotal, taxTotal,
-		   totalAmount, decimal.Zero, totalAmount, "issued", req.Notes)
+		   totalAmount, decimal.Zero, totalAmount, currencyCode, exchangeRate,
+		   "issued", req.Notes)
 		if err != nil {
 			slog.Error("inserting invoice", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to save the invoice")
@@ -570,9 +595,11 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 		if req.BranchID != uuid.Nil {
 			jBranch = &req.BranchID
 		}
+		baseTotal := totalAmount.Mul(exchangeRate).Round(2)
+		baseTax := taxTotal.Mul(exchangeRate).Round(2)
 		if _, err := ledger.PostSaleTx(ctx, tx, orgID, "invoice", invoiceID,
 			fmt.Sprintf("Commercial Tax Invoice #%s", invoiceNumber), jBranch,
-			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmount, taxTotal); err != nil {
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, baseTotal, baseTax); err != nil {
 			slog.Error("posting invoice journal entry", "error", err, "invoice_id", invoiceID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the invoice was not saved")
 			return
@@ -613,6 +640,8 @@ func (h *Handler) CreateInvoice(w http.ResponseWriter, r *http.Request) {
 			TotalAmount:      totalAmount,
 			PaidAmount:       decimal.Zero,
 			BalanceDue:       totalAmount,
+			CurrencyCode:     currencyCode,
+			ExchangeRate:     exchangeRate,
 			Status:           "issued",
 			Notes:            req.Notes,
 			Items:            items,
@@ -676,7 +705,8 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 			       i.invoice_number, i.customer_id, COALESCE(c.name, 'Customer') as customer_name,
 			       COALESCE(c.tax_id, '') as customer_tax_id, i.payment_terms_days, i.due_date,
 			       i.subtotal_amount, i.discount_amount, i.tax_amount, i.total_amount,
-			       i.paid_amount, i.balance_due, i.status, COALESCE(i.notes, '') as notes, i.created_at
+			       i.paid_amount, i.balance_due, i.currency_code, i.exchange_rate,
+			       i.status, COALESCE(i.notes, '') as notes, i.created_at
 			FROM invoices i
 			LEFT JOIN customers c ON c.id = i.customer_id
 			WHERE i.id = $1 AND i.organization_id = $2
@@ -685,7 +715,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 			&inv.InvoiceNumber, &inv.CustomerID, &inv.CustomerName, &inv.CustomerTaxID,
 			&inv.PaymentTermsDays, &dueDate, &inv.SubtotalAmount, &inv.DiscountAmount,
 			&inv.TaxAmount, &inv.TotalAmount, &inv.PaidAmount, &inv.BalanceDue,
-			&inv.Status, &inv.Notes, &inv.CreatedAt,
+			&inv.CurrencyCode, &inv.ExchangeRate, &inv.Status, &inv.Notes, &inv.CreatedAt,
 		)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
@@ -730,7 +760,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 		payRows, err := h.db.Query(ctx, `
 			SELECT id, organization_id, invoice_id, payment_number, payment_date,
 			       amount, payment_method, COALESCE(reference_code, '') as reference_code,
-			       COALESCE(notes, '') as notes, created_at
+			       COALESCE(notes, '') as notes, settlement_exchange_rate, realized_fx_gain_loss, created_at
 			FROM invoice_payments
 			WHERE invoice_id = $1 AND organization_id = $2
 			ORDER BY payment_date DESC, created_at DESC
@@ -744,7 +774,7 @@ func (h *Handler) GetInvoice(w http.ResponseWriter, r *http.Request) {
 				if err := payRows.Scan(
 					&pay.ID, &pay.OrganizationID, &pay.InvoiceID, &pay.PaymentNumber,
 					&payDate, &pay.Amount, &pay.PaymentMethod, &pay.ReferenceCode,
-					&pay.Notes, &pay.CreatedAt,
+					&pay.Notes, &pay.SettlementExchangeRate, &pay.RealizedFXGainLoss, &pay.CreatedAt,
 				); err == nil {
 					pay.PaymentDate = payDate
 					inv.Payments = append(inv.Payments, pay)
@@ -927,12 +957,13 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			branchID    uuid.UUID
 			warehouseID uuid.UUID
 		)
+		var docRate decimal.Decimal
 		err = tx.QueryRow(ctx, `
-			SELECT total_amount, balance_due, customer_id, status, branch_id, warehouse_id
+			SELECT total_amount, balance_due, customer_id, status, branch_id, warehouse_id, exchange_rate
 			FROM invoices
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status, &branchID, &warehouseID)
+		`, invID, orgID).Scan(&totalAmount, &balanceDue, &customerID, &status, &branchID, &warehouseID, &docRate)
 		if errors.Is(err, pgx.ErrNoRows) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Invoice not found")
 			return
@@ -1057,8 +1088,10 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// Invoice amounts are in its own currency; the ledger and store credit are in base.
+		inBase := func(d decimal.Decimal) decimal.Decimal { return d.Mul(docRate).Round(2) }
 		if storeCredit.GreaterThan(decimal.Zero) {
-			if _, err := tx.Exec(ctx, `UPDATE customers SET store_credit_balance = store_credit_balance + $1, updated_at = NOW() WHERE id = $2 AND organization_id = $3`, storeCredit, customerID, orgID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE customers SET store_credit_balance = store_credit_balance + $1, updated_at = NOW() WHERE id = $2 AND organization_id = $3`, inBase(storeCredit), customerID, orgID); err != nil {
 				slog.Error("adding store credit", "error", err, "invoice_id", invID, "organization_id", orgID)
 				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to record the customer's store credit")
 				return
@@ -1108,7 +1141,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if item.InventoryAction == "restock" {
-				itemCost, err := restockCreditNoteItemTx(ctx, tx, orgID, warehouseID, creditNoteID, item)
+				itemCost, err := restockCreditNoteItemTx(ctx, tx, orgID, warehouseID, invID, creditNoteID, item)
 				if err != nil {
 					slog.Error("restocking credit note item", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
 					response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to restock returned credit note items")
@@ -1123,7 +1156,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 		// Amount-only notes carry no tax split, so they reverse revenue in full.
 		if _, err := ledger.PostSaleReturnTx(ctx, tx, orgID, "credit_note", creditNoteID,
 			fmt.Sprintf("Credit Note #%s", cnNumber), &branchID,
-			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalCredit, creditTax); err != nil {
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, inBase(totalCredit), inBase(creditTax)); err != nil {
 			slog.Error("posting credit note journal entry", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note to the ledger; the credit note was not saved")
 			return
@@ -1144,7 +1177,7 @@ func (h *Handler) CreateCreditNote(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := ledger.PostSettlementTx(ctx, tx, orgID, "credit_note_refund", creditNoteID,
 				fmt.Sprintf("Refund for Credit Note #%s", cnNumber), &branchID,
-				accounting.AcctReceivable, payAcct, refundAmount); err != nil {
+				accounting.AcctReceivable, payAcct, inBase(refundAmount)); err != nil {
 				slog.Error("posting credit note refund journal", "error", err, "credit_note_id", creditNoteID, "organization_id", orgID)
 				response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the credit note refund to the ledger; the credit note was not saved")
 				return
@@ -1474,14 +1507,16 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			taxAmt         decimal.Decimal
 			totalAmt       decimal.Decimal
 			status         string
+			currencyCode   string
+			rate           decimal.Decimal
 		)
 		err = tx.QueryRow(ctx, `
 			SELECT branch_id, customer_id, quotation_number, subtotal_amount,
-			       discount_amount, tax_amount, total_amount, status
+			       discount_amount, tax_amount, total_amount, status, currency_code, exchange_rate
 			FROM quotations
 			WHERE id = $1 AND organization_id = $2
 			FOR UPDATE
-		`, qID, orgID).Scan(&branchID, &customerID, &quotationNum, &subtotal, &discount, &taxAmt, &totalAmt, &status)
+		`, qID, orgID).Scan(&branchID, &customerID, &quotationNum, &subtotal, &discount, &taxAmt, &totalAmt, &status, &currencyCode, &rate)
 		if errors.Is(err, pgx.ErrNoRows) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Quotation not found")
 			return
@@ -1497,6 +1532,11 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 		}
 		if status == "rejected" || status == "expired" {
 			response.Error(w, http.StatusConflict, "QUOTATION_CLOSED", "A "+status+" quotation cannot be converted; reopen it first")
+			return
+		}
+
+		if err := requireUninvoiced(ctx, tx, orgID, qID); err != nil {
+			writeLookupError(w, err, "converting quotation", "quotation_id", qID, "organization_id", orgID)
 			return
 		}
 
@@ -1531,14 +1571,16 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			INSERT INTO invoices (
 				id, organization_id, branch_id, warehouse_id, invoice_number, customer_id,
 				payment_terms_days, due_date, subtotal_amount, discount_amount, tax_amount,
-				total_amount, paid_amount, balance_due, status, notes, created_at
+				total_amount, paid_amount, balance_due, status, notes, currency_code, exchange_rate,
+				quotation_id, created_at
 			) VALUES (
 				$1, $2, $3, $4, $5, $6,
 				30, $7, $8, $9, $10,
-				$11, 0.00, $11, 'issued', $12, NOW()
+				$11, 0.00, $11, 'issued', $12, $13, $14,
+				$15, NOW()
 			)
 		`, invID, orgID, branchID, warehouseID, invoiceNumber, customerID,
-		   dueDate, subtotal, discount, taxAmt, totalAmt, notes)
+		   dueDate, subtotal, discount, taxAmt, totalAmt, notes, currencyCode, rate, qID)
 		if err != nil {
 			slog.Error("creating invoice from quotation", "error", err, "quotation_id", qID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create the invoice from the quotation")
@@ -1567,7 +1609,7 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 		jBranch := branchID
 		if _, err := ledger.PostSaleTx(ctx, tx, orgID, "invoice", invID,
 			fmt.Sprintf("Commercial Tax Invoice #%s", invoiceNumber), &jBranch,
-			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmt, taxAmt); err != nil {
+			accounting.AcctReceivable, accounting.AcctB2BRevenue, totalAmt.Mul(rate).Round(2), taxAmt.Mul(rate).Round(2)); err != nil {
 			slog.Error("posting converted invoice journal entry", "error", err, "invoice_id", invID, "organization_id", orgID)
 			response.Error(w, http.StatusInternalServerError, "JOURNAL_POST_FAILED", "Failed to post the invoice to the ledger; the quotation was not converted")
 			return
@@ -1601,6 +1643,8 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			OrganizationID:   orgID,
 			BranchID:         branchID,
 			WarehouseID:      warehouseID,
+			CurrencyCode:     currencyCode,
+			ExchangeRate:     rate,
 			InvoiceNumber:    invoiceNumber,
 			CustomerID:       customerID,
 			CustomerName:     custName,
@@ -1684,7 +1728,7 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 }
 
 // restockCreditNoteItemTx puts a returned line back on the shelf and returns its cost.
-func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, creditNoteID uuid.UUID, item CreditNoteItem) (decimal.Decimal, error) {
+func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID, invoiceID, creditNoteID uuid.UUID, item CreditNoteItem) (decimal.Decimal, error) {
 	convFactor := decimal.NewFromInt(1)
 	if item.InvoiceItemID != nil {
 		if err := tx.QueryRow(ctx, `
@@ -1700,7 +1744,7 @@ func restockCreditNoteItemTx(ctx context.Context, tx pgx.Tx, orgID, warehouseID,
 	}
 	cost := decimal.Zero
 	for _, m := range sortedMoves(moves) {
-		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, "credit_note", creditNoteID); err != nil {
+		if _, err := moveStock(ctx, tx, orgID, warehouseID, m, m.qty, "credit_note", creditNoteID, invoiceID); err != nil {
 			return decimal.Zero, err
 		}
 		cost = cost.Add(m.qty.Mul(m.unitCost))

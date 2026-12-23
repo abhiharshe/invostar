@@ -36,7 +36,7 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusNotImplemented, "NOT_AVAILABLE", "Order history needs a database")
 		return
 	}
-	_, orgID, ok := identityOrFail(w, r)
+	id, orgID, ok := identityOrFail(w, r)
 	if !ok {
 		return
 	}
@@ -50,10 +50,23 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 
 	where := "o.organization_id = $1"
 	args := []any{orgID}
+	argIdx := 2
+	if id.BranchID != nil && *id.BranchID != uuid.Nil {
+		where += fmt.Sprintf(" AND o.branch_id = $%d", argIdx)
+		args = append(args, *id.BranchID)
+		argIdx++
+	} else if br := strings.TrimSpace(r.URL.Query().Get("branch_id")); br != "" {
+		if parsed, err := uuid.Parse(br); err == nil && parsed != uuid.Nil {
+			where += fmt.Sprintf(" AND o.branch_id = $%d", argIdx)
+			args = append(args, parsed)
+			argIdx++
+		}
+	}
 	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)
+		where += fmt.Sprintf(" AND (o.order_number ILIKE $%d OR c.name ILIKE $%d)", argIdx, argIdx)
 		args = append(args, "%"+escaped+"%")
-		where += " AND (o.order_number ILIKE $2 OR c.name ILIKE $2)"
+		argIdx++
 	}
 	from := "FROM pos_orders o LEFT JOIN customers c ON c.id = o.customer_id AND c.organization_id = o.organization_id WHERE " + where
 

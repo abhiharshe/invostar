@@ -342,6 +342,8 @@ func (h *Handler) mutateTicketDB(w http.ResponseWriter, r *http.Request, what st
 }
 
 func (h *Handler) updateStatusDB(w http.ResponseWriter, r *http.Request, req UpdateTicketStatusRequest) {
+	var ticketID, orgID uuid.UUID
+	var ticketNum string
 	h.mutateTicketDB(w, r, "support: update status", func(ctx context.Context, tx pgx.Tx, cur *SupportTicket) error {
 		if err := h.service.ValidateStatusTransition(cur.Status, req.Status); err != nil {
 			return &ticketError{http.StatusBadRequest, "INVALID_TRANSITION", err.Error()}
@@ -350,8 +352,23 @@ func (h *Handler) updateStatusDB(w http.ResponseWriter, r *http.Request, req Upd
 			UPDATE support_tickets SET status = $3::varchar, updated_at = NOW(),
 				resolved_at = CASE WHEN $3::varchar IN ('resolved','closed') THEN COALESCE(resolved_at, NOW()) ELSE NULL END
 			WHERE id = $1 AND organization_id = $2`, cur.ID, cur.OrganizationID, string(req.Status))
+		if err == nil {
+			ticketID, orgID, ticketNum = cur.ID, cur.OrganizationID, cur.TicketNumber
+		}
 		return err
 	})
+	if ticketID != uuid.Nil {
+		h.hub.Broadcast(r.Context(), WSEvent{
+			Type:           "ticket:status:changed",
+			OrganizationID: orgID,
+			TicketID:       &ticketID,
+			Payload: map[string]any{
+				"id":            ticketID,
+				"ticket_number": ticketNum,
+				"status":        req.Status,
+			},
+		})
+	}
 }
 
 func (h *Handler) assignDB(w http.ResponseWriter, r *http.Request, req AssignTicketRequest) {

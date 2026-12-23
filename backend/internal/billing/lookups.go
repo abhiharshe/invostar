@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 )
 
 // rowQuerier is satisfied by *pgxpool.Pool and pgx.Tx.
@@ -117,4 +119,22 @@ func resolveLineRefs(ctx context.Context, q rowQuerier, orgID, variantID, uomID 
 		return uuid.Nil, err
 	}
 	return found, nil
+}
+
+// resolveCurrencyAndRate normalizes a 3-letter currency code (falling back to the organization's
+// base currency_code or 'USD') and validates a positive exchange rate (defaulting to 1.000000).
+func resolveCurrencyAndRate(ctx context.Context, q rowQuerier, orgID uuid.UUID, code string, rate decimal.Decimal) (string, decimal.Decimal, error) {
+	c := strings.ToUpper(strings.TrimSpace(code))
+	if c == "" {
+		if err := q.QueryRow(ctx, `SELECT COALESCE(NULLIF(currency_code, ''), 'USD') FROM organizations WHERE id = $1`, orgID).Scan(&c); err != nil {
+			c = "USD"
+		}
+	}
+	if len(c) != 3 {
+		return "", decimal.Zero, &refError{Status: http.StatusBadRequest, Code: "INVALID_CURRENCY", Message: "currency_code must be a 3-letter ISO code"}
+	}
+	if rate.LessThanOrEqual(decimal.Zero) {
+		rate = decimal.NewFromInt(1)
+	}
+	return c, rate.Round(6), nil
 }

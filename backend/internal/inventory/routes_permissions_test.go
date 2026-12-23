@@ -13,6 +13,7 @@ func TestRoutePermissions(t *testing.T) {
 	rbactest.Routes{
 		Gated: map[string][]string{
 			"GET /stock-matrix": any(rbac.InventoryStockView),
+			"GET /batches":      any(rbac.InventoryStockView),
 			"GET /ledger":       any(rbac.InventoryLedgerView),
 			"GET /transfers": any(rbac.InventoryStockView, rbac.InventoryTransferCreate,
 				rbac.InventoryTransferApprove, rbac.InventoryTransferReceive),

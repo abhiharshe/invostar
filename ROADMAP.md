@@ -1,7 +1,7 @@
 # 🌟 Invostar — Project Scope, Features & Roadmap
 
 > **Application:** Invostar  
-> **Tagline:** Microservices-Based ERP, High-Speed Web POS, Multi-Location Inventory, Dynamic RBAC, Multi-UOM, Promotions, WhatsApp Messaging & Double-Entry Accounting.  
+> **Tagline:** Microservices-Based ERP, High-Speed Web POS, Multi-Location Inventory, Dynamic RBAC, Multi-UOM, Promotions, Team Collaboration & Double-Entry Accounting.  
 > **Brand Colors:** Primary `#766a7a` (Slate Mauve), Background `#ffffff` (Light) / `bg-neutral-900` (Dark), Text `text-neutral-*`.  
 > **Tech Stack:** Go (Golang) Microservices • Nuxt.js 3 + Tailwind CSS v4+ Frontend • Remix-Icons • PostgreSQL • Redis • Docker.
 
@@ -12,7 +12,7 @@
 **Invostar** is a modern, scalable, microservices-powered commercial ERP and Point of Sale (POS) platform designed for retail chains, wholesale distributors, and multi-location commercial enterprises.
 
 It unifies **two distinct sales channels** under one roof:
-1. **Direct B2C POS Counter:** Lightning-fast walk-in checkout with zero customer restrictions (guest-first), barcode scanner wedge integration, multi-UOM pack sales, real-time BXGY promotions, thermal receipts, and automated WhatsApp e-receipts.
+1. **Direct B2C POS Counter:** Lightning-fast walk-in checkout with zero customer restrictions (guest-first), barcode scanner wedge integration, multi-UOM pack sales, real-time BXGY promotions, and thermal receipts.
 2. **B2B Commercial Invoicing:** Comprehensive business sales cycle (`Quotation / Estimate` $\rightarrow$ `Proforma Invoice` $\rightarrow$ `Tax Invoice`) with customer credit accounts (Net 30/60), delivery challans, and accounts receivable tracking.
 
 ---
@@ -21,11 +21,10 @@ It unifies **two distinct sales channels** under one roof:
 
 - **Microservices-Based Scalability:** Decoupled Go microservices communicating via high-performance gRPC and asynchronous event messaging for horizontal scale.
 - **Dual Sales Workflows (B2C POS vs B2B Invoicing):** Tailored experiences for fast walk-in retail transactions versus formal B2B sales cycles.
-- **Frictionless Guest-First POS:** Completely unrestricted counter checkout—cashiers scan and tender payments without requiring customer details, while allowing optional 1-click customer attachment for WhatsApp receipts.
+- **Frictionless Guest-First POS:** Completely unrestricted counter checkout—cashiers scan and tender payments without requiring customer details, while allowing optional 1-click customer attachment for loyalty or credit accounts.
 - **Multi-Tier UOM & Packaging Engine:** Seamless conversion between Base/Stocking units, Purchase packaging (e.g. Pallets/Cartons), and Sales packaging (e.g. Boxes/Pieces).
 - **Comprehensive Promotions & BXGY Engine:** Real-time discounts, coupon codes, combos, volume tiered pricing, and "Buy X Get Y" offers.
 - **Dynamic RBAC & Security:** Roles are dynamically created and managed at runtime with granular `<domain>:<resource>:<action>` permissions and branch-level scoping.
-- **Unified Customer Communication:** Native WhatsApp Cloud API integration for instant e-receipts, tax invoices, delivery updates, and two-way customer support.
 - **Embedded Team Collaboration:** Real-time internal chat for branch staff and transaction-linked discussions, paired with a complete support ticket desk.
 - **Strict Financial & Audit Rigor:** Every financial event posts to a balanced double-entry ledger ($\text{Debits} \equiv \text{Credits}$); all stock movements are tracked in an append-only ledger.
 - **Dynamic Tax Compliance:** Configurable calculation engine supporting Flat VAT, split GST (CGST/SGST/IGST), US/Canadian sales taxes, compound taxes, and tax-inclusive/exclusive pricing.
@@ -61,7 +60,7 @@ It unifies **two distinct sales channels** under one roof:
 ### 3.4 B2C High-Speed Web POS Billing Counter
 - **Frictionless Guest Checkout:**
   - Completely unrestricted guest mode by default—cashiers can scan items and press Pay without filling out any customer fields.
-  - Optional customer lookup (`F7`) by phone or barcode for loyalty points and WhatsApp digital receipts.
+  - Optional customer lookup (`F7`) by phone or barcode for loyalty points and store credit.
 - **Cashier Ergonomics:**
   - Hardware barcode scanner wedge integration ($<40\text{ms}$ burst detection).
   - Keyboard shortcut navigation (`F1` Search, `F2` Quantity, `F4` Discount/Coupon, `F8` Hold, `F9` Pay, `Esc` Cancel).
@@ -108,21 +107,13 @@ It unifies **two distinct sales channels** under one roof:
 - Multi-scope assignments (branch-specific roles vs organization-wide roles).
 - Manager step-up authorization flow (PIN/Card swipe override for cashier discounts or voids).
 
-### 3.8 WhatsApp Cloud API Messaging & Notifications
-- Instant digital POS e-receipt sent to customer WhatsApp on checkout.
-- Automated B2B Tax Invoice dispatch with branded PDF and direct payment links.
-- Delivery challan dispatches with driver tracking alerts.
-- Two-way customer support: Inbound WhatsApp messages route directly into the Support Ticket desk.
-- Meta HSM pre-approved template manager with dynamic placeholders (`{{1}}`, `{{2}}`).
-- Automatic fallback to SMS or Email if customer lacks WhatsApp.
-
-### 3.9 Real-Time Team Chat & Support Ticket Desk
+### 3.8 Real-Time Team Chat & Support Ticket Desk
 - **Internal Team Messaging:**
   - Real-time communication via WebSockets across all branches.
   - Channel types: Store/Branch channels, Department channels, and Direct 1-on-1 messages.
   - **Contextual Transaction Threads:** Live chat discussions attached directly to a specific POS order, Stock Transfer, or Vendor Invoice.
 - **Enterprise Support Ticketing:**
-  - Handles internal escalations (POS register hardware issue, stock variance) and customer tickets (WhatsApp inbound, return requests).
+  - Handles internal escalations (POS register hardware issue, stock variance) and customer tickets (email, portal, return requests).
   - SLA tracking and priority levels (`Low`, `Medium`, `High`, `Urgent`).
   - Private internal team notes vs customer-visible public replies.
 
@@ -163,7 +154,7 @@ It unifies **two distinct sales channels** under one roof:
 - **Multi-Tier Rate Limiting:** Redis Token Bucket / Sliding Window algorithm with dedicated high-throughput burst allowances for POS cashiers ($300\text{ req/min}$) and strict thresholds on login/reset ($5\text{ req/min}$).
 - **Multi-Tier Caching & Stampede Prevention:** Process-local L1 Go memory cache ($<1\mu\text{s}$) + distributed L2 Redis cluster ($<1\text{ms}$), Singleflight stampede prevention, and real-time Pub/Sub cache invalidation.
 - **Strict Multi-Tenant Isolation & PCI-DSS Scope:** Compulsory query parameterization (`organization_id = $1`) with zero raw cardholder data storage (P2PE tokenized EMV terminals).
-- **Column-Level Encryption:** Sensitive credentials (WhatsApp tokens, payment secrets, bank accounts) encrypted at rest via AES-256-GCM.
+- **Column-Level Encryption:** Sensitive credentials (payment secrets, bank accounts) encrypted at rest via AES-256-GCM.
 - **Tamper-Evident Audit Logging:** Append-only audit logs for all security, cash drawer, and financial overrides.
 - **Disaster Recovery & Continuous Archiving:** Continuous 60-second WAL streaming (`pgBackRest`), nightly cold snapshots with client-side AES-256 encryption, Point-in-Time Recovery (PITR), and self-service tenant export/import tools.
 
@@ -172,7 +163,7 @@ It unifies **two distinct sales channels** under one roof:
 - **Form-Driven Runtime Configuration:** All operational rules (negative stock toggle, receipt auto-print, cash drawer pulses, quotation/invoice sequence patterns, tax rounding algorithms, system account mappings) managed dynamically through UI forms.
 - **4-Tier Inheritance Cascade:** Built-in System Defaults $\rightarrow$ Organization Policies $\rightarrow$ Branch Overrides $\rightarrow$ Register/Terminal Hardware Overrides.
 - **Zero-Restart Hot Updates:** Redis Pub/Sub invalidates local in-memory L1 caches in milliseconds, propagating setting changes live to cashier terminals and microservices without service restarts.
-- **AES-256-GCM Encrypted Credentials:** Third-party API keys (WhatsApp Cloud API, payment gateways, SMTP passwords) securely encrypted at rest.
+- **AES-256-GCM Encrypted Credentials:** Third-party API keys (payment gateways, SMTP passwords) securely encrypted at rest.
 
 ### 3.15 Reports, Business Intelligence & Analytics Engine
 - **Visual Dashboards & Metric Cards:** Interactive KPI cards with period-over-period delta indicators, micro-sparklines, and ApexCharts graphs.
@@ -213,8 +204,8 @@ It unifies **two distinct sales channels** under one roof:
 - Vendor purchase orders, Goods Received Notes (GRN), and landed cost allocations.
 - Dynamic Multi-Tax engine (VAT, split GST, compound taxes, inclusive/exclusive pricing).
 
-### Phase 5: WhatsApp Cloud API, Team Chat & Support Desk
-- Notification microservice: WhatsApp Cloud API outbound templates and inbound webhook processor.
+### Phase 5: Team Chat & Support Desk
+- Notification service: Transactional SMTP email outbox and delivery.
 - Collaboration microservice: WebSocket-powered internal team chat, branch channels, and transaction threads.
 - Support ticketing state machine with SLA tracking and customer/internal routing.
 

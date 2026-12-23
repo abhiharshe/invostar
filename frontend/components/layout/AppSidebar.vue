@@ -191,7 +191,16 @@ function handleClose() {
 
 const $route = useRoute()
 const { canAny } = usePermissions()
+const authStore = useAuthStore()
+const chatStore = useChatStore()
 const expandedGroups = ref<Record<string, boolean>>({})
+
+onMounted(() => {
+  if (authStore.accessToken && canAny(['chat:message:view', 'chat:message:send'])) {
+    chatStore.fetchChannels()
+    chatStore.connectWS(authStore.accessToken)
+  }
+})
 
 const navSections: NavSection[] = [
   {
@@ -266,12 +275,6 @@ const navSections: NavSection[] = [
     title: 'Collaboration & System',
     items: [
       {
-        label: 'WhatsApp & Messages',
-        to: '/whatsapp',
-        icon: 'ri-whatsapp-line',
-        permissionsAny: ['whatsapp:message:send', 'whatsapp:template:manage'],
-      },
-      {
         label: 'Team Chat & Tickets',
         to: '/support',
         icon: 'ri-question-answer-line',
@@ -304,7 +307,14 @@ const filteredNavSections = computed(() => {
   return navSections
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => canAny(item.permissionsAny)),
+      items: section.items
+        .filter((item) => canAny(item.permissionsAny))
+        .map((item) => {
+          if (item.to === '/support' && chatStore.totalUnreadCount > 0) {
+            return { ...item, badge: String(chatStore.totalUnreadCount) }
+          }
+          return item
+        }),
     }))
     .filter((section) => section.items.length > 0)
 })

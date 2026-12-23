@@ -29,13 +29,14 @@ type paymentResult struct {
 // transaction: locks the invoice, checks it can take the amount, writes the payment row, updates
 // the balance and posts Dr cash/bank, Cr receivables. Client-facing problems are refErrors.
 func recordInvoicePaymentTx(ctx context.Context, tx pgx.Tx, orgID, invID uuid.UUID, req RecordPaymentRequest) (*paymentResult, error) {
-	var total, paid, balance decimal.Decimal
+	var customerID uuid.UUID
+	var total, paid, balance, docRate decimal.Decimal
 	var status string
 	err := tx.QueryRow(ctx, `
-		SELECT total_amount, paid_amount, balance_due, status
+		SELECT customer_id, total_amount, paid_amount, balance_due, exchange_rate, status
 		FROM invoices WHERE id = $1 AND organization_id = $2
 		FOR UPDATE
-	`, invID, orgID).Scan(&total, &paid, &balance, &status)
+	`, invID, orgID).Scan(&customerID, &total, &paid, &balance, &docRate, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, &refError{Status: http.StatusNotFound, Code: "NOT_FOUND", Message: "Invoice not found"}
 	}
@@ -60,6 +61,13 @@ func recordInvoicePaymentTx(ctx context.Context, tx pgx.Tx, orgID, invID uuid.UU
 		newBalance = decimal.Zero
 	}
 
+	settleRate := req.ExchangeRate
+	// Store credit moves no money, so it settles at the invoice's own rate.
+	if settleRate.LessThanOrEqual(decimal.Zero) || req.PaymentMethod == "store_credit" {
+		settleRate = docRate
+	}
+	settleRate = settleRate.Round(6)
+
 	seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqInvoicePayment)
 	if err != nil {
 		return nil, fmt.Errorf("numbering payment: %w", err)
@@ -68,14 +76,64 @@ func recordInvoicePaymentTx(ctx context.Context, tx pgx.Tx, orgID, invID uuid.UU
 	payment := InvoicePayment{
 		ID: uuid.New(), OrganizationID: orgID, InvoiceID: invID, PaymentNumber: number,
 		PaymentDate: time.Now().UTC(), Amount: req.Amount, PaymentMethod: req.PaymentMethod,
-		ReferenceCode: req.ReferenceCode, Notes: req.Notes, CreatedAt: time.Now().UTC(),
+		ReferenceCode: req.ReferenceCode, Notes: req.Notes, SettlementExchangeRate: &settleRate, CreatedAt: time.Now().UTC(),
 	}
+
+	var fxGainLoss decimal.Decimal
+	if req.PaymentMethod != "store_credit" {
+		settleAcct := accounting.AcctCash
+		if req.PaymentMethod == "bank_transfer" || req.PaymentMethod == "cheque" {
+			settleAcct = accounting.AcctBank
+		}
+		fxGainLoss, err = ledger.PostFXSettlementTx(ctx, tx, orgID, "payment", payment.ID,
+			fmt.Sprintf("Customer Payment #%s for Invoice", number), nil,
+			settleAcct, accounting.AcctReceivable, req.Amount, docRate, settleRate, true)
+		if err != nil {
+			if errors.Is(err, accounting.ErrPeriodClosed) {
+				return nil, &refError{Status: http.StatusConflict, Code: "PERIOD_CLOSED", Message: "The accounting period for today is closed, so the payment cannot be recorded"}
+			}
+			slog.Error("posting payment journal entry", "error", err, "payment_id", payment.ID, "organization_id", orgID)
+			return nil, &refError{Status: http.StatusInternalServerError, Code: "JOURNAL_POST_FAILED", Message: "Failed to post the payment to the ledger; the payment was not saved"}
+		}
+	} else {
+		var creditBalance decimal.Decimal
+		err := tx.QueryRow(ctx, `
+			SELECT store_credit_balance
+			FROM customers
+			WHERE id = $1 AND organization_id = $2
+			FOR UPDATE
+		`, customerID, orgID).Scan(&creditBalance)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, &refError{Status: http.StatusNotFound, Code: "CUSTOMER_NOT_FOUND", Message: "Customer not found"}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("loading customer store credit: %w", err)
+		}
+		baseAmount := req.Amount.Mul(docRate).Round(2)
+		if creditBalance.LessThan(baseAmount) {
+			return nil, &refError{
+				Status:  http.StatusUnprocessableEntity,
+				Code:    "INSUFFICIENT_STORE_CREDIT",
+				Message: fmt.Sprintf("Available store credit (%s) is less than payment amount (%s)", creditBalance.StringFixed(2), baseAmount.StringFixed(2)),
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE customers
+			SET store_credit_balance = store_credit_balance - $1, updated_at = NOW()
+			WHERE id = $2 AND organization_id = $3
+		`, baseAmount, customerID, orgID); err != nil {
+			return nil, fmt.Errorf("deducting customer store credit: %w", err)
+		}
+	}
+	payment.RealizedFXGainLoss = fxGainLoss
+
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO invoice_payments (
 			id, organization_id, invoice_id, payment_number, payment_date,
-			amount, payment_method, reference_code, notes, created_at
-		) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, $6, $7, $8, NOW())
-	`, payment.ID, orgID, invID, number, req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes); err != nil {
+			amount, payment_method, reference_code, notes,
+			settlement_exchange_rate, realized_fx_gain_loss, created_at
+		) VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, $6, $7, $8, $9, $10, NOW())
+	`, payment.ID, orgID, invID, number, req.Amount, req.PaymentMethod, req.ReferenceCode, req.Notes, settleRate, fxGainLoss); err != nil {
 		return nil, fmt.Errorf("inserting payment: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -83,20 +141,6 @@ func recordInvoicePaymentTx(ctx context.Context, tx pgx.Tx, orgID, invID uuid.UU
 		WHERE id = $4 AND organization_id = $5
 	`, newPaid, newBalance, newStatus, invID, orgID); err != nil {
 		return nil, fmt.Errorf("updating invoice balance: %w", err)
-	}
-
-	settleAcct := accounting.AcctCash
-	if req.PaymentMethod == "bank_transfer" || req.PaymentMethod == "cheque" {
-		settleAcct = accounting.AcctBank
-	}
-	if _, err := ledger.PostSettlementTx(ctx, tx, orgID, "payment", payment.ID,
-		fmt.Sprintf("Customer Payment #%s for Invoice", number), nil,
-		settleAcct, accounting.AcctReceivable, req.Amount); err != nil {
-		if errors.Is(err, accounting.ErrPeriodClosed) {
-			return nil, &refError{Status: http.StatusConflict, Code: "PERIOD_CLOSED", Message: "The accounting period for today is closed, so the payment cannot be recorded"}
-		}
-		slog.Error("posting payment journal entry", "error", err, "payment_id", payment.ID, "organization_id", orgID)
-		return nil, &refError{Status: http.StatusInternalServerError, Code: "JOURNAL_POST_FAILED", Message: "Failed to post the payment to the ledger; the payment was not saved"}
 	}
 	return &paymentResult{payment: payment, paid: newPaid, balance: newBalance, status: newStatus}, nil
 }

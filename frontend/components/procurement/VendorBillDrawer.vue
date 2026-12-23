@@ -36,6 +36,16 @@
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Payment Terms (days)</label>
           <input v-model.number="form.payment_terms_days" type="number" min="0" max="365" step="1" :class="[inputClass, 'font-mono']" />
         </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Currency</label>
+          <select v-model="form.currency_code" :class="inputClass">
+            <option v-for="c in ['USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY']" :key="c" :value="c">{{ c }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Exchange Rate (to Base)</label>
+          <input v-model.number="form.exchange_rate" type="number" min="0.000001" step="0.000001" :class="[inputClass, 'font-mono']" />
+        </div>
       </div>
 
       <div v-if="form.purchase_order_id" class="space-y-4">
@@ -122,7 +132,8 @@ const inputClass =
   'w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary'
 
 const form = reactive({
-  vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30, total_amount: undefined as number | undefined,
+  vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30,
+  currency_code: 'USD', exchange_rate: 1, total_amount: undefined as number | undefined,
 })
 
 const vendorPOs = computed(() => props.purchaseOrders.filter((p) => p.vendor_id === form.vendor_id))
@@ -134,7 +145,10 @@ watch(
     if (!open) return
     errorMsg.value = ''
     lines.value = []
-    Object.assign(form, { vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30, total_amount: undefined })
+    Object.assign(form, {
+      vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30,
+      currency_code: 'USD', exchange_rate: 1, total_amount: undefined,
+    })
   },
   { immediate: true },
 )
@@ -158,6 +172,9 @@ async function onPoChange() {
   try {
     const res = await api.get<any>(`/procurement/purchase-orders/${form.purchase_order_id}`)
     if (res?.success && res.data) {
+      // A bill against a PO is in the PO's currency.
+      form.currency_code = res.data.currency_code || 'USD'
+      form.exchange_rate = Number(res.data.exchange_rate || 1)
       lines.value = (res.data.items || []).map((it: any): BillLine => ({
         variant_id: it.variant_id,
         sku: it.sku,
@@ -185,6 +202,8 @@ async function submit() {
       purchase_order_id: form.purchase_order_id || undefined,
       bill_number: form.bill_number.trim(),
       payment_terms_days: Number(form.payment_terms_days) || 0,
+      currency_code: form.currency_code || 'USD',
+      exchange_rate: Number(form.exchange_rate || 1),
       total_amount: Number(form.total_amount).toFixed(2),
       billed_items: lines.value.map((l) => ({
         variant_id: l.variant_id,

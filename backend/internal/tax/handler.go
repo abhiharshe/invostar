@@ -2,7 +2,9 @@ package tax
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 )
@@ -354,11 +357,29 @@ func (h *Handler) CreateRate(w http.ResponseWriter, r *http.Request) {
 		}
 		rate.OrganizationID = orgID
 
+		// The category must belong to the caller's organization. A missing one falls back to this
+		// organization's oldest category, never to another tenant's.
 		if rate.TaxCategoryID == uuid.Nil {
-			_ = h.db.QueryRow(r.Context(), `SELECT id FROM tax_categories WHERE organization_id = $1 ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&rate.TaxCategoryID)
-			if rate.TaxCategoryID == uuid.Nil {
-				_ = h.db.QueryRow(r.Context(), `SELECT id FROM tax_categories ORDER BY created_at ASC LIMIT 1`).Scan(&rate.TaxCategoryID)
+			err := h.db.QueryRow(r.Context(), `SELECT id FROM tax_categories WHERE organization_id = $1 ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&rate.TaxCategoryID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				slog.Error("resolve default tax category", slog.String("error", err.Error()))
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create tax rate")
+				return
 			}
+		} else {
+			var ok bool
+			if err := h.db.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM tax_categories WHERE id = $1 AND organization_id = $2)`, rate.TaxCategoryID, orgID).Scan(&ok); err != nil {
+				slog.Error("check tax category", slog.String("error", err.Error()))
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create tax rate")
+				return
+			}
+			if !ok {
+				rate.TaxCategoryID = uuid.Nil
+			}
+		}
+		if rate.TaxCategoryID == uuid.Nil {
+			response.Error(w, http.StatusUnprocessableEntity, "TAX_CATEGORY_NOT_FOUND", "Create a tax category first, or choose one that belongs to your organization")
+			return
 		}
 		if rate.Code == "" {
 			clean := strings.ToUpper(strings.ReplaceAll(rate.Name, " ", "_"))
@@ -370,7 +391,8 @@ func (h *Handler) CreateRate(w http.ResponseWriter, r *http.Request) {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		`, rate.ID, orgID, rate.TaxCategoryID, rate.Name, rate.Code, rate.Rate, rate.IsCompound, rate.CompoundPriority, rate.LedgerAccountID)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to create tax rate: %v", err))
+			slog.Error("create tax rate", slog.String("error", err.Error()))
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create tax rate")
 			return
 		}
 
@@ -490,7 +512,8 @@ func (h *Handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 			VALUES ($1, $2, $3, $4, $5)
 		`, group.ID, orgID, group.Name, group.Code, group.IsInclusiveDefault)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to create tax group: %v", err))
+			slog.Error("create tax group", slog.String("error", err.Error()))
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create tax group")
 			return
 		}
 
@@ -500,12 +523,18 @@ func (h *Handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 				seq = idx + 1
 			}
 			itemID := uuid.New()
-			_, err = tx.Exec(ctx, `
+			// Only this organization's rates may join the group.
+			res, err := tx.Exec(ctx, `
 				INSERT INTO tax_group_items (id, tax_group_id, tax_rate_id, sequence_order)
-				VALUES ($1, $2, $3, $4)
-			`, itemID, group.ID, item.TaxRateID, seq)
+				SELECT $1, $2, tr.id, $4 FROM tax_rates tr WHERE tr.id = $3 AND tr.organization_id = $5
+			`, itemID, group.ID, item.TaxRateID, seq, orgID)
 			if err != nil {
-				response.Error(w, http.StatusInternalServerError, "DB_ERROR", fmt.Sprintf("Failed to link tax rate to group: %v", err))
+				slog.Error("link tax rate to group", slog.String("error", err.Error()))
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create tax group")
+				return
+			}
+			if res.RowsAffected() == 0 {
+				response.Error(w, http.StatusUnprocessableEntity, "RATE_NOT_FOUND", "Tax rate not found")
 				return
 			}
 		}
