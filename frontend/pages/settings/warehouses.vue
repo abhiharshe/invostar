@@ -71,7 +71,7 @@
                   {{ wh.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-right">
+              <td class="px-4 py-3 text-right space-x-2">
                 <button
                   type="button"
                   class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
@@ -80,6 +80,14 @@
                 >
                   <i class="ri-edit-line text-sm" />
                 </button>
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Deactivate Warehouse"
+                  @click="confirmDelete(wh)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -87,8 +95,8 @@
       </div>
     </div>
 
-    <!-- Modal Drawer -->
-    <BaseModal
+    <!-- Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       :title="isEditing ? 'Edit Warehouse' : 'Add New Warehouse'"
       size="md"
@@ -152,7 +160,17 @@
           </BaseButton>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
+    <!-- Confirm Deletion Dialog -->
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Deactivate Warehouse"
+      :message="`Are you sure you want to deactivate ${itemToDelete?.name} (${itemToDelete?.code})? Stock records will be retained.`"
+      confirm-text="Deactivate Warehouse"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -162,7 +180,8 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
   layout: 'settings',
@@ -177,6 +196,33 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedWhId = ref('')
 const feedbackMsg = ref('')
+
+const showDeleteDialog = ref(false)
+const itemToDelete = ref<any>(null)
+const isDeleting = ref(false)
+
+function confirmDelete(wh: any) {
+  itemToDelete.value = wh
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!itemToDelete.value) return
+  isDeleting.value = true
+  try {
+    const res = await api.delete(`/settings/warehouses/${itemToDelete.value.id}`)
+    if (res.success) {
+      feedbackMsg.value = `Warehouse ${itemToDelete.value.name} deactivated successfully`
+      showDeleteDialog.value = false
+      itemToDelete.value = null
+      await fetchWarehouses()
+    }
+  } catch (err: any) {
+    console.error('Failed to deactivate warehouse', err)
+  } finally {
+    isDeleting.value = false
+  }
+}
 
 const modalForm = reactive({
   name: '',

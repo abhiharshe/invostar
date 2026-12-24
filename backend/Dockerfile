@@ -18,22 +18,22 @@ RUN go mod download
 COPY . .
 
 # Compile Gateway binary with optimizations and stripped debug info
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-w -s" \
     -o /app/bin/gateway ./cmd/gateway
 
 # Compile Seed tool
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-w -s" \
     -o /app/bin/seed ./cmd/seed
 
 # Compile Migrate tool
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-w -s" \
     -o /app/bin/migrate ./cmd/migrate
 
 # Compile CLI tool
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-w -s" \
     -o /app/bin/invostar-cli ./cmd/invostar-cli
 

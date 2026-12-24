@@ -173,13 +173,16 @@ This updated unit valuation establishes the accurate baseline for inventory valu
 
 ## 4. Double-Entry Accounting Ledger Postings
 
-All B2B and procurement transactions generate balanced, immutable journal entries:
+All B2B and procurement transactions generate balanced, immutable journal entries.
+
+> **Status (2026-11-30):** **Tax Invoice Issued** (also when created by converting a quotation), **Customer Payment** and **Credit Note** are posted today, atomically with the document (`accounting.PostSaleTx` / `PostSettlementTx` / `PostSaleReturnTx`; a missing account or unbalanced entry rolls the document back with 500 `JOURNAL_POST_FAILED`). Credit notes do not yet reverse inventory/COGS. The remaining rows are the target design and are **not posted yet** (Task 9.6); they also still use account numbers that are not in the standard chart (`1030`, `1040`, `2015`, `1045`, `2020`). Account numbers come from `accounting.StandardChart` (see `docs/06_DATABASE.md`).
 
 | Business Event | Debited Account | Credited Account |
 | :--- | :--- | :--- |
-| **Tax Invoice Issued** | `1030 Accounts Receivable` | `4010 Sales Revenue`<br>`2020 Tax Output Payable` |
-| **Partial / Full Customer Payment** | `1020 Bank Clearing` | `1030 Accounts Receivable` |
-| **Credit Note Issued (Restocked)** | `4010 Sales Revenue`<br>`2020 Tax Output Payable`<br>`1040 Inventory Asset` | `1030 Accounts Receivable`<br>`5010 Cost of Goods Sold (COGS)` |
+| **Tax Invoice Issued** *(implemented)* | `1200 Accounts Receivable` | `4020 B2B Sales Revenue`<br>`2110 Sales Tax Payable` |
+| **Partial / Full Customer Payment** *(implemented)* | `1010 Cash` (cash) or `1020 Bank` (bank transfer / cheque) | `1200 Accounts Receivable` |
+| **Credit Note Issued** *(implemented: revenue/tax/AR part)* | `4020 B2B Sales Revenue` (total - tax)<br>`2110 Sales Tax Payable` (tax) | `1200 Accounts Receivable` (total) |
+| **Credit Note Restock** *(target, not posted)* | `1300 Inventory` | `5010 Cost of Goods Sold (COGS)` |
 | **GRN Verified (Inventory Intake)** | `1040 Inventory Asset` | `2015 Unbilled GRN Clearing Account` |
 | **Vendor Bill Finalized** | `2015 Unbilled GRN Clearing Account`<br>`1045 Landed Cost Clearing` | `2010 Accounts Payable` |
 | **Vendor Bill Payment Disbursed** | `2010 Accounts Payable` | `1020 Bank Clearing` |
@@ -188,6 +191,8 @@ All B2B and procurement transactions generate balanced, immutable journal entrie
 ---
 
 ## 5. B2B Document Numbering & Branded PDF Output
+
+Numbers (`INV-`, `PAY-`, `CRN-`, `QT-`, `JRN-`) take their counter segment from `document_counters` (one row per organization and document type, incremented with an atomic upsert inside the document's own transaction), so concurrent creation cannot hand out the same number; see `accounting.NextDocumentSequenceTx`.
 
 All B2B documents generate professional, client-ready PDFs matching the Invostar design system:
 - **Branded Header:** Company logo, legal registered trade name, tax ID (VAT / GSTIN), contact address in `#766a7a` header band.

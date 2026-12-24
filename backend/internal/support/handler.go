@@ -1,16 +1,20 @@
 package support
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/pkg/authctx"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 type CreateTicketRequest struct {
@@ -21,7 +25,11 @@ type CreateTicketRequest struct {
 	Priority      TicketPriority `json:"priority"`
 	ReporterName  string         `json:"reporter_name"`
 	CustomerPhone string         `json:"customer_phone,omitempty"`
-	AssignedTo    string         `json:"assigned_to,omitempty"`
+	AssignedTo    string         `json:"assigned_to,omitempty"` // mock mode only; Postgres mode uses assigned_user_id
+	// Optional links, each verified to belong to the caller's organization.
+	AssignedUserID *uuid.UUID `json:"assigned_user_id,omitempty"`
+	BranchID       *uuid.UUID `json:"branch_id,omitempty"`
+	CustomerID     *uuid.UUID `json:"customer_id,omitempty"`
 }
 
 type UpdateTicketStatusRequest struct {
@@ -35,50 +43,98 @@ type PostCommentRequest struct {
 }
 
 type SendChatMessageRequest struct {
-	SenderName  string `json:"sender_name"`
-	SenderRole  string `json:"sender_role"`
-	MessageText string `json:"message_text"`
-	Attachment  string `json:"attachment,omitempty"`
+	SenderName  string           `json:"sender_name"`
+	SenderRole  string           `json:"sender_role"`
+	MessageText string           `json:"message_text"`
+	Attachment  string           `json:"attachment,omitempty"`
+	Attachments []ChatAttachment `json:"attachments,omitempty"`
 }
 
 // Handler handles HTTP requests for Support Tickets and Internal Chat.
 type Handler struct {
-	db          *pgxpool.Pool
-	service     *Service
-	mockMu      sync.RWMutex
-	tickets     map[string]*SupportTicket
-	comments    map[string][]*TicketComment
-	channels    map[string]*ChatChannel
-	channelMsgs map[string][]*ChatMessage
+	db             *pgxpool.Pool
+	authMiddleware func(http.Handler) http.Handler
+	service        *Service
+	hub            *Hub
+	mockMu         sync.RWMutex
+	tickets        map[string]*SupportTicket
+	comments       map[string][]*TicketComment
+	channels       map[string]*ChatChannel
+	channelMsgs    map[string][]*ChatMessage
 }
 
 // NewHandler constructs a support and collaboration HTTP handler with seeded mock data.
-func NewHandler(db *pgxpool.Pool) *Handler {
+func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
+	var mw func(http.Handler) http.Handler
+	if len(authMiddleware) > 0 {
+		mw = authMiddleware[0]
+	}
 	h := &Handler{
-		db:          db,
-		service:     NewService(),
-		tickets:     make(map[string]*SupportTicket),
-		comments:    make(map[string][]*TicketComment),
-		channels:    make(map[string]*ChatChannel),
-		channelMsgs: make(map[string][]*ChatMessage),
+		db:             db,
+		authMiddleware: mw,
+		service:        NewService(),
+		hub:            NewHub(nil),
+		tickets:        make(map[string]*SupportTicket),
+		comments:       make(map[string][]*TicketComment),
+		channels:       make(map[string]*ChatChannel),
+		channelMsgs:    make(map[string][]*ChatMessage),
 	}
 	h.seedMockSupport()
 	return h
+}
+
+// WithRedis attaches a Redis client for multi-node WebSocket Pub/Sub broadcasts.
+func (h *Handler) WithRedis(rdb *redis.Client) *Handler {
+	h.hub.SetRedis(rdb)
+	return h
+}
+
+// StartHub starts the background Redis Pub/Sub subscriber for WebSocket broadcasts.
+func (h *Handler) StartHub(ctx context.Context) {
+	h.hub.StartSubscriber(ctx)
+}
+
+func getOrganizationID(r *http.Request) uuid.UUID {
+	if id, ok := authctx.FromContext(r.Context()); ok && id.OrganizationID != uuid.Nil {
+		return id.OrganizationID
+	}
+	// No identity: never default to a real tenant. Routers reject such requests earlier
+	// (authctx.RequireOrganization); uuid.Nil matches no row.
+	return uuid.Nil
+}
+
+func getUserID(r *http.Request) uuid.UUID {
+	if id, ok := authctx.FromContext(r.Context()); ok && id.UserID != uuid.Nil {
+		return id.UserID
+	}
+	return uuid.Nil
 }
 
 // Routes registers Support Ticket and Internal Chat endpoints.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 
-	r.Get("/tickets", h.GetTickets)
-	r.Post("/tickets", h.CreateTicket)
-	r.Get("/tickets/{id}", h.GetTicketDetails)
-	r.Patch("/tickets/{id}/status", h.UpdateTicketStatus)
-	r.Post("/tickets/{id}/comments", h.PostComment)
+	if h.authMiddleware != nil {
+		r.Use(h.authMiddleware)
+	}
+	r.Use(authctx.RequireOrganization)
 
-	r.Get("/channels", h.GetChannels)
-	r.Get("/channels/{id}/messages", h.GetChannelMessages)
-	r.Post("/channels/{id}/messages", h.SendChannelMessage)
+	need := rbac.RequirePermission
+
+	r.With(need(rbac.TicketsTicketView)).Get("/assignees", h.GetAssignees)
+	r.With(need(rbac.TicketsTicketView)).Get("/tickets", h.GetTickets)
+	r.With(need(rbac.TicketsTicketView)).Post("/tickets", h.CreateTicket)
+	r.With(need(rbac.TicketsTicketView)).Get("/tickets/{id}", h.GetTicketDetails)
+	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/status", h.UpdateTicketStatus)
+	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/assign", h.AssignTicket)
+	r.With(need(rbac.TicketsTicketView)).Post("/tickets/{id}/comments", h.PostComment)
+
+	r.With(need(rbac.ChatMessageView)).Get("/channels", h.GetChannels)
+	r.With(need(rbac.ChatChannelCreate)).Post("/channels", h.CreateChannel)
+	r.With(need(rbac.ChatMessageView)).Get("/channels/{id}/messages", h.GetChannelMessages)
+	r.With(need(rbac.ChatMessageSend)).Post("/channels/{id}/messages", h.SendChannelMessage)
+	r.With(need(rbac.ChatMessageView)).Post("/channels/{id}/read", h.MarkChannelRead)
+	r.With(need(rbac.ChatMessageView)).Get("/ws", h.HandleWS)
 
 	return r
 }
@@ -88,7 +144,7 @@ func (h *Handler) seedMockSupport() {
 	defer h.mockMu.Unlock()
 
 	now := time.Now()
-	orgID := uuid.MustParse("a1000000-0000-0000-0000-000000000001")
+	orgID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	branchID := uuid.MustParse("b1000000-0000-0000-0000-000000000001")
 
 	// 1. Support Tickets
@@ -205,20 +261,55 @@ func (h *Handler) seedMockSupport() {
 	}
 }
 
-// GetTickets lists tickets with optional query filters.
+// GetTickets lists tickets with optional filters: status, priority, category, source, assigned_to
+// (a user id, "me" or "unassigned") and q (free-text search).
 func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		h.listTicketsDB(w, r)
+		return
+	}
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
-	statusFilter := r.URL.Query().Get("status")
-	priorityFilter := r.URL.Query().Get("priority")
+	qp := r.URL.Query()
+	statusFilter, priorityFilter := qp.Get("status"), qp.Get("priority")
+	categoryFilter, sourceFilter, assignedFilter := qp.Get("category"), qp.Get("source"), qp.Get("assigned_to")
+	search := strings.ToLower(strings.TrimSpace(qp.Get("q")))
+	orgID := getOrganizationID(r)
 
 	list := make([]*SupportTicket, 0, len(h.tickets))
 	for _, t := range h.tickets {
-		if statusFilter != "" && string(t.Status) != statusFilter {
+		if t.OrganizationID != orgID {
 			continue
 		}
-		if priorityFilter != "" && string(t.Priority) != priorityFilter {
+		if statusFilter != "" && statusFilter != "all" && string(t.Status) != statusFilter {
+			continue
+		}
+		if priorityFilter != "" && priorityFilter != "all" && string(t.Priority) != priorityFilter {
+			continue
+		}
+		if categoryFilter != "" && t.Category != categoryFilter {
+			continue
+		}
+		if sourceFilter != "" && t.Source != sourceFilter {
+			continue
+		}
+		switch assignedFilter {
+		case "":
+		case "unassigned":
+			if t.AssignedUserID != nil || t.AssignedTo != "" {
+				continue
+			}
+		case "me":
+			if t.AssignedUserID == nil || *t.AssignedUserID != getUserID(r) {
+				continue
+			}
+		default:
+			if t.AssignedUserID == nil || t.AssignedUserID.String() != assignedFilter {
+				continue
+			}
+		}
+		if search != "" && !strings.Contains(strings.ToLower(t.Title+" "+t.Description+" "+t.TicketNumber+" "+t.ReporterName), search) {
 			continue
 		}
 		list = append(list, t)
@@ -230,8 +321,7 @@ func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
 // CreateTicket creates a new support escalation.
 func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 	var req CreateTicketRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -243,18 +333,30 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 	if req.Priority == "" {
 		req.Priority = PriorityMedium
 	}
+	if !validPriority(req.Priority) {
+		response.Error(w, http.StatusBadRequest, "INVALID_PRIORITY", "priority must be urgent, high, medium or low")
+		return
+	}
+	if req.Category == "" {
+		req.Category = "customer"
+	}
+	if req.Source == "" {
+		req.Source = "internal_staff"
+	}
+	if h.db != nil {
+		h.createTicketDB(w, r, req)
+		return
+	}
 
+	now := time.Now().UTC()
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	now := time.Now()
-	orgID := uuid.MustParse("a1000000-0000-0000-0000-000000000001")
-	ticketNumber := fmt.Sprintf("TCK-%s-%03d", now.Format("20060102"), len(h.tickets)+1)
-
 	ticket := &SupportTicket{
 		ID:             uuid.New(),
-		OrganizationID: orgID,
-		TicketNumber:   ticketNumber,
+		OrganizationID: getOrganizationID(r),
+		BranchID:       req.BranchID,
+		TicketNumber:   fmt.Sprintf("TCK-%s-%03d", now.Format("20060102"), len(h.tickets)+1),
 		Title:          req.Title,
 		Description:    req.Description,
 		Category:       req.Category,
@@ -264,10 +366,14 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 		ReporterName:   req.ReporterName,
 		CustomerPhone:  req.CustomerPhone,
 		AssignedTo:     req.AssignedTo,
+		AssignedUserID: req.AssignedUserID,
+		CustomerID:     req.CustomerID,
 		SLADueAt:       h.service.CalculateSLADueDate(now, req.Priority),
 		CreatedAt:      now,
 		UpdatedAt:      now,
-		CommentsCount:  0,
+	}
+	if ticket.AssignedUserID != nil {
+		ticket.Status = StatusAssigned
 	}
 
 	h.tickets[ticket.ID.String()] = ticket
@@ -278,13 +384,17 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 
 // GetTicketDetails returns ticket information and comments thread.
 func (h *Handler) GetTicketDetails(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		h.ticketDetailsDB(w, r)
+		return
+	}
 	ticketID := chi.URLParam(r, "id")
 
 	h.mockMu.RLock()
 	defer h.mockMu.RUnlock()
 
 	ticket, exists := h.tickets[ticketID]
-	if !exists {
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
@@ -294,29 +404,25 @@ func (h *Handler) GetTicketDetails(w http.ResponseWriter, r *http.Request) {
 		comments = make([]*TicketComment, 0)
 	}
 
-	data := map[string]interface{}{
-		"ticket":   ticket,
-		"comments": comments,
-	}
-
-	response.JSON(w, http.StatusOK, data)
+	response.JSON(w, http.StatusOK, map[string]interface{}{"ticket": ticket, "comments": comments})
 }
 
 // UpdateTicketStatus transitions the state machine.
 func (h *Handler) UpdateTicketStatus(w http.ResponseWriter, r *http.Request) {
-	ticketID := chi.URLParam(r, "id")
-
 	var req UpdateTicketStatusRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if h.db != nil {
+		h.updateStatusDB(w, r, req)
 		return
 	}
 
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
-	ticket, exists := h.tickets[ticketID]
-	if !exists {
+	ticket, exists := h.tickets[chi.URLParam(r, "id")]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
@@ -331,6 +437,8 @@ func (h *Handler) UpdateTicketStatus(w http.ResponseWriter, r *http.Request) {
 	if req.Status == StatusResolved || req.Status == StatusClosed {
 		now := time.Now()
 		ticket.ResolvedAt = &now
+	} else {
+		ticket.ResolvedAt = nil
 	}
 
 	response.JSON(w, http.StatusOK, ticket)
@@ -338,24 +446,25 @@ func (h *Handler) UpdateTicketStatus(w http.ResponseWriter, r *http.Request) {
 
 // PostComment appends a comment or internal note to a ticket.
 func (h *Handler) PostComment(w http.ResponseWriter, r *http.Request) {
-	ticketID := chi.URLParam(r, "id")
-
 	var req PostCommentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+	if !decodeBody(w, r, &req) {
 		return
 	}
-
 	if req.CommentText == "" {
 		response.Error(w, http.StatusBadRequest, "EMPTY_COMMENT", "comment text is required")
 		return
 	}
+	if h.db != nil {
+		h.postCommentDB(w, r, req)
+		return
+	}
 
+	ticketID := chi.URLParam(r, "id")
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
 
 	ticket, exists := h.tickets[ticketID]
-	if !exists {
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
@@ -376,70 +485,43 @@ func (h *Handler) PostComment(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusCreated, comment)
 }
 
-// GetChannels returns list of active team chat channels.
-func (h *Handler) GetChannels(w http.ResponseWriter, r *http.Request) {
-	h.mockMu.RLock()
-	defer h.mockMu.RUnlock()
-
-	list := make([]*ChatChannel, 0, len(h.channels))
-	for _, c := range h.channels {
-		list = append(list, c)
-	}
-
-	response.JSON(w, http.StatusOK, list)
-}
-
-// GetChannelMessages returns chat history for a channel.
-func (h *Handler) GetChannelMessages(w http.ResponseWriter, r *http.Request) {
-	channelID := chi.URLParam(r, "id")
-
-	h.mockMu.RLock()
-	defer h.mockMu.RUnlock()
-
-	messages := h.channelMsgs[channelID]
-	if messages == nil {
-		messages = make([]*ChatMessage, 0)
-	}
-
-	response.JSON(w, http.StatusOK, messages)
-}
-
-// SendChannelMessage sends a real-time message to a channel.
-func (h *Handler) SendChannelMessage(w http.ResponseWriter, r *http.Request) {
-	channelID := chi.URLParam(r, "id")
-
-	var req SendChatMessageRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+// AssignTicket assigns a ticket to a staff member of the caller's organization, or unassigns it
+// when assigned_user_id is null.
+func (h *Handler) AssignTicket(w http.ResponseWriter, r *http.Request) {
+	var req AssignTicketRequest
+	if !decodeBody(w, r, &req) {
 		return
 	}
-
-	if req.MessageText == "" {
-		response.Error(w, http.StatusBadRequest, "EMPTY_MESSAGE", "message text is required")
+	if h.db != nil {
+		h.assignDB(w, r, req)
 		return
 	}
-
 	h.mockMu.Lock()
 	defer h.mockMu.Unlock()
-
-	cID, err := uuid.Parse(channelID)
-	if err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_CHANNEL_ID", "invalid channel UUID")
+	ticket, exists := h.tickets[chi.URLParam(r, "id")]
+	if !exists || ticket.OrganizationID != getOrganizationID(r) {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "ticket not found")
 		return
 	}
-
-	msg := &ChatMessage{
-		ID:          uuid.New(),
-		ChannelID:   cID,
-		SenderName:  req.SenderName,
-		SenderRole:  req.SenderRole,
-		MessageText: req.MessageText,
-		Attachment:  req.Attachment,
-		CreatedAt:   time.Now(),
+	ticket.AssignedUserID, ticket.AssignedTo = nil, ""
+	if req.AssignedUserID != nil {
+		ticket.AssignedUserID = req.AssignedUserID
+		ticket.AssignedTo = "Staff " + req.AssignedUserID.String()[:8]
+		if ticket.Status == StatusNew {
+			ticket.Status = StatusAssigned
+		}
+	} else if ticket.Status == StatusAssigned {
+		ticket.Status = StatusNew
 	}
-
-	h.channelMsgs[channelID] = append(h.channelMsgs[channelID], msg)
-
-	response.JSON(w, http.StatusCreated, msg)
+	ticket.UpdatedAt = time.Now()
+	response.JSON(w, http.StatusOK, ticket)
 }
 
+// GetAssignees lists the active staff of the caller's organization a ticket can be assigned to.
+func (h *Handler) GetAssignees(w http.ResponseWriter, r *http.Request) {
+	if h.db != nil {
+		h.listAssigneesDB(w, r)
+		return
+	}
+	response.JSON(w, http.StatusOK, []Assignee{})
+}

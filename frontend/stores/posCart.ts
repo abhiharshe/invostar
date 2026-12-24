@@ -1,4 +1,21 @@
 import { defineStore } from 'pinia'
+import { useAuthStore } from './auth'
+import { useRegisterStore } from './register'
+import { authHeaders, failureOf, newUuid, type ApiEnvelope } from '../utils/posApi'
+import { fromCents, roundMoney, sumCents, toCents } from '../utils/money'
+import { lineAmounts, priceCart } from '../utils/cartPricing'
+import { useToast } from '../composables/useToast'
+import {
+  getStoredOfflineOrders,
+  saveStoredOfflineOrder,
+  removeStoredOfflineOrder,
+  getStoredParkedCarts,
+  saveStoredParkedCart,
+  removeStoredParkedCart,
+} from '../utils/posIndexedDB'
+
+/** Applied to products that have no tax category configured. */
+export const DEFAULT_TAX_RATE = 10
 
 export interface PackagingUnitOption {
   id: string
@@ -14,6 +31,7 @@ export interface CartLineItem {
   productId: string
   sku: string
   name: string
+  productType?: string
   barcode: string
   basePrice: number
   price: number
@@ -43,6 +61,16 @@ export interface TenderPayment {
   reference?: string
 }
 
+export interface AppliedDiscount {
+  promotion_id: string
+  promotion_name: string
+  coupon_code?: string
+  discount_type: string
+  target_item?: string
+  amount: number
+  description: string
+}
+
 export interface ParkedCart {
   id: string
   parkedAt: string
@@ -53,24 +81,12 @@ export interface ParkedCart {
   totalDue: number
 }
 
-export interface CashierSession {
-  id: string
-  registerId: string
-  registerCode: string
-  cashierName: string
-  openingFloat: number
-  status: 'open' | 'closed'
-  openedAt: string
-  totalCashSales: number
-  totalCardSales: number
-  totalSafeDrops: number
-}
-
 export interface OfflineOrder {
   syncId: string
   receiptNumber: string
   sessionId: string
   registerId: string
+  customerId?: string
   customerName: string
   items: CartLineItem[]
   payments: TenderPayment[]
@@ -82,34 +98,118 @@ export interface OfflineOrder {
   createdAt: string
 }
 
+// ---------------------------------------------------------------------------------------------
+// API plumbing (the store talks to the POS API with the global $fetch so it can run in tests)
+// ---------------------------------------------------------------------------------------------
+
+interface OrderApiResult {
+  id: string
+  order_number: string
+  receipt_hash?: string
+}
+
+interface SyncApiResult {
+  processed_count: number
+  failed?: Array<{ sync_id: string; code: string; message: string }>
+}
+
+export interface CheckoutResult {
+  success: boolean
+  receiptNumber: string
+  changeDue: number
+  isOffline: boolean
+  receiptHash?: string
+  error?: string
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isUuid(value: string | undefined | null): boolean {
+  return !!value && UUID_PATTERN.test(value)
+}
+
+/** One order as the API expects it, used for both live checkout and offline sync. */
+function buildOrderBody(o: OfflineOrder) {
+  return {
+    register_id: o.registerId,
+    session_id: o.sessionId,
+    customer_id: o.customerId || undefined,
+    customer_name: o.customerName,
+    sync_id: o.syncId,
+    receipt_number: o.receiptNumber || undefined,
+    created_at: o.createdAt,
+    items: o.items.map(it => ({
+      variant_id: it.variantId,
+      sku: it.sku,
+      product_name: it.name,
+      variant_name: it.name,
+      quantity: it.quantity,
+      uom_code: it.uomCode || 'PCS',
+      conversion_factor: it.uomConversionFactor || 1,
+      unit_price: roundMoney(it.price),
+      discount_amount: roundMoney(it.lineDiscount),
+      tax_rate: (it.taxRate ?? 0) / 100,
+      tax_amount: roundMoney(it.taxAmount),
+      line_total: roundMoney(it.total),
+    })),
+    payments: o.payments.map(p => ({
+      payment_method: p.method,
+      amount: roundMoney(p.amount),
+      reference_code: p.reference || '',
+    })),
+    subtotal: roundMoney(o.subtotal),
+    tax_amount: roundMoney(o.taxTotal),
+    discount_amount: roundMoney(o.discountTotal),
+    total_due: roundMoney(o.totalDue),
+  }
+}
+
 export const usePosCartStore = defineStore('posCart', () => {
+  const register = useRegisterStore()
   const items = ref<CartLineItem[]>([])
   const customer = ref<CustomerInfo>({
     name: 'Guest / Walk-In Customer',
   })
   const orderDiscountPercent = ref<number>(0)
   const appliedCoupon = ref<string | null>(null)
+  const appliedDiscounts = ref<AppliedDiscount[]>([])
+  const couponValid = ref<boolean>(false)
+  const couponMessage = ref<string>('')
+  const promotionalDiscountAmount = ref<number>(0)
+  const isEvaluatingPromotions = ref<boolean>(false)
   const payments = ref<TenderPayment[]>([])
   const parkedCarts = ref<ParkedCart[]>([])
   const offlineQueue = ref<OfflineOrder[]>([])
   const isOnline = ref<boolean>(true)
 
-  const session = ref<CashierSession>({
-    id: 's1000000-0000-0000-0000-000000000001',
-    registerId: 'r1000000-0000-0000-0000-000000000001',
-    registerCode: 'REG-01',
-    cashierName: 'Alex Morgan',
-    openingFloat: 150.00,
-    status: 'open',
-    openedAt: new Date().toISOString(),
-    totalCashSales: 0,
-    totalCardSales: 0,
-    totalSafeDrops: 0,
-  })
+  // Offline & Parked Carts Storage Hydration
+  async function loadOfflineQueue(): Promise<void> {
+    try {
+      const orders = await getStoredOfflineOrders()
+      if (orders && orders.length > 0) {
+        offlineQueue.value = orders
+      }
+    } catch (err) {
+      console.warn('POS: failed to load offline orders from storage:', err)
+    }
+  }
 
-  // Watch browser online/offline status
+  async function loadParkedCarts(): Promise<void> {
+    try {
+      const carts = await getStoredParkedCarts()
+      if (carts && carts.length > 0) {
+        parkedCarts.value = carts
+      }
+    } catch (err) {
+      console.warn('POS: failed to load parked carts from storage:', err)
+    }
+  }
+
+  // Watch browser online/offline status and hydrate persistent storage
   if (typeof window !== 'undefined') {
     isOnline.value = window.navigator.onLine
+    loadOfflineQueue()
+    loadParkedCarts()
     window.addEventListener('online', () => {
       isOnline.value = true
       syncOfflineQueue()
@@ -121,44 +221,23 @@ export const usePosCartStore = defineStore('posCart', () => {
 
   // Helper calculation for a single line item
   function recalculateLine(item: CartLineItem) {
-    const rawSubtotal = item.price * item.quantity
-    item.subtotal = Math.max(0, rawSubtotal - item.lineDiscount)
-    item.taxAmount = (item.subtotal * item.taxRate) / 100
-    item.total = item.subtotal + item.taxAmount
+    const [priced] = priceCart([item], 0, 0).lines
+    item.subtotal = fromCents(lineAmounts(item).netCents)
+    item.taxAmount = fromCents(priced.taxCents)
+    item.total = fromCents(priced.totalCents)
   }
 
-  // Computed Totals
-  const subtotal = computed(() => {
-    return items.value.reduce((acc, it) => acc + (it.price * it.quantity - it.lineDiscount), 0)
-  })
+  // Computed Totals (worked out in integer cents, see utils/cartPricing)
+  const pricing = computed(() => priceCart(items.value, orderDiscountPercent.value, promotionalDiscountAmount.value))
+  const subtotal = computed(() => fromCents(pricing.value.subtotalCents))
+  const discountTotal = computed(() => fromCents(pricing.value.discountCents))
+  const taxTotal = computed(() => fromCents(pricing.value.taxCents))
+  const totalDue = computed(() => fromCents(pricing.value.totalCents))
 
-  const discountTotal = computed(() => {
-    const orderDisc = (subtotal.value * orderDiscountPercent.value) / 100
-    const lineDisc = items.value.reduce((acc, it) => acc + it.lineDiscount, 0)
-    return orderDisc + lineDisc
-  })
-
-  const taxTotal = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - (subtotal.value * orderDiscountPercent.value) / 100)
-    return (effectiveBase * 10) / 100 // Standard 10% VAT
-  })
-
-  const totalDue = computed(() => {
-    const effectiveBase = Math.max(0, subtotal.value - (subtotal.value * orderDiscountPercent.value) / 100)
-    return effectiveBase + taxTotal.value
-  })
-
-  const totalPaid = computed(() => {
-    return payments.value.reduce((acc, p) => acc + p.amount, 0)
-  })
-
-  const remainingDue = computed(() => {
-    return Math.max(0, totalDue.value - totalPaid.value)
-  })
-
-  const changeDue = computed(() => {
-    return Math.max(0, totalPaid.value - totalDue.value)
-  })
+  const paidCents = computed(() => sumCents(payments.value.map(p => p.amount)))
+  const totalPaid = computed(() => fromCents(paidCents.value))
+  const remainingDue = computed(() => fromCents(Math.max(0, pricing.value.totalCents - paidCents.value)))
+  const changeDue = computed(() => fromCents(Math.max(0, paidCents.value - pricing.value.totalCents)))
 
   const totalItemCount = computed(() => {
     return items.value.reduce((acc, it) => acc + it.quantity, 0)
@@ -170,9 +249,11 @@ export const usePosCartStore = defineStore('posCart', () => {
     productId: string
     sku: string
     name: string
+    productType?: string
     barcode: string
     basePrice: number
     packagingUnits?: PackagingUnitOption[]
+    taxRate?: number
   }, selectedUomCode?: string, qty: number = 1) {
     const packagingUnits = product.packagingUnits && product.packagingUnits.length > 0
       ? product.packagingUnits
@@ -200,6 +281,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         productId: product.productId,
         sku: product.sku,
         name: product.name,
+        productType: product.productType || 'standard',
         barcode: product.barcode,
         basePrice: product.basePrice,
         price: unitPrice,
@@ -209,7 +291,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         uomConversionFactor: selectedUom.conversionFactor,
         packagingUnits,
         lineDiscount: 0,
-        taxRate: 10,
+        taxRate: product.taxRate ?? DEFAULT_TAX_RATE,
         subtotal: 0,
         taxAmount: 0,
         total: 0,
@@ -217,6 +299,7 @@ export const usePosCartStore = defineStore('posCart', () => {
       recalculateLine(newLine)
       items.value.push(newLine)
     }
+    evaluatePromotions()
   }
 
   function addItemByBarcode(barcode: string) {
@@ -289,6 +372,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         items.value[index].quantity = quantity
         recalculateLine(items.value[index])
       }
+      evaluatePromotions()
     }
   }
 
@@ -302,6 +386,7 @@ export const usePosCartStore = defineStore('posCart', () => {
         it.uomConversionFactor = targetUom.conversionFactor
         it.price = targetUom.priceOverride ?? (it.basePrice * targetUom.conversionFactor)
         recalculateLine(it)
+        evaluatePromotions()
       }
     }
   }
@@ -310,12 +395,14 @@ export const usePosCartStore = defineStore('posCart', () => {
     if (index >= 0 && index < items.value.length) {
       items.value[index].lineDiscount = Math.max(0, discountAmount)
       recalculateLine(items.value[index])
+      evaluatePromotions()
     }
   }
 
   function removeItem(index: number) {
     if (index >= 0 && index < items.value.length) {
       items.value.splice(index, 1)
+      evaluatePromotions()
     }
   }
 
@@ -324,6 +411,10 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments.value = []
     orderDiscountPercent.value = 0
     appliedCoupon.value = null
+    appliedDiscounts.value = []
+    couponValid.value = false
+    couponMessage.value = ''
+    promotionalDiscountAmount.value = 0
     customer.value = { name: 'Guest / Walk-In Customer' }
   }
 
@@ -335,14 +426,88 @@ export const usePosCartStore = defineStore('posCart', () => {
     customer.value = { name: 'Guest / Walk-In Customer' }
   }
 
-  function applyCoupon(code: string, percent: number = 10) {
-    appliedCoupon.value = code.toUpperCase()
-    orderDiscountPercent.value = percent
+  async function evaluatePromotions(): Promise<void> {
+    if (items.value.length === 0) {
+      appliedDiscounts.value = []
+      promotionalDiscountAmount.value = 0
+      couponValid.value = false
+      couponMessage.value = ''
+      return
+    }
+
+    isEvaluatingPromotions.value = true
+    try {
+      const payload = {
+        coupon_code: appliedCoupon.value || undefined,
+        items: items.value.map(it => ({
+          variant_id: it.variantId,
+          name: it.name,
+          quantity: it.quantity,
+          unit_price: it.price,
+          line_total: it.subtotal,
+        })),
+        subtotal: fromCents(sumCents(items.value.map(it => it.subtotal))),
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      try {
+        const authStore = useAuthStore()
+        if (authStore.tokens?.access_token) {
+          headers['Authorization'] = `Bearer ${authStore.tokens.access_token}`
+        }
+        if (authStore.activeBranch?.id) {
+          headers['X-Branch-ID'] = authStore.activeBranch.id
+        }
+      } catch {
+        // standalone / offline fallback
+      }
+
+      const res = await $fetch<{
+        success: boolean
+        data?: {
+          original_subtotal: number
+          total_discount: number
+          final_subtotal: number
+          applied_discounts: AppliedDiscount[]
+          coupon_valid: boolean
+          coupon_message?: string
+        }
+      }>('/api/v1/promotions/evaluate', {
+        method: 'POST',
+        headers,
+        body: payload,
+      }).catch(() => null)
+
+      if (res?.data) {
+        appliedDiscounts.value = res.data.applied_discounts || []
+        promotionalDiscountAmount.value = Number(res.data.total_discount || 0)
+        couponValid.value = res.data.coupon_valid
+        couponMessage.value = res.data.coupon_message || ''
+      }
+    } catch {
+      // Keep existing promotional state if network fails
+    } finally {
+      isEvaluatingPromotions.value = false
+    }
   }
 
-  function removeCoupon() {
+  async function applyCoupon(code: string, percent?: number): Promise<boolean> {
+    appliedCoupon.value = code.trim().toUpperCase()
+    if (percent !== undefined && percent > 0) {
+      orderDiscountPercent.value = percent
+    }
+    await evaluatePromotions()
+    return couponValid.value
+  }
+
+  async function removeCoupon() {
     appliedCoupon.value = null
+    couponValid.value = false
+    couponMessage.value = ''
     orderDiscountPercent.value = 0
+    await evaluatePromotions()
   }
 
   // Parking & Recall Carts (F8 & F10)
@@ -360,6 +525,7 @@ export const usePosCartStore = defineStore('posCart', () => {
     }
 
     parkedCarts.value.push(parked)
+    saveStoredParkedCart(parked)
     clearCart()
     return parked
   }
@@ -373,7 +539,9 @@ export const usePosCartStore = defineStore('posCart', () => {
       orderDiscountPercent.value = p.orderDiscountPercent
       appliedCoupon.value = p.appliedCoupon
       payments.value = []
+      removeStoredParkedCart(p.id)
       parkedCarts.value.splice(idx, 1)
+      evaluatePromotions()
       return true
     }
     return false
@@ -382,14 +550,15 @@ export const usePosCartStore = defineStore('posCart', () => {
   function removeParkedCart(id: string) {
     const idx = parkedCarts.value.findIndex(p => p.id === id)
     if (idx >= 0) {
+      removeStoredParkedCart(id)
       parkedCarts.value.splice(idx, 1)
     }
   }
 
   // Split Tender Payments
   function addPayment(method: 'cash' | 'card' | 'qr' | 'credit', amount: number, reference?: string) {
-    if (amount <= 0) return
-    payments.value.push({ method, amount, reference })
+    if (toCents(amount) <= 0) return
+    payments.value.push({ method, amount: roundMoney(amount), reference })
   }
 
   function removePayment(index: number) {
@@ -402,127 +571,142 @@ export const usePosCartStore = defineStore('posCart', () => {
     payments.value = []
   }
 
-  // Cashier Session Operations
-  function openSession(floatAmount: number) {
-    session.value = {
-      id: `s-${Date.now()}`,
-      registerId: 'r1000000-0000-0000-0000-000000000001',
-      registerCode: 'REG-01',
-      cashierName: 'Alex Morgan',
-      openingFloat: floatAmount,
-      status: 'open',
-      openedAt: new Date().toISOString(),
-      totalCashSales: 0,
-      totalCardSales: 0,
-      totalSafeDrops: 0,
-    }
-  }
-
-  function closeSession(countedCash: number) {
-    const expected = session.value.openingFloat + session.value.totalCashSales - session.value.totalSafeDrops
-    const variance = countedCash - expected
-    session.value.status = 'closed'
-    return {
-      openingFloat: session.value.openingFloat,
-      totalCashSales: session.value.totalCashSales,
-      totalCardSales: session.value.totalCardSales,
-      totalSafeDrops: session.value.totalSafeDrops,
-      countedCash,
-      expectedCash: expected,
-      variance,
-    }
-  }
-
-  function recordSafeDrop(amount: number) {
-    session.value.totalSafeDrops += amount
-  }
-
   // Finalize Sale & Checkout
-  async function completeCheckout(): Promise<{ success: boolean; receiptNumber: string; changeDue: number; isOffline: boolean }> {
-    const receiptNum = isOnline.value
-      ? `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`
-      : `OFF-${session.value.registerCode}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`
-
+  async function completeCheckout(): Promise<CheckoutResult> {
     const finalChange = changeDue.value
-    const totalCashPaid = payments.value.filter(p => p.method === 'cash').reduce((acc, p) => acc + p.amount, 0)
-    const netCash = Math.max(0, totalCashPaid - finalChange)
-    const cardPaid = payments.value.filter(p => p.method === 'card' || p.method === 'qr').reduce((acc, p) => acc + p.amount, 0)
+    if (!register.hasOpenSession) {
+      return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: 'Open a shift before selling.' }
+    }
 
-    session.value.totalCashSales += netCash
-    session.value.totalCardSales += cardPaid
+    const cashCents = sumCents(payments.value.filter(p => p.method === 'cash').map(p => p.amount))
+    const netCash = fromCents(Math.max(0, cashCents - toCents(finalChange)))
+    const cardPaid = fromCents(sumCents(payments.value.filter(p => p.method !== 'cash').map(p => p.amount)))
+
+    // The sync id is generated once per sale and reused if the sale has to be queued, so the
+    // server can recognise a retry of a sale it already recorded and never double-count it.
+    const order: OfflineOrder = {
+      syncId: newUuid(),
+      receiptNumber: '',
+      sessionId: register.session.id,
+      registerId: register.session.registerId,
+      customerId: customer.value.id || undefined,
+      customerName: customer.value.name,
+      // Each line is sent as charged: its share of order-wide discounts and the tax on the rest.
+      items: items.value.map((it, i) => {
+        const line = pricing.value.lines[i]
+        return {
+          ...JSON.parse(JSON.stringify(it)),
+          lineDiscount: fromCents(line.discountCents),
+          taxAmount: fromCents(line.taxCents),
+          total: fromCents(line.totalCents),
+        }
+      }),
+      payments: JSON.parse(JSON.stringify(payments.value)),
+      subtotal: subtotal.value,
+      discountTotal: discountTotal.value,
+      taxTotal: taxTotal.value,
+      totalDue: totalDue.value,
+      changeGiven: finalChange,
+      createdAt: new Date().toISOString(),
+    }
+
+    const recordSale = () => {
+      register.addSaleTotals(netCash, cardPaid)
+      clearCart()
+    }
+
+    const queueOffline = async (): Promise<CheckoutResult> => {
+      const day = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+      order.receiptNumber = `OFF-${register.session.registerCode || 'REG'}-${day}-${Math.floor(100 + Math.random() * 900)}`
+      offlineQueue.value.push(order)
+      await saveStoredOfflineOrder(order)
+      recordSale()
+      return { success: true, receiptNumber: order.receiptNumber, changeDue: finalChange, isOffline: true }
+    }
 
     if (!isOnline.value) {
-      // Offline mode: queue order for later batch sync
-      offlineQueue.value.push({
-        syncId: `sync-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        receiptNumber: receiptNum,
-        sessionId: session.value.id,
-        registerId: session.value.registerId,
-        customerName: customer.value.name,
-        items: JSON.parse(JSON.stringify(items.value)),
-        payments: JSON.parse(JSON.stringify(payments.value)),
-        subtotal: subtotal.value,
-        discountTotal: discountTotal.value,
-        taxTotal: taxTotal.value,
-        totalDue: totalDue.value,
-        changeGiven: finalChange,
-        createdAt: new Date().toISOString(),
-      })
-
-      clearCart()
-      return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: true }
-    }
-
-    // Online mode: submit directly
-    clearCart()
-    return { success: true, receiptNumber: receiptNum, changeDue: finalChange, isOffline: false }
-  }
-
-  async function syncOfflineQueue(): Promise<{ synced: number }> {
-    if (offlineQueue.value.length === 0) {
-      return { synced: 0 }
+      return queueOffline()
     }
 
     try {
-      // Post to /api/v1/pos/sync/batch
-      const payload = {
-        orders: offlineQueue.value.map(o => ({
-          sync_id: o.syncId,
-          session_id: o.sessionId,
-          register_id: o.registerId,
-          customer_name: o.customerName,
-          items: o.items.map(it => ({
-            variant_id: it.variantId,
-            sku: it.sku,
-            quantity: it.quantity,
-            unit_price: it.price,
-            uom_code: it.uomCode,
-            total_price: it.total,
-          })),
-          payments: o.payments.map(p => ({
-            method: p.method,
-            amount: p.amount,
-            reference_code: p.reference,
-          })),
-          subtotal: o.subtotal,
-          tax_total: o.taxTotal,
-          discount_total: o.discountTotal,
-          total_due: o.totalDue,
-          created_at: o.createdAt,
-        })),
-      }
-
-      const res = await $fetch<{ success: boolean; data?: { processed_count: number } }>('/api/v1/pos/sync/batch', {
+      const res = await $fetch<ApiEnvelope<OrderApiResult>>('/api/v1/pos/orders', {
         method: 'POST',
-        body: payload,
-      }).catch(() => null)
-
-      const count = res?.data?.processed_count ?? offlineQueue.value.length
-      offlineQueue.value = []
-      return { synced: count }
-    } catch {
-      return { synced: 0 }
+        headers: authHeaders(),
+        body: buildOrderBody(order),
+      })
+      if (!res?.data?.order_number) {
+        return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: 'The server did not confirm the sale. Nothing was cleared; try again.' }
+      }
+      recordSale()
+      return {
+        success: true,
+        receiptNumber: res.data.order_number,
+        receiptHash: res.data.receipt_hash,
+        changeDue: finalChange,
+        isOffline: false,
+      }
+    } catch (err) {
+      const f = failureOf(err)
+      if (f.status === undefined) {
+        // No answer from the server at all: keep the sale safely queued instead of losing it.
+        return queueOffline()
+      }
+      // The server answered and refused the sale: keep the cart so the cashier can fix and retry.
+      return { success: false, receiptNumber: '', changeDue: finalChange, isOffline: false, error: f.message }
     }
+  }
+
+  function warnStillQueued(count: number): void {
+    useToast().warning(`${count} offline sale(s) could not be synced and are still queued.`)
+  }
+
+  async function syncOfflineQueue(): Promise<{ synced: number; failed: number }> {
+    if (offlineQueue.value.length === 0) {
+      await loadOfflineQueue()
+    }
+    const queued = offlineQueue.value
+    if (queued.length === 0) {
+      return { synced: 0, failed: 0 }
+    }
+
+    // Orders captured before real shifts existed carry placeholder ids the API can never accept.
+    const sendable = queued.filter(o => isUuid(o.sessionId) && isUuid(o.registerId))
+    if (sendable.length === 0) {
+      warnStillQueued(queued.length)
+      return { synced: 0, failed: queued.length }
+    }
+
+    let result: SyncApiResult | undefined
+    try {
+      const res = await $fetch<ApiEnvelope<SyncApiResult>>('/api/v1/pos/sync/batch', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: { orders: sendable.map(buildOrderBody) },
+      })
+      result = res?.data
+    } catch {
+      result = undefined
+    }
+    if (!result) {
+      // The request itself failed: keep everything queued for the next attempt.
+      warnStillQueued(queued.length)
+      return { synced: 0, failed: queued.length }
+    }
+
+    const rejected = new Set((result.failed ?? []).map(f => f.sync_id))
+    const accepted = sendable.filter(o => !rejected.has(o.syncId))
+    for (const o of accepted) {
+      await removeStoredOfflineOrder(o.syncId)
+    }
+    const acceptedIds = new Set(accepted.map(o => o.syncId))
+    offlineQueue.value = queued.filter(o => !acceptedIds.has(o.syncId))
+    if (accepted.length > 0) {
+      useToast().success(`${accepted.length} offline sale(s) synced.`)
+    }
+    if (offlineQueue.value.length > 0) {
+      warnStillQueued(offlineQueue.value.length)
+    }
+    return { synced: accepted.length, failed: offlineQueue.value.length }
   }
 
   return {
@@ -530,10 +714,14 @@ export const usePosCartStore = defineStore('posCart', () => {
     customer,
     orderDiscountPercent,
     appliedCoupon,
+    appliedDiscounts,
+    couponValid,
+    couponMessage,
+    promotionalDiscountAmount,
+    isEvaluatingPromotions,
     payments,
     parkedCarts,
     offlineQueue,
-    session,
     isOnline,
     subtotal,
     discountTotal,
@@ -554,17 +742,17 @@ export const usePosCartStore = defineStore('posCart', () => {
     resetToGuest,
     applyCoupon,
     removeCoupon,
+    evaluatePromotions,
     parkActiveCart,
     recallParkedCart,
     removeParkedCart,
     addPayment,
     removePayment,
     clearPayments,
-    openSession,
-    closeSession,
-    recordSafeDrop,
     completeCheckout,
     syncOfflineQueue,
+    loadOfflineQueue,
+    loadParkedCarts,
   }
 })
 

@@ -1,0 +1,92 @@
+# ==============================================================================
+# Invostar — Simple Docker Compose Setup (Host PostgreSQL + Containerized Redis)
+#
+# Quickstart:
+#   docker compose up -d           # Start Redis, Backend, and Frontend containers
+#   docker compose up -d redis     # Start only Redis container for local host development
+#   docker compose down            # Stop all containers
+#   docker compose logs -f         # Tail logs
+# ==============================================================================
+
+name: invostar
+
+services:
+  # ----------------------------------------------------------------------------
+  # Redis 7 Cache & Pub/Sub Broker
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: invostar-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-invostar_redis_dev_2026}", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-invostar_redis_dev_2026} ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+
+  # ----------------------------------------------------------------------------
+  # Go API Gateway & Backend Microservices
+  # ----------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: invostar-backend
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - APP_ENV=${APP_ENV:-development}
+      - APP_PORT=8080
+      - APP_KEY=${APP_KEY:-dGhpc19pc19hXzMyX2J5dGVfZGV2X2V4YW1wbGVfa2V5XzEyMzQ=}
+      - JWT_SECRET=${JWT_SECRET:-invostar_dev_jwt_secret_min_32_chars_long_2026!}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-invostar_dev_jwt_refresh_secret_min_32_chars_2026!}
+      - DB_HOST=${DOCKER_DB_HOST:-host.docker.internal}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-ninethree}
+      - DB_PASSWORD=${DB_PASSWORD:-}
+      - DB_NAME=${DB_NAME:-db_invostar}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - DATABASE_URL=postgres://${DB_USER:-ninethree}:${DB_PASSWORD:-}@${DOCKER_DB_HOST:-host.docker.internal}:${DB_PORT:-5432}/${DB_NAME:-db_invostar}?sslmode=${DB_SSLMODE:-disable}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-invostar_redis_dev_2026}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ----------------------------------------------------------------------------
+  # Nuxt 3 Frontend Web App & Cashier POS Counter
+  # ----------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: invostar-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST=0.0.0.0
+      - NUXT_API_PROXY_TARGET=http://backend:8080
+      - NUXT_PUBLIC_API_BASE=/api/v1
+      - NUXT_PUBLIC_WS_BASE=${NUXT_PUBLIC_WS_BASE:-ws://localhost:8080/api/v1/collaboration/ws}
+    depends_on:
+      - backend
+
+# ------------------------------------------------------------------------------
+# Persistent Storage Volumes
+# ------------------------------------------------------------------------------
+volumes:
+  redis_data:

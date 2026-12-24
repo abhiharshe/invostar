@@ -3,7 +3,7 @@
     :class="[
       'rounded-lg border bg-white shadow-xs dark:bg-neutral-900',
       'border-neutral-200 dark:border-neutral-800',
-      padded ? 'p-6' : 'p-0',
+      padded ? 'p-4' : 'p-0',
       customClass,
     ]"
   >
@@ -11,7 +11,7 @@
       v-if="$slots.header || title"
       :class="[
         'flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800',
-        padded ? 'pb-4 mb-6' : 'p-6',
+        padded ? 'pb-4 mb-6' : 'p-4',
       ]"
     >
       <slot name="header">
@@ -37,7 +37,7 @@
       v-if="$slots.footer"
       :class="[
         'border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between',
-        padded ? 'pt-4 mt-6' : 'p-6',
+        padded ? 'pt-4 mt-6' : 'p-4',
       ]"
     >
       <slot name="footer" />

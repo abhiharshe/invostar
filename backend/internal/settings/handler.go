@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,10 +12,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/password"
+	"github.com/invostar/invostar/pkg/rbac"
 	"github.com/invostar/invostar/pkg/response"
 )
 
@@ -37,56 +40,67 @@ func (h *Handler) Routes() chi.Router {
 		r.Use(h.authMiddleware)
 	}
 
+	r.Use(authctx.RequireOrganization)
+
+	// Reads of the shared lookups (organization, branches, warehouses, registers, units) stay open
+	// to every signed-in user of the organization: the POS, sales, inventory and procurement
+	// screens fill their pickers from them. Everything that changes configuration, roles or
+	// users, and the admin-only reads, is gated by the registry keys in pkg/rbac.
+	need := rbac.RequirePermission
+	needAny := rbac.RequireAnyPermission
+
 	// Organization Profile
 	r.Get("/organization", h.GetOrganization)
-	r.Put("/organization", h.UpdateOrganization)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/organization", h.UpdateOrganization)
 
 	// Branches
 	r.Get("/branches", h.ListBranches)
-	r.Post("/branches", h.CreateBranch)
-	r.Put("/branches/{id}", h.UpdateBranch)
-	r.Delete("/branches/{id}", h.DeleteBranch)
+	r.With(need(rbac.SettingsBranchManage)).Post("/branches", h.CreateBranch)
+	r.With(need(rbac.SettingsBranchManage)).Put("/branches/{id}", h.UpdateBranch)
+	r.With(need(rbac.SettingsBranchManage)).Delete("/branches/{id}", h.DeleteBranch)
 
 	// Warehouses
 	r.Get("/warehouses", h.ListWarehouses)
-	r.Post("/warehouses", h.CreateWarehouse)
-	r.Put("/warehouses/{id}", h.UpdateWarehouse)
-	r.Delete("/warehouses/{id}", h.DeleteWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Post("/warehouses", h.CreateWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Put("/warehouses/{id}", h.UpdateWarehouse)
+	r.With(need(rbac.SettingsWarehouseManage)).Delete("/warehouses/{id}", h.DeleteWarehouse)
 
 	// Registers / POS Terminals
 	r.Get("/registers", h.ListRegisters)
-	r.Post("/registers", h.CreateRegister)
-	r.Put("/registers/{id}", h.UpdateRegister)
-	r.Delete("/registers/{id}", h.DeleteRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Post("/registers", h.CreateRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Put("/registers/{id}", h.UpdateRegister)
+	r.With(need(rbac.SettingsRegisterManage)).Delete("/registers/{id}", h.DeleteRegister)
 
-	// Dynamic RBAC Roles & Permissions
-	r.Get("/roles", h.ListRoles)
-	r.Post("/roles", h.CreateRole)
-	r.Put("/roles/{id}", h.UpdateRole)
-	r.Delete("/roles/{id}", h.DeleteRole)
-	r.Get("/permissions", h.ListPermissions)
+	// Dynamic RBAC Roles & Permissions (the user form lists roles, so user managers may read them)
+	r.With(needAny(rbac.RbacRoleManage, rbac.RbacUserManage)).Get("/roles", h.ListRoles)
+	r.With(need(rbac.RbacRoleManage)).Post("/roles", h.CreateRole)
+	r.With(need(rbac.RbacRoleManage)).Put("/roles/{id}", h.UpdateRole)
+	r.With(need(rbac.RbacRoleManage)).Delete("/roles/{id}", h.DeleteRole)
+	r.With(need(rbac.RbacRoleManage)).Get("/permissions", h.ListPermissions)
 
 	// Staff / Users Management
-	r.Get("/users", h.ListUsers)
-	r.Post("/users", h.CreateUser)
-	r.Put("/users/{id}", h.UpdateUser)
-	r.Delete("/users/{id}", h.DeleteUser)
+	r.With(need(rbac.RbacUserManage)).Get("/users", h.ListUsers)
+	r.With(need(rbac.RbacUserManage)).Post("/users", h.CreateUser)
+	r.With(need(rbac.RbacUserManage)).Put("/users/{id}", h.UpdateUser)
+	r.With(need(rbac.RbacUserManage)).Delete("/users/{id}", h.DeleteUser)
 
 	// Units of Measure (UOM)
 	r.Get("/uoms", h.ListUOMs)
-	r.Post("/uoms", h.CreateUOM)
+	r.With(need(rbac.SettingsUomManage)).Post("/uoms", h.CreateUOM)
+	r.With(need(rbac.SettingsUomManage)).Put("/uoms/{id}", h.UpdateUOM)
+	r.With(need(rbac.SettingsUomManage)).Delete("/uoms/{id}", h.DeleteUOM)
 
 	// Fiscal Years & Periods
-	r.Get("/fiscal-years", h.ListFiscalYears)
-	r.Post("/fiscal-years", h.CreateFiscalYear)
-	r.Patch("/fiscal-periods/{id}/lock", h.TogglePeriodLock)
+	r.With(needAny(rbac.AccountingFiscalYearManage, rbac.AccountingPeriodLock)).Get("/fiscal-years", h.ListFiscalYears)
+	r.With(need(rbac.AccountingFiscalYearManage)).Post("/fiscal-years", h.CreateFiscalYear)
+	r.With(need(rbac.AccountingPeriodLock)).Patch("/fiscal-periods/{id}/lock", h.TogglePeriodLock)
 
 	// System Preferences & 4-tier Settings
-	r.Get("/system", h.GetSystemSettings)
-	r.Put("/system", h.UpdateSystemSettings)
+	r.With(need(rbac.SettingsGeneralManage)).Get("/system", h.GetSystemSettings)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/system", h.UpdateSystemSettings)
 
 	// Security Audit Logs
-	r.Get("/audit-logs", h.ListAuditLogs)
+	r.With(need(rbac.AuditLogView)).Get("/audit-logs", h.ListAuditLogs)
 
 	return r
 }
@@ -702,6 +716,18 @@ func (h *Handler) ListRoles(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, roles)
 }
 
+func validateGrantablePermissions(id authctx.Identity, requested []string) (string, bool) {
+	if id.IsSuperadmin {
+		return "", true
+	}
+	for _, perm := range requested {
+		if !rbac.Match(perm, id.Permissions) {
+			return perm, false
+		}
+	}
+	return "", true
+}
+
 func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 	id, ok := authctx.FromContext(r.Context())
 	if !ok || id.OrganizationID == uuid.Nil {
@@ -722,6 +748,13 @@ func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 
 	if req.Name == "" {
 		response.Error(w, http.StatusBadRequest, "VALIDATION_FAILED", "Role name is required")
+		return
+	}
+
+	if disallowed, ok := validateGrantablePermissions(id, req.Permissions); !ok {
+		response.Error(w, http.StatusForbidden, "FORBIDDEN", "Cannot grant a permission you do not hold", map[string]string{
+			"disallowed_permission": disallowed,
+		})
 		return
 	}
 
@@ -787,6 +820,13 @@ func (h *Handler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "Malformed request body")
+		return
+	}
+
+	if disallowed, ok := validateGrantablePermissions(id, req.Permissions); !ok {
+		response.Error(w, http.StatusForbidden, "FORBIDDEN", "Cannot grant a permission you do not hold", map[string]string{
+			"disallowed_permission": disallowed,
+		})
 		return
 	}
 
@@ -1112,7 +1152,7 @@ func (h *Handler) ListUOMs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT u.id, u.name, u.symbol, u.is_base_unit, u.conversion_rate, u.decimal_places,
+		SELECT u.id, u.name, COALESCE(u.symbol, u.code), u.is_base_unit, u.conversion_rate, u.decimal_places,
 		       u.is_discrete, u.is_active, c.id, c.name
 		FROM uoms u
 		JOIN uom_categories c ON c.id = u.category_id
@@ -1202,15 +1242,24 @@ func (h *Handler) CreateUOM(w http.ResponseWriter, r *http.Request) {
 	if req.ConversionRate <= 0 {
 		req.ConversionRate = 1.0
 	}
+	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Symbol) == "" {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Name and symbol are required")
+		return
+	}
 
+	// uoms.code is NOT NULL and unique per organization; the symbol doubles as the code.
 	var newID string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO uoms (organization_id, category_id, name, symbol, is_base_unit, conversion_rate, decimal_places, is_discrete, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
+		INSERT INTO uoms (organization_id, category_id, name, code, symbol, is_base_unit, is_base_for_category, conversion_rate, decimal_places, is_discrete, is_active)
+		VALUES ($1, $2, $3, $4, $4, $5, $5, $6, $7, $8, TRUE)
 		RETURNING id
-	`, id.OrganizationID, catID, req.Name, req.Symbol, req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete).Scan(&newID)
+	`, id.OrganizationID, catID, req.Name, strings.TrimSpace(req.Symbol), req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete).Scan(&newID)
 
 	if err != nil {
+		if isPgCode(err, "23505") {
+			response.Error(w, http.StatusConflict, "DUPLICATE_UOM", "A unit with this symbol already exists")
+			return
+		}
 		response.Error(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
@@ -1221,6 +1270,105 @@ func (h *Handler) CreateUOM(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusCreated, map[string]interface{}{"id": newID, "message": "UOM created successfully"})
+}
+
+func isPgCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
+// UpdateUOM edits a unit of measure of the caller's organization. The category cannot change.
+func (h *Handler) UpdateUOM(w http.ResponseWriter, r *http.Request) {
+	id, ok := authctx.FromContext(r.Context())
+	if !ok || id.OrganizationID == uuid.Nil {
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing organization identity")
+		return
+	}
+	uomID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid unit id")
+		return
+	}
+	var req struct {
+		Name           string  `json:"name"`
+		Symbol         string  `json:"symbol"`
+		IsBaseUnit     bool    `json:"is_base_unit"`
+		ConversionRate float64 `json:"conversion_rate"`
+		DecimalPlaces  int     `json:"decimal_places"`
+		IsDiscrete     bool    `json:"is_discrete"`
+		IsActive       *bool   `json:"is_active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_PAYLOAD", "Malformed request body")
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.Symbol = strings.TrimSpace(req.Symbol)
+	if req.Name == "" || req.Symbol == "" {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Name and symbol are required")
+		return
+	}
+	if req.ConversionRate <= 0 {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Conversion rate must be positive")
+		return
+	}
+	if req.DecimalPlaces < 0 || req.DecimalPlaces > 6 {
+		response.Error(w, http.StatusBadRequest, "VALIDATION", "Decimal places must be between 0 and 6")
+		return
+	}
+
+	tag, err := h.db.Exec(r.Context(), `
+		UPDATE uoms
+		SET name = $3, code = $4, symbol = $4, is_base_unit = $5, is_base_for_category = $5,
+		    conversion_rate = $6, decimal_places = $7, is_discrete = $8,
+		    is_active = COALESCE($9, is_active)
+		WHERE id = $1 AND organization_id = $2
+	`, uomID, id.OrganizationID, req.Name, req.Symbol, req.IsBaseUnit, req.ConversionRate, req.DecimalPlaces, req.IsDiscrete, req.IsActive)
+	if err != nil {
+		if isPgCode(err, "23505") {
+			response.Error(w, http.StatusConflict, "DUPLICATE_UOM", "A unit with this symbol already exists")
+			return
+		}
+		slog.Error("Failed to update uom", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to update unit of measure")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Unit of measure not found")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]string{"message": "UOM updated successfully"})
+}
+
+// DeleteUOM removes a unit of measure that nothing references. Every referencing table
+// (products, conversions, stock, documents) holds a RESTRICT foreign key, so an in-use unit is
+// refused by Postgres (23503) and reported as 409; deactivate it instead.
+func (h *Handler) DeleteUOM(w http.ResponseWriter, r *http.Request) {
+	id, ok := authctx.FromContext(r.Context())
+	if !ok || id.OrganizationID == uuid.Nil {
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing organization identity")
+		return
+	}
+	uomID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid unit id")
+		return
+	}
+	tag, err := h.db.Exec(r.Context(), `DELETE FROM uoms WHERE id = $1 AND organization_id = $2`, uomID, id.OrganizationID)
+	if err != nil {
+		if isPgCode(err, "23503") || isPgCode(err, "23001") {
+			response.Error(w, http.StatusConflict, "UOM_IN_USE", "This unit is used by products, conversions or documents; deactivate it instead")
+			return
+		}
+		slog.Error("Failed to delete uom", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to delete unit of measure")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Unit of measure not found")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]string{"message": "UOM deleted successfully"})
 }
 
 // -----------------------------------------------------------------------------
@@ -1391,7 +1539,7 @@ func (h *Handler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT setting_key, setting_value, data_type, category
+		SELECT setting_key, setting_value, data_type, category, is_secret
 		FROM system_settings
 		WHERE organization_id = $1 AND branch_id IS NULL AND register_id IS NULL
 		ORDER BY category ASC, setting_key ASC
@@ -1407,12 +1555,15 @@ func (h *Handler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
 		Value    json.RawMessage `json:"setting_value"`
 		DataType string          `json:"data_type"`
 		Category string          `json:"category"`
+		IsSecret bool            `json:"is_secret"`
+		HasValue bool            `json:"has_value"`
 	}
 
 	settings := []SettingItem{}
 	for rows.Next() {
 		var s SettingItem
-		if err := rows.Scan(&s.Key, &s.Value, &s.DataType, &s.Category); err == nil {
+		if err := rows.Scan(&s.Key, &s.Value, &s.DataType, &s.Category, &s.IsSecret); err == nil {
+			s.Value, s.HasValue = maskSecretValue(s.IsSecret, s.Value)
 			settings = append(settings, s)
 		}
 	}
@@ -1438,8 +1589,30 @@ func (h *Handler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	secretKeys, err := secretKeySet(r.Context(), h.db, id.OrganizationID)
+	if err != nil {
+		slog.Error("settings: load secret keys failed", slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Could not save settings")
+		return
+	}
+
 	b := &pgx.Batch{}
+	queued := 0
 	for key, item := range req {
+		value, isSecret, keep, serr := prepareSecretWrite(secretKeys, key, item.Value)
+		if serr != nil {
+			slog.Error("settings: secret write rejected", slog.String("key", key), slog.String("error", serr.Error()))
+			if errors.Is(serr, ErrSecretsUnavailable) {
+				response.Error(w, http.StatusServiceUnavailable, "SECRETS_UNAVAILABLE", "Secret storage is not configured on the server (APP_KEY)")
+			} else {
+				response.Error(w, http.StatusBadRequest, "INVALID_SECRET", "Secret settings must be strings")
+			}
+			return
+		}
+		if keep {
+			continue
+		}
+		queued++
 		dataType := item.DataType
 		if dataType == "" {
 			dataType = "string"
@@ -1450,19 +1623,20 @@ func (h *Handler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
 		}
 
 		b.Queue(`
-			INSERT INTO system_settings (organization_id, setting_key, setting_value, data_type, category)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO system_settings (organization_id, setting_key, setting_value, data_type, category, is_secret)
+			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (organization_id, COALESCE(branch_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(register_id, '00000000-0000-0000-0000-000000000000'::uuid), setting_key)
-			DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()
-		`, id.OrganizationID, key, item.Value, dataType, category)
+			DO UPDATE SET setting_value = EXCLUDED.setting_value, is_secret = system_settings.is_secret OR EXCLUDED.is_secret, updated_at = NOW()
+		`, id.OrganizationID, key, value, dataType, category, isSecret)
 	}
 
 	br := h.db.SendBatch(r.Context(), b)
 	defer br.Close()
 
-	for range req {
+	for i := 0; i < queued; i++ {
 		if _, err := br.Exec(); err != nil {
-			response.Error(w, http.StatusInternalServerError, "BATCH_ERROR", err.Error())
+			slog.Error("settings: batch write failed", slog.String("error", err.Error()))
+			response.Error(w, http.StatusInternalServerError, "BATCH_ERROR", "Could not save settings")
 			return
 		}
 	}

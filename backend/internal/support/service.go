@@ -10,9 +10,9 @@ import (
 
 var (
 	ErrInvalidStatusTransition = errors.New("invalid support ticket status transition")
-	ErrTicketNotFound           = errors.New("support ticket not found")
-	ErrChannelNotFound          = errors.New("chat channel not found")
-	ErrEmptyMessage             = errors.New("message cannot be empty")
+	ErrTicketNotFound          = errors.New("support ticket not found")
+	ErrChannelNotFound         = errors.New("chat channel not found")
+	ErrEmptyMessage            = errors.New("message cannot be empty")
 )
 
 // TicketStatus represents the support ticket lifecycle state.
@@ -62,7 +62,9 @@ type SupportTicket struct {
 	Status         TicketStatus   `json:"status"`
 	ReporterName   string         `json:"reporter_name"`
 	CustomerPhone  string         `json:"customer_phone,omitempty"`
-	AssignedTo     string         `json:"assigned_to,omitempty"`
+	AssignedTo     string         `json:"assigned_to,omitempty"` // assignee display name
+	AssignedUserID *uuid.UUID     `json:"assigned_user_id,omitempty"`
+	CustomerID     *uuid.UUID     `json:"customer_id,omitempty"`
 	SLADueAt       time.Time      `json:"sla_due_at"`
 	ResolvedAt     *time.Time     `json:"resolved_at,omitempty"`
 	CreatedAt      time.Time      `json:"created_at"`
@@ -76,30 +78,41 @@ type TicketComment struct {
 	TicketID       uuid.UUID `json:"ticket_id"`
 	AuthorName     string    `json:"author_name"`
 	CommentText    string    `json:"comment_text"`
-	IsInternalNote bool      `json:"is_internal_note"` // Hidden from WhatsApp/Customer
+	IsInternalNote bool      `json:"is_internal_note"` // Hidden from customer portal/email
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+type ChatAttachment struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	MimeType  string `json:"mime_type,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
 }
 
 // ChatChannel represents a store room, department room, or transaction thread.
 type ChatChannel struct {
 	ID            uuid.UUID   `json:"id"`
+	BranchID      *uuid.UUID  `json:"branch_id,omitempty"`
 	Name          string      `json:"name"`
 	ChannelType   ChannelType `json:"channel_type"`
 	ReferenceType string      `json:"reference_type,omitempty"` // invoice, stock_transfer, pos_order
 	ReferenceID   *uuid.UUID  `json:"reference_id,omitempty"`
+	IsPrivate     bool        `json:"is_private"`
 	UnreadCount   int         `json:"unread_count"`
 	CreatedAt     time.Time   `json:"created_at"`
 }
 
 // ChatMessage represents a real-time message inside a channel.
 type ChatMessage struct {
-	ID          uuid.UUID `json:"id"`
-	ChannelID   uuid.UUID `json:"channel_id"`
-	SenderName  string    `json:"sender_name"`
-	SenderRole  string    `json:"sender_role"`
-	MessageText string    `json:"message_text"`
-	Attachment  string    `json:"attachment,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          uuid.UUID        `json:"id"`
+	ChannelID   uuid.UUID        `json:"channel_id"`
+	SenderID    uuid.UUID        `json:"sender_id,omitempty"`
+	SenderName  string           `json:"sender_name"`
+	SenderRole  string           `json:"sender_role"`
+	MessageText string           `json:"message_text"`
+	Attachment  string           `json:"attachment,omitempty"`
+	Attachments []ChatAttachment `json:"attachments"`
+	CreatedAt   time.Time        `json:"created_at"`
 }
 
 // Service provides ticketing state machine logic and chat workflows.
@@ -163,4 +176,3 @@ func (s *Service) IsSLAOverdue(ticket SupportTicket, checkTime time.Time) bool {
 	}
 	return checkTime.After(ticket.SLADueAt)
 }
-

@@ -84,3 +84,59 @@ func TestExpiredToken(t *testing.T) {
 	}
 }
 
+func TestRefreshTokenValidation(t *testing.T) {
+	mgr := jwt.New(jwt.Config{
+		Secret:        "test-super-secret-jwt-key-min-32-chars-long!",
+		RefreshSecret: "test-super-secret-refresh-key-min-32-chars!",
+		AccessTTL:     5 * time.Minute,
+		RefreshTTL:    24 * time.Hour,
+	})
+
+	userID := uuid.New()
+	sessionID := uuid.New()
+	claims := jwt.Claims{
+		OrganizationID: uuid.New(),
+		UserID:         userID,
+		SessionID:      sessionID,
+	}
+
+	pair, err := mgr.GenerateTokens(claims)
+	if err != nil {
+		t.Fatalf("failed to generate tokens: %v", err)
+	}
+
+	refreshClaims, err := mgr.ValidateRefreshToken(pair.RefreshToken)
+	if err != nil {
+		t.Fatalf("expected valid refresh token, got err: %v", err)
+	}
+
+	if refreshClaims.Subject != userID.String() {
+		t.Errorf("expected subject %s, got %s", userID.String(), refreshClaims.Subject)
+	}
+	if refreshClaims.ID != sessionID.String() {
+		t.Errorf("expected id %s, got %s", sessionID.String(), refreshClaims.ID)
+	}
+
+	// Test invalid token
+	_, err = mgr.ValidateRefreshToken("invalid.token.payload")
+	if err != jwt.ErrInvalidToken {
+		t.Errorf("expected ErrInvalidToken for garbage string, got %v", err)
+	}
+
+	// Test expired refresh token
+	expMgr := jwt.New(jwt.Config{
+		Secret:        "test-super-secret-jwt-key-min-32-chars-long!",
+		RefreshSecret: "test-super-secret-refresh-key-min-32-chars!",
+		RefreshTTL:    -1 * time.Second,
+	})
+	expPair, err := expMgr.GenerateTokens(claims)
+	if err != nil {
+		t.Fatalf("failed to generate expired tokens: %v", err)
+	}
+	_, err = expMgr.ValidateRefreshToken(expPair.RefreshToken)
+	if err != jwt.ErrExpiredToken {
+		t.Errorf("expected ErrExpiredToken, got %v", err)
+	}
+}
+
+

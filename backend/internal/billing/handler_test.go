@@ -8,12 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"context"
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/testdb"
+	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/shopspring/decimal"
 )
 
 func TestCreateInvoiceAndPaymentLifecycle(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create a Commercial Tax Invoice
@@ -126,20 +129,20 @@ func TestCreateInvoiceAndPaymentLifecycle(t *testing.T) {
 }
 
 func TestQuotationCreationAndConversion(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	// 1. Create a Quotation
 	qt := Quotation{
-		BranchID:        uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
-		CustomerID:      uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
-		CustomerName:    "Alpha Global Retail",
-		ValidUntil:      time.Now().AddDate(0, 0, 15),
-		SubtotalAmount:  decimal.NewFromFloat(1000.00),
-		DiscountAmount:  decimal.Zero,
-		TaxAmount:       decimal.NewFromFloat(100.00),
-		TotalAmount:     decimal.NewFromFloat(1100.00),
-		Notes:           "15-day quote",
+		BranchID:       uuid.MustParse("b1000000-0000-0000-0000-000000000001"),
+		CustomerID:     uuid.MustParse("c1000000-0000-0000-0000-000000000001"),
+		CustomerName:   "Alpha Global Retail",
+		ValidUntil:     time.Now().AddDate(0, 0, 15),
+		SubtotalAmount: decimal.NewFromFloat(1000.00),
+		DiscountAmount: decimal.Zero,
+		TaxAmount:      decimal.NewFromFloat(100.00),
+		TotalAmount:    decimal.NewFromFloat(1100.00),
+		Notes:          "15-day quote",
 		Items: []QuotationItem{
 			{
 				VariantID:           uuid.MustParse("f1000000-0000-0000-0000-000000000001"),
@@ -188,5 +191,159 @@ func TestQuotationCreationAndConversion(t *testing.T) {
 	}
 	if invData["total_amount"].(string) != "1100" && invData["total_amount"].(string) != "1100.00" {
 		t.Errorf("expected total amount 1100, got %v", invData["total_amount"])
+	}
+}
+
+func TestBillingPostgresIntegration(t *testing.T) {
+	// testdb refuses non-local hosts and the dev database, skips when DATABASE_URL is unset, and
+	// removes everything the throwaway org owns (journal entries included).
+	pool := testdb.NewPool(t)
+	org := testdb.NewOrg(t, pool)
+	orgID, branchID, warehouseID := org.ID, org.BranchID, org.WarehouseID
+	customerID := org.NewCustomer(t)
+	variantID, uomID := org.NewVariant(t, "COF-ARA-500")
+	_, err := pool.Exec(context.Background(), `INSERT INTO stock_levels (organization_id, warehouse_id, variant_id, quantity_on_hand)
+		VALUES ($1, $2, $3, 100)`, orgID, warehouseID, variantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewHandler(pool)
+	router := h.Routes()
+
+	// 1. Create Invoice in PostgreSQL
+	invReq := CreateInvoiceRequest{
+		BranchID:         branchID,
+		WarehouseID:      warehouseID,
+		CustomerID:       customerID,
+		PaymentTermsDays: 15,
+		Notes:            "Postgres Integration Test Invoice",
+		Items: []CreateInvoiceLineItem{
+			{
+				VariantID:           variantID,
+				SKU:                 "COF-ARA-500",
+				ProductName:         "Arabica Coffee Beans",
+				UOMID:               uomID,
+				UOMCode:             "PCS",
+				UOMConversionFactor: decimal.NewFromInt(1),
+				Quantity:            decimal.NewFromInt(5),
+				UnitPrice:           decimal.NewFromFloat(50.00),
+				DiscountAmount:      decimal.Zero,
+				TaxRatePercent:      decimal.NewFromInt(5),
+			},
+		},
+	}
+
+	body, _ := json.Marshal(invReq)
+	req := httptest.NewRequest(http.MethodPost, "/invoices", bytes.NewReader(body))
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true,
+		OrganizationID: orgID,
+		UserID:         uuid.New(),
+	}))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 Created from Postgres, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	var res map[string]interface{}
+	_ = json.Unmarshal(rr.Body.Bytes(), &res)
+	createdInv := res["data"].(map[string]interface{})
+	invoiceID := createdInv["id"].(string)
+
+	// Subtotal: 5 * 50 = 250. Tax: 5% of 250 = 12.50. Total: 262.50
+	if total, ok := createdInv["total_amount"].(string); !ok || (total != "262.5" && total != "262.50") {
+		t.Errorf("expected total 262.50, got %v", createdInv["total_amount"])
+	}
+
+	// 2. Fetch Invoice from PostgreSQL via GetInvoice
+	reqGet := httptest.NewRequest(http.MethodGet, "/invoices/"+invoiceID, nil)
+	reqGet = reqGet.WithContext(authctx.WithIdentity(reqGet.Context(), authctx.Identity{IsSuperadmin: true,
+		OrganizationID: orgID,
+		UserID:         uuid.New(),
+	}))
+	rrGet := httptest.NewRecorder()
+	router.ServeHTTP(rrGet, reqGet)
+
+	if rrGet.Code != http.StatusOK {
+		t.Fatalf("expected status 200 from GetInvoice, got %d: %s", rrGet.Code, rrGet.Body.String())
+	}
+
+	// 3. Record Partial Payment in PostgreSQL
+	payReq := RecordPaymentRequest{
+		Amount:        decimal.NewFromFloat(100.00),
+		PaymentMethod: "cash",
+		ReferenceCode: "CASH-INT-01",
+	}
+	payBody, _ := json.Marshal(payReq)
+	reqPay := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/payments", bytes.NewReader(payBody))
+	reqPay = reqPay.WithContext(authctx.WithIdentity(reqPay.Context(), authctx.Identity{IsSuperadmin: true,
+		OrganizationID: orgID,
+		UserID:         uuid.New(),
+	}))
+	rrPay := httptest.NewRecorder()
+	router.ServeHTTP(rrPay, reqPay)
+
+	if rrPay.Code != http.StatusOK {
+		t.Fatalf("expected status 200 from RecordPayment, got %d: %s", rrPay.Code, rrPay.Body.String())
+	}
+
+	// Verify database record updated directly
+	var dbStatus string
+	var dbPaid, dbBalance decimal.Decimal
+	err = pool.QueryRow(context.Background(), "SELECT status, paid_amount, balance_due FROM invoices WHERE id = $1", invoiceID).Scan(&dbStatus, &dbPaid, &dbBalance)
+	if err != nil {
+		t.Fatalf("failed to query invoice from DB: %v", err)
+	}
+	if dbStatus != "partially_paid" {
+		t.Errorf("expected dbStatus partially_paid, got %s", dbStatus)
+	}
+	if !dbPaid.Equal(decimal.NewFromFloat(100.00)) {
+		t.Errorf("expected dbPaid 100.00, got %s", dbPaid.String())
+	}
+	if !dbBalance.Equal(decimal.NewFromFloat(162.50)) {
+		t.Errorf("expected dbBalance 162.50, got %s", dbBalance.String())
+	}
+
+	// 4. List Invoices with tenant boundary
+	reqList := httptest.NewRequest(http.MethodGet, "/invoices", nil)
+	reqList = reqList.WithContext(authctx.WithIdentity(reqList.Context(), authctx.Identity{IsSuperadmin: true,
+		OrganizationID: orgID,
+		UserID:         uuid.New(),
+	}))
+	rrList := httptest.NewRecorder()
+	router.ServeHTTP(rrList, reqList)
+
+	if rrList.Code != http.StatusOK {
+		t.Fatalf("expected status 200 from ListInvoices, got %d: %s", rrList.Code, rrList.Body.String())
+	}
+
+	// 5. Create Credit Note against invoice in PostgreSQL
+	invUUID := uuid.MustParse(invoiceID)
+	cnReq := CreateCreditNoteRequest{
+		InvoiceID: invUUID,
+		Reason:    "Integration test damage return",
+		Items: []CreateCreditLineItem{
+			{
+				VariantID:       variantID,
+				Quantity:        decimal.NewFromInt(1),
+				UnitPrice:       decimal.NewFromFloat(50.00),
+				TaxAmount:       decimal.NewFromFloat(2.50),
+				InventoryAction: "restock",
+			},
+		},
+	}
+	cnBody, _ := json.Marshal(cnReq)
+	reqCN := httptest.NewRequest(http.MethodPost, "/invoices/"+invoiceID+"/credit-notes", bytes.NewReader(cnBody))
+	reqCN = reqCN.WithContext(authctx.WithIdentity(reqCN.Context(), authctx.Identity{IsSuperadmin: true,
+		OrganizationID: orgID,
+		UserID:         uuid.New(),
+	}))
+	rrCN := httptest.NewRecorder()
+	router.ServeHTTP(rrCN, reqCN)
+
+	if rrCN.Code != http.StatusCreated {
+		t.Fatalf("expected status 201 from CreateCreditNote, got %d: %s", rrCN.Code, rrCN.Body.String())
 	}
 }

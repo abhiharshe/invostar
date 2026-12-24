@@ -18,12 +18,12 @@
         <div class="hidden md:flex items-center gap-4 text-xs">
           <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
             <i class="ri-computer-line text-white/70" />
-            <span class="font-medium text-white">{{ posCart.session.registerCode }}</span>
+            <span class="font-medium text-white">{{ register.session.registerCode }}</span>
           </div>
 
           <div class="flex items-center gap-2 bg-black/20 rounded-md px-4 py-2">
             <i class="ri-user-smile-line text-white/70" />
-            <span class="font-normal text-white">{{ posCart.session.cashierName }}</span>
+            <span class="font-normal text-white">{{ register.session.cashierName }}</span>
           </div>
         </div>
       </div>
@@ -71,6 +71,17 @@
             {{ posCart.parkedCarts.length }}
           </span>
           <span class="hidden lg:inline text-white/60">[F10]</span>
+        </button>
+
+        <!-- Order history and returns -->
+        <button
+          v-can="'pos:order:view'"
+          type="button"
+          class="flex items-center gap-2 px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
+          @click="showReturnsDrawer = true"
+        >
+          <i class="ri-history-line text-base" />
+          <span class="hidden sm:inline">Receipts</span>
         </button>
 
         <!-- Cashier Shift / Safe Drop / Z-Report -->
@@ -164,7 +175,23 @@
 
         <!-- Product Grid Tiles -->
         <div class="flex-1 p-4 overflow-y-auto">
-          <div v-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
+          <!-- Loading skeleton -->
+          <div v-if="isLoadingProducts" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div
+              v-for="n in 10"
+              :key="n"
+              class="flex flex-col p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800 animate-pulse space-y-3"
+            >
+              <div class="flex justify-between items-center">
+                <div class="h-3 w-16 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+                <div class="h-3 w-12 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              </div>
+              <div class="h-4 w-3/4 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              <div class="h-6 w-20 bg-neutral-200 dark:bg-neutral-700 rounded-sm mt-2" />
+            </div>
+          </div>
+
+          <div v-else-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
             <i class="ri-search-line text-4xl mb-2 text-neutral-300 dark:text-neutral-600" />
             <p class="text-sm font-medium">No products match your search</p>
             <p class="text-xs text-neutral-500 mt-2">Scan a hardware barcode or clear the filter query.</p>
@@ -363,9 +390,21 @@
             <span class="font-mono">-${{ posCart.discountTotal.toFixed(2) }}</span>
           </div>
 
-          <!-- Tax (VAT 10%) -->
+          <!-- Applied Promotions Breakdown -->
+          <div v-if="posCart.appliedDiscounts.length > 0" class="pl-4 space-y-0.5 border-l-2 border-emerald-500/30">
+            <div
+              v-for="(promo, pIdx) in posCart.appliedDiscounts"
+              :key="pIdx"
+              class="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300"
+            >
+              <span class="truncate max-w-[200px]" :title="promo.description">{{ promo.promotion_name }}</span>
+              <span class="font-mono">-${{ Number(promo.amount).toFixed(2) }}</span>
+            </div>
+          </div>
+
+          <!-- Tax -->
           <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
-            <span>Tax (VAT 10%)</span>
+            <span>Tax</span>
             <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.taxTotal.toFixed(2) }}</span>
           </div>
 
@@ -414,7 +453,7 @@
 
     <!-- Modal 1: Multi-Tender Split Payment Modal (F9) -->
     <div
-      v-if="showPaymentModal"
+      v-show="showPaymentModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-xl rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -597,6 +636,15 @@
         </div>
 
         <!-- Modal Footer Actions -->
+        <div
+          v-if="checkoutError"
+          role="alert"
+          class="mx-6 mb-4 px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+        >
+          <i class="ri-error-warning-line text-base text-status-danger" />
+          <span>{{ checkoutError }}</span>
+        </div>
+
         <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
           <button
             type="button"
@@ -608,12 +656,12 @@
 
           <button
             type="button"
-            :disabled="posCart.totalPaid < posCart.totalDue"
+            :disabled="posCart.totalPaid < posCart.totalDue || isFinalizing"
             class="px-6 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2"
             @click="finalizeSale"
           >
             <i class="ri-check-double-line text-base" />
-            <span>Complete Checkout & Print Receipt</span>
+            <span>{{ isFinalizing ? 'Processing...' : 'Complete Checkout & Print Receipt' }}</span>
           </button>
         </div>
       </div>
@@ -647,8 +695,8 @@
           <div class="space-y-0">
             <div>Receipt: {{ latestOrderReceipt.receiptNumber }}</div>
             <div>Date: {{ new Date().toLocaleString() }}</div>
-            <div>Cashier: {{ posCart.session.cashierName }}</div>
-            <div>Register: {{ posCart.session.registerCode }}</div>
+            <div>Cashier: {{ register.session.cashierName }}</div>
+            <div>Register: {{ register.session.registerCode }}</div>
             <div>Customer: {{ latestOrderReceipt.customerName }}</div>
           </div>
 
@@ -677,7 +725,7 @@
               <span>-${{ latestOrderReceipt.discountTotal.toFixed(2) }}</span>
             </div>
             <div class="flex justify-between">
-              <span>VAT (10%):</span>
+              <span>Tax:</span>
               <span>${{ latestOrderReceipt.taxTotal.toFixed(2) }}</span>
             </div>
             <div class="flex justify-between font-semibold text-sm pt-2">
@@ -730,7 +778,7 @@
 
     <!-- Modal 3: Parked Carts Modal (F10) -->
     <div
-      v-if="showParkedModal"
+      v-show="showParkedModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -799,9 +847,82 @@
       </div>
     </div>
 
+    <!-- Open Shift: sales are blocked until a real cashier shift exists -->
+    <div
+      v-if="needsShift"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/70 backdrop-blur-xs p-4"
+    >
+      <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-6 py-4 bg-primary text-white flex items-center gap-2">
+          <i class="ri-store-2-line text-lg" />
+          <span class="text-base font-semibold font-heading">Open Cashier Shift</span>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <p class="text-xs font-normal text-neutral-600 dark:text-neutral-400">
+            Choose the register and count the opening float. Sales are saved against this shift.
+          </p>
+
+          <div v-if="lastZReport" class="px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/30 text-xs text-neutral-700 dark:text-neutral-300 space-y-2">
+            <div class="font-semibold text-neutral-800 dark:text-neutral-200">Last shift closed</div>
+            <div>Expected ${{ lastZReport.expectedCash.toFixed(2) }} · Counted ${{ lastZReport.countedCash.toFixed(2) }}</div>
+            <div :class="lastZReport.variance === 0 ? 'text-status-success' : 'text-status-danger'">
+              Variance {{ lastZReport.variance >= 0 ? '+' : '-' }}${{ Math.abs(lastZReport.variance).toFixed(2) }}
+            </div>
+          </div>
+
+          <p v-if="register.sessionError" role="alert" class="px-4 py-2 rounded-md border border-status-warning/40 bg-status-warning/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            Could not check for an open shift: {{ register.sessionError }}
+          </p>
+
+          <BaseSelect
+            v-model="selectedRegisterId"
+            label="Register"
+            placeholder="Select a register..."
+            :options="registerOptions"
+            :loading="isLoadingRegisters"
+          />
+
+          <div>
+            <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-2" for="opening-float">Opening float</label>
+            <input
+              id="opening-float"
+              v-model.number="openingFloatInput"
+              type="number"
+              min="0"
+              step="0.01"
+              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
+            />
+          </div>
+
+          <p v-if="shiftError" role="alert" class="px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            {{ shiftError }}
+          </p>
+        </div>
+
+        <div class="px-6 py-4 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+            @click="retryShiftCheck"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            :disabled="isOpeningShift || !selectedRegisterId"
+            class="px-6 py-2 rounded-md bg-primary hover:bg-primary-hover text-primary-contrast text-xs font-semibold disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            @click="openShift"
+          >
+            {{ isOpeningShift ? 'Opening...' : 'Open Shift' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal 4: Cashier Shift Session & Safe Drop & Z-Report -->
     <div
-      v-if="showShiftModal"
+      v-show="showShiftModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-lg rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -816,30 +937,40 @@
         </div>
 
         <div class="p-6 space-y-4">
+          <p v-if="shiftError" role="alert" class="px-4 py-2 rounded-md border border-status-danger/40 bg-status-danger/10 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            {{ shiftError }}
+          </p>
+
           <!-- Session Statistics Grid -->
           <div class="grid grid-cols-2 gap-4">
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Opening Float</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ posCart.session.openingFloat.toFixed(2) }}
+                ${{ register.session.openingFloat.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash In Drawer</span>
               <span class="text-base font-semibold font-mono text-emerald-600 dark:text-emerald-400">
-                ${{ (posCart.session.openingFloat + posCart.session.totalCashSales - posCart.session.totalSafeDrops).toFixed(2) }}
+                ${{ register.expectedCash.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash Sales</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ posCart.session.totalCashSales.toFixed(2) }}
+                ${{ register.session.totalCashSales.toFixed(2) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Safe Drops (Transfers)</span>
               <span class="text-base font-semibold font-mono text-amber-600 dark:text-amber-400">
-                ${{ posCart.session.totalSafeDrops.toFixed(2) }}
+                ${{ register.session.totalSafeDrops.toFixed(2) }}
+              </span>
+            </div>
+            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
+              <span class="text-xs text-neutral-500 block">Cash Refunds</span>
+              <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+                ${{ register.session.totalCashRefunds.toFixed(2) }}
               </span>
             </div>
           </div>
@@ -901,7 +1032,7 @@
 
     <!-- Modal 5: Customer Lookup Modal (F7) -->
     <div
-      v-if="showCustomerModal"
+      v-show="showCustomerModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -923,7 +1054,25 @@
             class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs focus:outline-hidden"
           />
 
-          <div class="space-y-2 max-h-60 overflow-y-auto">
+          <div v-if="isLoadingCustomers" class="space-y-2">
+            <div
+              v-for="n in 4"
+              :key="n"
+              class="w-full p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800/60 animate-pulse flex items-center justify-between"
+            >
+              <div class="space-y-2">
+                <div class="h-3 w-28 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+                <div class="h-2.5 w-20 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+              </div>
+              <div class="h-3 w-12 bg-neutral-200 dark:bg-neutral-700 rounded-sm" />
+            </div>
+          </div>
+
+          <div v-else-if="filteredCustomers.length === 0" class="py-8 text-center text-xs text-neutral-400">
+            No customers found matching search.
+          </div>
+
+          <div v-else class="space-y-2 max-h-60 overflow-y-auto">
             <button
               v-for="c in filteredCustomers"
               :key="c.id || 'guest'"
@@ -963,7 +1112,7 @@
 
     <!-- Modal 6: Discount & Coupon Modal (F4) -->
     <div
-      v-if="showDiscountModal"
+      v-show="showDiscountModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-sm rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -986,15 +1135,22 @@
                 type="text"
                 placeholder="e.g. SAVE10 or PROMO20"
                 class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 uppercase text-xs focus:outline-hidden"
+                @keyup.enter="applyCouponCode"
               />
               <button
                 type="button"
-                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                :disabled="posCart.isEvaluatingPromotions || !couponCodeInput"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors disabled:opacity-50"
                 @click="applyCouponCode"
               >
-                Apply
+                <i v-if="posCart.isEvaluatingPromotions" class="ri-loader-4-line animate-spin mr-1" />
+                <span>Apply</span>
               </button>
             </div>
+            <p v-if="posCart.couponMessage" class="mt-2 text-xs" :class="posCart.couponValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'">
+              <i :class="posCart.couponValid ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'" class="mr-1 inline-block" />
+              <span>{{ posCart.couponMessage }}</span>
+            </p>
           </div>
 
           <div class="border-t border-neutral-200 dark:border-neutral-800 pt-4">
@@ -1036,7 +1192,7 @@
 
     <!-- Modal 7: Keyboard Shortcuts Cheat Sheet (?) -->
     <div
-      v-if="showHelpModal"
+      v-show="showHelpModal"
       class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
     >
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
@@ -1092,22 +1248,48 @@
         </div>
       </div>
     </div>
+
+    <PosReturnsDrawer v-model="showReturnsDrawer" @returned="fetchCatalog" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { usePosCartStore, type CustomerInfo, type CartLineItem } from '~/stores/posCart'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
+import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
+import { useRegisterStore, type ShiftSummary } from '~/stores/register'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
+import { useApi } from '~/composables/useApi'
+import { useToast } from '~/composables/useToast'
+import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
+
+export interface POSProductItem {
+  variantId: string
+  productId: string
+  sku: string
+  name: string
+  productType?: string
+  category: string
+  barcode: string
+  basePrice: number
+  stock: number
+  packagingUnits?: PackagingUnitOption[]
+  taxRate?: number
+}
 
 definePageMeta({
   layout: false,
 })
 
+const api = useApi()
+const toast = useToast()
 const posCart = usePosCartStore()
+const register = useRegisterStore()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const activeCategory = ref('all')
+const isLoadingProducts = ref(false)
+const isLoadingCustomers = ref(false)
 
 // Modals
 const showPaymentModal = ref(false)
@@ -1117,6 +1299,7 @@ const showShiftModal = ref(false)
 const showCustomerModal = ref(false)
 const showDiscountModal = ref(false)
 const showHelpModal = ref(false)
+const showReturnsDrawer = ref(false)
 
 // Payment State
 const selectedTenderMethod = ref<'cash' | 'card' | 'qr' | 'credit'>('cash')
@@ -1127,6 +1310,27 @@ const quickDenominations = [5, 10, 20, 50, 100]
 // Shift State
 const safeDropAmount = ref<number | undefined>(undefined)
 const countedCashAmount = ref<number | undefined>(undefined)
+const shiftError = ref('')
+const checkoutError = ref('')
+const isFinalizing = ref(false)
+const sessionChecked = ref(false)
+const isOpeningShift = ref(false)
+const isLoadingRegisters = ref(false)
+const selectedRegisterId = ref<string | number | null>(null)
+const openingFloatInput = ref<number>(0)
+const registerOptions = ref<SelectOption[]>([])
+const lastZReport = ref<ShiftSummary | null>(null)
+
+interface RegisterRow {
+  id: string
+  name: string
+  code: string
+  branch_name?: string
+  is_active?: boolean
+}
+
+// Sales are blocked until a real shift exists on the server.
+const needsShift = computed(() => sessionChecked.value && !register.hasOpenSession)
 
 // Customer & Discount State
 const customerSearchQuery = ref('')
@@ -1161,8 +1365,8 @@ const categories = [
   { id: 'groceries', name: 'Groceries', icon: 'ri-shopping-basket-line' },
 ]
 
-// Mock Products Catalog
-const catalogProducts = [
+// Initial / Offline Fallback Products Catalog
+const initialProducts: POSProductItem[] = [
   {
     variantId: 'v1000000-0000-0000-0000-000000000001',
     productId: 'p1000000-0000-0000-0000-000000000001',
@@ -1245,13 +1449,104 @@ const catalogProducts = [
   },
 ]
 
-// Customer Directory
-const customersList: CustomerInfo[] = [
+// Initial / Offline Fallback Customer Directory
+const initialCustomers: CustomerInfo[] = [
   { id: 'c1', name: 'Sarah Jenkins', phone: '+1 555-0182', loyaltyPoints: 340, creditBalance: 120.00 },
   { id: 'c2', name: 'Marcus Chen', phone: '+1 555-0193', loyaltyPoints: 1250, creditBalance: 50.00 },
   { id: 'c3', name: 'Elena Rostova', phone: '+1 555-0144', loyaltyPoints: 85, creditBalance: 0.00 },
   { id: 'c4', name: 'TechCorp Office Services', phone: '+1 555-0100', loyaltyPoints: 4800, creditBalance: 1500.00 },
 ]
+
+const catalogProducts = ref<POSProductItem[]>(initialProducts)
+const customersList = ref<CustomerInfo[]>(initialCustomers)
+
+function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
+  const list: POSProductItem[] = []
+  for (const p of rawProducts) {
+    const taxRate = p.tax_rate == null ? undefined : Number(p.tax_rate)
+    if (Array.isArray(p.variants) && p.variants.length > 0) {
+      for (const v of p.variants) {
+        const barcode = (v.barcodes && v.barcodes.length > 0) ? v.barcodes[0] : (v.barcode || '')
+        const packUnits: PackagingUnitOption[] = Array.isArray(v.packaging_units)
+          ? v.packaging_units.map((u: any) => ({
+              id: u.id || u.uom_id,
+              name: u.uom_name || u.name,
+              code: u.uom_code || u.code,
+              conversionFactor: Number(u.conversion_factor || 1),
+              priceOverride: u.custom_retail_price ? Number(u.custom_retail_price) : undefined,
+            }))
+          : []
+
+        list.push({
+          variantId: v.id,
+          productId: p.id,
+          sku: v.sku || p.sku || '',
+          name: v.variant_name && v.variant_name !== 'Standard' ? `${p.name} - ${v.variant_name}` : p.name,
+          productType: p.product_type || 'standard',
+          taxRate,
+          category: (p.category_name || 'general').toLowerCase(),
+          barcode,
+          basePrice: Number(v.retail_price || 0),
+          stock: Number(v.stock_on_hand || 0),
+          packagingUnits: packUnits,
+        })
+      }
+    } else {
+      list.push({
+        variantId: p.variant_id || p.id,
+        productId: p.id,
+        sku: p.sku || '',
+        name: p.name,
+        productType: p.product_type || 'standard',
+        taxRate,
+        category: (p.category_name || 'general').toLowerCase(),
+        barcode: p.barcode || '',
+        basePrice: Number(p.retail_price || p.base_price || 0),
+        stock: Number(p.stock_on_hand || 0),
+        packagingUnits: [],
+      })
+    }
+  }
+  return list
+}
+
+function transformCustomers(rawCustomers: any[]): CustomerInfo[] {
+  return rawCustomers.map((c: any) => ({
+    id: c.id,
+    name: c.name,
+    phone: c.phone || '',
+    loyaltyPoints: c.loyalty_points ? Number(c.loyalty_points) : 0,
+    creditBalance: c.credit_limit ? Number(c.credit_limit) : (c.current_balance ? Number(c.current_balance) : 0),
+  }))
+}
+
+async function fetchCatalog() {
+  isLoadingProducts.value = true
+  try {
+    const res = await api.get<any[]>('/catalog/products?status=active')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      catalogProducts.value = transformCatalogProducts(res.data)
+    }
+  } catch (err) {
+    console.warn('POS: using offline/fallback catalog products:', err)
+  } finally {
+    isLoadingProducts.value = false
+  }
+}
+
+async function fetchCustomers() {
+  isLoadingCustomers.value = true
+  try {
+    const res = await api.get<any[]>('/crm/customers')
+    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+      customersList.value = transformCustomers(res.data)
+    }
+  } catch (err) {
+    console.warn('POS: using offline/fallback customers list:', err)
+  } finally {
+    isLoadingCustomers.value = false
+  }
+}
 
 // Tender Options definition
 const tenderOptions = [
@@ -1263,7 +1558,7 @@ const tenderOptions = [
 
 // Filtered Catalog
 const filteredProducts = computed(() => {
-  return catalogProducts.filter((p) => {
+  return catalogProducts.value.filter((p) => {
     const matchesCat = activeCategory.value === 'all' || p.category === activeCategory.value
     const q = searchQuery.value.toLowerCase().trim()
     if (!q) return matchesCat
@@ -1280,14 +1575,14 @@ const filteredProducts = computed(() => {
 // Filtered Customers
 const filteredCustomers = computed(() => {
   const q = customerSearchQuery.value.toLowerCase().trim()
-  if (!q) return customersList
-  return customersList.filter(
+  if (!q) return customersList.value
+  return customersList.value.filter(
     (c) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
   )
 })
 
 // Product & Cart Actions
-function addProductToCart(p: (typeof catalogProducts)[0]) {
+function addProductToCart(p: POSProductItem) {
   posCart.addItem(p)
 }
 
@@ -1296,7 +1591,7 @@ function handleSearchEnter() {
   if (!q) return
 
   // Check if matches barcode exactly
-  const matched = catalogProducts.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
+  const matched = catalogProducts.value.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
   if (matched) {
     posCart.addItem(matched)
     searchQuery.value = ''
@@ -1335,6 +1630,7 @@ function resumeParked(id: string) {
 
 // Payment Handlers
 function openPaymentModal() {
+  checkoutError.value = ''
   tenderAmountInput.value = undefined
   showPaymentModal.value = true
 }
@@ -1370,7 +1666,61 @@ function addCreditTender() {
   posCart.addPayment('credit', posCart.remainingDue, 'STORE-CREDIT')
 }
 
+async function loadRegisters() {
+  isLoadingRegisters.value = true
+  try {
+    const res = await api.get<RegisterRow[]>('/settings/registers')
+    const rows = (res.success && res.data ? res.data : []).filter(r => r.is_active !== false)
+    registerOptions.value = rows.map(r => ({ value: r.id, label: `${r.name} (${r.code})`, sublabel: r.branch_name }))
+    if (!selectedRegisterId.value && rows.length === 1) {
+      selectedRegisterId.value = rows[0].id
+    }
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not load registers'
+  } finally {
+    isLoadingRegisters.value = false
+  }
+}
+
+async function retryShiftCheck() {
+  shiftError.value = ''
+  await register.loadActiveSession()
+  if (!register.hasOpenSession) {
+    await loadRegisters()
+  }
+}
+
+async function openShift() {
+  if (!selectedRegisterId.value) return
+  if (!(openingFloatInput.value >= 0)) {
+    shiftError.value = 'Opening float cannot be negative'
+    return
+  }
+  isOpeningShift.value = true
+  shiftError.value = ''
+  try {
+    await register.openSession(String(selectedRegisterId.value), openingFloatInput.value)
+    lastZReport.value = null
+    toast.success('Shift opened.')
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not open the shift'
+  } finally {
+    isOpeningShift.value = false
+  }
+}
+
 async function finalizeSale() {
+  if (isFinalizing.value) return
+  checkoutError.value = ''
+  isFinalizing.value = true
+  try {
+    await runFinalizeSale()
+  } finally {
+    isFinalizing.value = false
+  }
+}
+
+async function runFinalizeSale() {
   const itemsSnapshot = JSON.parse(JSON.stringify(posCart.items))
   const subtotalSnapshot = posCart.subtotal
   const discountSnapshot = posCart.discountTotal
@@ -1380,7 +1730,17 @@ async function finalizeSale() {
   const custNameSnapshot = posCart.customer.name
 
   const res = await posCart.completeCheckout()
+  if (!res.success) {
+    // Nothing was sold: the cart and tenders are intact so the cashier can fix the problem and retry.
+    checkoutError.value = res.error || 'The sale could not be completed.'
+    return
+  }
   if (res.success) {
+    if (res.isOffline) {
+      toast.warning(`Sale ${res.receiptNumber} saved on this device. It will sync when back online.`)
+    } else {
+      toast.success(`Sale ${res.receiptNumber} recorded.`)
+    }
     latestOrderReceipt.value = {
       receiptNumber: res.receiptNumber,
       customerName: custNameSnapshot,
@@ -1391,7 +1751,7 @@ async function finalizeSale() {
       totalDue: totalDueSnapshot,
       totalPaid: totalPaidSnapshot,
       changeDue: res.changeDue,
-      receiptHash: `SHA-${Math.random().toString(36).substring(2, 10).toUpperCase()}`,
+      receiptHash: res.receiptHash ? `SHA-${res.receiptHash.slice(0, 8).toUpperCase()}` : (res.isOffline ? 'PENDING-SYNC' : ''),
     }
 
     showPaymentModal.value = false
@@ -1406,17 +1766,29 @@ function printThermalReceipt() {
 }
 
 // Shift Handlers
-function performSafeDrop() {
-  if (safeDropAmount.value && safeDropAmount.value > 0) {
-    posCart.recordSafeDrop(safeDropAmount.value)
+async function performSafeDrop() {
+  if (!(safeDropAmount.value && safeDropAmount.value > 0)) return
+  shiftError.value = ''
+  try {
+    await register.recordSafeDrop(safeDropAmount.value)
     safeDropAmount.value = undefined
+    toast.success('Safe drop recorded.')
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not record the safe drop'
   }
 }
 
-function performCloseSession() {
+async function performCloseSession() {
   const counted = countedCashAmount.value ?? 0
-  posCart.closeSession(counted)
-  showShiftModal.value = false
+  shiftError.value = ''
+  try {
+    lastZReport.value = await register.closeSession(counted)
+    countedCashAmount.value = undefined
+    showShiftModal.value = false
+    toast.success('Shift closed.')
+  } catch (err) {
+    shiftError.value = err instanceof Error ? err.message : 'Could not close the shift'
+  }
 }
 
 // Customer Handlers
@@ -1431,11 +1803,13 @@ function resetWalkInGuest() {
 }
 
 // Discount Handlers
-function applyCouponCode() {
+async function applyCouponCode() {
   if (couponCodeInput.value) {
-    posCart.applyCoupon(couponCodeInput.value, 10)
-    couponCodeInput.value = ''
-    showDiscountModal.value = false
+    const valid = await posCart.applyCoupon(couponCodeInput.value)
+    if (valid) {
+      couponCodeInput.value = ''
+      showDiscountModal.value = false
+    }
   }
 }
 
@@ -1450,6 +1824,9 @@ async function syncOfflineOrders() {
 
 // Global Keyboard Navigation Listener (F1 - F10, Esc)
 function handleGlobalKeys(e: KeyboardEvent) {
+  // No hotkeys while the "Open shift" prompt is blocking the screen.
+  if (needsShift.value) return
+
   // Ignore inside inputs if not a Function key or Esc
   const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
 
@@ -1481,7 +1858,7 @@ function handleGlobalKeys(e: KeyboardEvent) {
       showParkedModal.value = true
       break
     case 'Escape':
-      if (showPaymentModal.value || showReceiptModal.value || showParkedModal.value || showShiftModal.value || showCustomerModal.value || showDiscountModal.value || showHelpModal.value) {
+      if (showPaymentModal.value || showReceiptModal.value || showParkedModal.value || showShiftModal.value || showCustomerModal.value || showDiscountModal.value || showHelpModal.value || showReturnsDrawer.value) {
         showPaymentModal.value = false
         showReceiptModal.value = false
         showParkedModal.value = false
@@ -1489,6 +1866,7 @@ function handleGlobalKeys(e: KeyboardEvent) {
         showCustomerModal.value = false
         showDiscountModal.value = false
         showHelpModal.value = false
+        showReturnsDrawer.value = false
       } else if (isInputFocused) {
         ;(e.target as HTMLElement)?.blur()
       }
@@ -1498,9 +1876,29 @@ function handleGlobalKeys(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleGlobalKeys)
+  }
+  fetchCatalog()
+  fetchCustomers()
+  await register.loadActiveSession()
+  sessionChecked.value = true
+  if (!register.hasOpenSession) {
+    await loadRegisters()
+  }
+})
+
+// After a shift closes, the prompt reappears and needs the register list again.
+watch(() => register.hasOpenSession, (open) => {
+  if (!open && sessionChecked.value && registerOptions.value.length === 0) {
+    loadRegisters()
+  }
+})
+
+watch(showCustomerModal, (val) => {
+  if (val) {
+    fetchCustomers()
   }
 })
 

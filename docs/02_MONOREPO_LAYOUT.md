@@ -10,8 +10,8 @@ Invostar is architected as a modular monorepo supporting a **microservices-based
 
 ```
 invostar/
-├── .agents/                        # AI agent guidelines, custom skills & workflows
-│   └── skills/                     # Domain skills (architecture, POS, accounting, testing)
+├── .claude/                        # Claude Code project config
+│   └── skills/                     # Domain skills (architecture, POS, accounting, testing, RBAC, ...)
 ├── docs/                           # Architecture, specifications, and runbooks (00 to 21)
 │   ├── 00_INDEX.md                 # Master documentation index
 │   ├── 01_ARCHITECTURE.md          # High-level system design and topology

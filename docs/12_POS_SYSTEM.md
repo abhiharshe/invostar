@@ -361,13 +361,37 @@ To guarantee invoice sequence integrity without a centralized database connectio
 - **Batch Upload API:**
   - Endpoint: `POST /api/v1/pos/sync/batch`
   - Payload contains an array of serialized sales orders, line items, tenders, and client timestamps.
-  - **Idempotency Key:** Each transaction is tagged with a client-generated UUID (`sync_id`). If network drops mid-sync, resending the batch is safe; duplicate records are automatically ignored by PostgreSQL `ON CONFLICT (sync_id) DO NOTHING`.
+  - **Idempotency Key:** Each transaction is tagged with a client-generated UUID (`sync_id`). If network drops mid-sync, resending the batch is safe. *Implemented as:* `pos_offline_sync_logs` has `UNIQUE(organization_id, sync_id)`; checkout takes a per-`sync_id` advisory lock, and a repeated id returns the original order (HTTP 200) without touching stock or the journal. Non-UUID ids from older queues are hashed to a stable UUID. Live (online) checkout uses the same `sync_id`, so a sale queued after a network failure cannot be double-counted.
+  - **Result shape:** `{ processed_count, created_count, duplicate_count, failed: [{sync_id, code, message}] }`. Each order is processed in its own transaction; the client removes only accepted orders and keeps rejected ones queued.
 
 ### 9.5 Inventory Overdraft & Conflict Resolution
 When offline sales are reconciled against real-time backend inventory:
 - **Zero-Disruption Principle:** The physical checkout has already occurred and goods have left the counter; the backend **must not** reject synced sales due to low stock.
 - **Overdraft Processing:** If stock is depleted, the backend posts a negative balance or an automated "Offline Adjustment Variance" entry.
 - **Discrepancy Audit Log:** Sync discrepancies are recorded in `pos_offline_sync_logs` for store manager review, alerting the warehouse team of unexpected shrinkage or unrecorded receipts.
-- **Preserved Accounting Timestamp:** Reconciled journal entries are posted with the **original client transaction timestamp** rather than the sync arrival time, preserving financial year and period lock integrity.
+- **Preserved Accounting Timestamp:** Reconciled journal entries are posted with the **original client transaction timestamp** rather than the sync arrival time, preserving financial year and period lock integrity. *(Not yet implemented: the order's `created_at` keeps the client time, but the journal entry date is the sync date. Tracked as Task 9.6.)*
 
+> **Implementation status (2026-11-28):** offline orders are accepted even when the shift has since closed and even when they overdraw stock; an overdraft is recorded as `status = overdraft_flagged` with `inventory_variance_qty` in `pos_offline_sync_logs`. Online checkout, by contrast, rejects an oversell with `409 INSUFFICIENT_STOCK` unless `pos.prevent_negative_stock` is `false` (resolved register, then branch, then organization; default `true`).
+
+---
+
+## 10. Shift & Checkout API Contract (as implemented)
+
+All amounts are exact decimals; the organization and cashier always come from the authenticated identity, never from the request.
+
+| Endpoint | Behavior |
+| :--- | :--- |
+| `POST /api/v1/pos/sessions/open` (`pos:session:open`) | Opens a shift for the caller on an active register of their organization. `409 SESSION_ALREADY_OPEN` if the register already has an open shift (enforced by a partial unique index). |
+| `GET /api/v1/pos/sessions/active` | The caller's open shift (optionally `?register_id=`) with running totals computed from stored orders: cash sales (net of change), non-cash sales, safe drops. `404 NO_ACTIVE_SESSION` when none. |
+| `POST /api/v1/pos/sessions/safe-drop` (`pos:session:safe_drop`) | Records a drop in `pos_safe_drops`; only the shift owner (or a superadmin) on an open shift. |
+| `POST /api/v1/pos/sessions/close` (`pos:session:close`) | Expected cash = opening float + cash sales - cash refunds - safe drops; stores counted, expected and variance. `409 SESSION_CLOSED` if already closed. |
+| `POST /api/v1/pos/orders` | One transaction: validates payments cover the total (change only against cash tendered) -> locks the session -> resolves every variant inside the tenant -> writes `pos_orders`, `pos_order_items` (base-UOM quantity), `pos_order_payments` (cash rows store the amount kept after change; `tendered_amount` keeps what was handed over) -> deducts stock in stable variant order with `SELECT ... FOR UPDATE` and one `stock_ledger_entries` row per deduction -> posts the journal (`PostSaleTx`: Dr cash, Cr POS revenue, Cr sales-tax payable) -> records the `sync_id`. Any failure rolls everything back. Branch and warehouse come from the register. |
+| `GET /api/v1/pos/orders` (`pos:order:view`) | Order history, newest first: `page`, `per_page` (max 100), `search` (receipt number or customer). Includes `returned_amount`. |
+| `GET /api/v1/pos/orders/{id}` (`pos:order:view`) | Receipt detail, scoped to the organization (`404` for another tenant's order). Each line has `id`, `returned_quantity` and `charged_total`. |
+| `POST /api/v1/pos/orders/{id}/return` (`pos:return:process`) | Body: `request_id` (retry key), `session_id` (the caller's open shift), `refund_method` (`cash`, `card`, `qr`), `reason`, `items[{order_item_id, quantity, inventory_action}]`. Refunds are computed from what was charged; returned quantity can never exceed sold. `restock` puts stock back into the shift's warehouse (composites restore their components) and reverses COGS; `quarantine_damaged` and `write_off` do not. Posts Dr POS revenue, Dr sales-tax payable, Cr cash (1010) or bank (1020). The order stays `completed`. |
+| `POST /api/v1/pos/sync/batch` | Offline orders; see section 9.4 and 9.5. |
+
+Stock rules: service products deduct nothing; composite products with `auto_explode_in_pos` deduct their components (quantity x component quantity) instead of themselves; quantities for the same variant across lines are combined before locking.
+
+Known limitations: order history and returns are organization-scoped, not branch-scoped; a composite line sold before migration `000014` cannot be restocked automatically; no exchanges and no refunds to store credit.
 

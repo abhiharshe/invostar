@@ -49,7 +49,7 @@ Permissions are defined in a structured hierarchy:
 | | Adjustments | `inventory:adjust:create` | Create shrinkage, damage, or audit adjustment |
 | **Invoicing** | Invoices | `invoicing:invoice:create` | Generate B2B tax invoices |
 | | | `invoicing:invoice:approve`| Finalize and issue invoices |
-| | | `invoicing:credit_note` | Issue sales return credit notes |
+| | | `invoicing:credit_note:create` | Issue sales return credit notes |
 | **Accounting** | Ledger | `accounting:journal:view` | Inspect general ledger entries |
 | | | `accounting:journal:post` | Create manual adjusting journal entries |
 | | Reports | `accounting:report:financial`| View P&L, Balance Sheet, and Trial Balance |
@@ -57,9 +57,9 @@ Permissions are defined in a structured hierarchy:
 | | | `chat:broadcast:send` | Send urgent broadcast announcements |
 | | Tickets | `tickets:ticket:view` | Access support tickets |
 | | | `tickets:ticket:manage` | Assign, prioritize, and close support tickets |
-| **WhatsApp** | Messages | `whatsapp:message:send` | Dispatch manual WhatsApp messages or invoices |
-| | Templates | `whatsapp:template:manage` | Configure Meta WhatsApp HSM templates |
 | **RBAC** | Roles | `rbac:role:manage` | Create, edit, and assign roles and permissions |
+
+> **Source of truth:** the code registry `backend/pkg/rbac/permissions.go` (`Registry`, 76 keys), mirrored in `backend/seeds/01_system_seed.sql` and migration `000011_permission_registry`; unit tests fail if they drift. The matrix above is the original subset: the registry also defines procurement, CRM, tax, reports, settings, audit, chat, promotions and further accounting/inventory/invoicing/POS keys (`pos:order:view`, `pos:order:create`, `accounting:period:lock`, ...). Two keys were renamed to the standard three-part form: `promotions:manage` -> `promotions:promotion:manage`, `invoicing:credit_note` -> `invoicing:credit_note:create`.
 
 ---
 
@@ -186,27 +186,55 @@ Any creation of a role, modification of permissions, or assignment of a role to 
 
 ## 6. Settings & RBAC REST API Reference
 
-All routes are mounted under `/api/v1/settings` and require authenticated session context:
+The canonical permission registry lives in `backend/pkg/rbac/permissions.go` (mirrored in `backend/seeds/01_system_seed.sql` and migration `000011_permission_registry`). Shared lookup reads (`organization`, `branches`, `warehouses`, `registers`, `uoms`) stay open to any authenticated user in the organization because POS, sales, inventory, and procurement pickers read them. All mutating routes and admin-only reads are enforced server-side in `backend/internal/settings/handler.go` (`Routes()`):
 
-| Endpoint | Method | Permission Required | Description |
+| Endpoint | Method | Permission Required (`pkg/rbac`) | Description |
 | :--- | :---: | :--- | :--- |
-| `/api/v1/settings/organization` | `GET` | `settings:system:view` | Fetch active organization legal profile, tax ID, and timezone |
-| `/api/v1/settings/organization` | `PUT` | `settings:system:manage` | Update organization trade details and tax settings |
-| `/api/v1/settings/branches` | `GET`, `POST` | `settings:branch:view`, `settings:branch:manage` | List branches or register new store outlet |
+| `/api/v1/settings/organization` | `GET` | *(Authenticated)* | Fetch active organization legal profile, tax ID, and timezone |
+| `/api/v1/settings/organization` | `PUT` | `settings:general:manage` | Update organization trade details and tax settings |
+| `/api/v1/settings/branches` | `GET`, `POST` | *(Open)*, `settings:branch:manage` | List branches or register new store outlet |
 | `/api/v1/settings/branches/{id}` | `PUT`, `DELETE` | `settings:branch:manage` | Update or soft-deactivate store branch |
-| `/api/v1/settings/warehouses` | `GET`, `POST` | `inventory:stock:view`, `settings:branch:manage` | List warehouses or provision new stock facility |
-| `/api/v1/settings/warehouses/{id}` | `PUT`, `DELETE` | `settings:branch:manage` | Update or soft-deactivate warehouse |
-| `/api/v1/settings/registers` | `GET`, `POST` | `pos:register:view`, `pos:register:manage` | List POS terminals with ESC/POS printer profiles |
-| `/api/v1/settings/registers/{id}` | `PUT`, `DELETE` | `pos:register:manage` | Update POS hardware settings or deactivate register |
-| `/api/v1/settings/roles` | `GET`, `POST` | `users:role:view`, `users:role:manage` | List custom roles or build dynamic role with permission matrix |
-| `/api/v1/settings/roles/{id}` | `PUT`, `DELETE` | `users:role:manage` | Modify permissions on role or delete non-system role |
-| `/api/v1/settings/permissions` | `GET` | `users:role:view` | Return domain-grouped permission catalog for matrix selector |
-| `/api/v1/settings/users` | `GET`, `POST` | `users:staff:view`, `users:staff:manage` | List staff accounts or onboard new user with branch & role assignment |
-| `/api/v1/settings/users/{id}` | `PUT`, `DELETE` | `users:staff:manage` | Update user roles/branches or revoke system access |
-| `/api/v1/settings/uoms` | `GET`, `POST` | `catalog:uom:view`, `catalog:uom:manage` | List units of measure or create conversion ratios |
-| `/api/v1/settings/fiscal-years` | `GET`, `POST` | `accounting:fiscal:view`, `accounting:fiscal:manage` | List fiscal years or initialize new 12-month calendar |
-| `/api/v1/settings/fiscal-periods/{id}/lock` | `PATCH` | `accounting:fiscal:manage` | Lock or unlock accounting period (OPEN, SOFT_LOCK, HARD_LOCK) |
-| `/api/v1/settings/system` | `GET`, `PUT` | `settings:system:view`, `settings:system:manage` | Read or update 4-tier configuration parameters |
-| `/api/v1/settings/audit-logs` | `GET` | `system:audit:view` | View security mutation ledger & configuration audit trail |
+| `/api/v1/settings/warehouses` | `GET`, `POST` | *(Open)*, `settings:warehouse:manage` | List warehouses or provision new stock facility |
+| `/api/v1/settings/warehouses/{id}` | `PUT`, `DELETE` | `settings:warehouse:manage` | Update or soft-deactivate warehouse |
+| `/api/v1/settings/registers` | `GET`, `POST` | *(Open)*, `settings:register:manage` | List POS terminals with ESC/POS printer profiles |
+| `/api/v1/settings/registers/{id}` | `PUT`, `DELETE` | `settings:register:manage` | Update POS hardware settings or deactivate register |
+| `/api/v1/settings/roles` | `GET`, `POST` | `rbac:role:manage` \| `rbac:user:manage`, `rbac:role:manage` | List roles or create dynamic role with permission matrix |
+| `/api/v1/settings/roles/{id}` | `PUT`, `DELETE` | `rbac:role:manage` | Modify permissions on role or delete non-system role |
+| `/api/v1/settings/permissions` | `GET` | `rbac:role:manage` | Return domain-grouped permission catalog for matrix selector |
+| `/api/v1/settings/users` | `GET`, `POST` | `rbac:user:manage` | List staff accounts or onboard new user with branch & role assignment |
+| `/api/v1/settings/users/{id}` | `PUT`, `DELETE` | `rbac:user:manage` | Update user roles/branches or revoke system access |
+| `/api/v1/settings/uoms` | `GET`, `POST` | *(Open)*, `settings:uom:manage` | List units of measure or create conversion ratios |
+| `/api/v1/settings/fiscal-years` | `GET`, `POST` | `accounting:fiscal_year:manage` \| `accounting:period:lock`, `accounting:fiscal_year:manage` | List fiscal years or initialize new 12-month calendar |
+| `/api/v1/settings/fiscal-periods/{id}/lock` | `PATCH` | `accounting:period:lock` | Lock or unlock accounting period (`open`, `soft_closed`, `hard_closed`) |
+| `/api/v1/settings/system` | `GET`, `PUT` | `settings:general:manage` | Read or update 4-tier configuration parameters |
+| `/api/v1/settings/audit-logs` | `GET` | `audit:log:view` | View security mutation ledger & configuration audit trail |
 
+---
+
+## 7. System Roles & Default Grants
+
+Every organization gets five system roles (`is_system = TRUE`), created by seed 02, by onboarding and (for existing organizations) by migration `000011`. The grant table lives in code in `backend/pkg/rbac/roles.go` (`SystemRoles`); parity tests compare it with `seeds/02_essential_seed.sql` and the migration.
+
+| Role | Intent | Grants |
+| :--- | :--- | :--- |
+| **Organization Owner** | Full unrestricted access | Every registry permission (`AllPermissions`) |
+| **Store Manager** | POS supervision, inventory, sales reports | POS (incl. price override, void, returns, orders), catalog, inventory, reports, and the other keys listed in `roles.go` |
+| **Cashier** | Checkout counter | POS session, cart, order and return permissions, product view |
+| **Warehouse Supervisor** | Stock intake, adjustments, dispatch | Inventory, procurement receiving, product view |
+| **Staff Accountant** | Ledger, tax, financial reports | Accounting, tax, reports, invoice/bill views |
+
+The migration only adds grants and never removes them, and it never touches non-system (custom) roles. Superadmin users bypass checks with `*:*:*`.
+
+---
+
+## 8. Adding a Permission
+
+1. Add the constant and a `Registry` entry (code, domain, resource, action, name, description) in `backend/pkg/rbac/permissions.go`. Names and descriptions must not contain a single quote (the seed parity test parses the SQL).
+2. Add the row to `backend/seeds/01_system_seed.sql`.
+3. Add it to the `SystemRoles` grants in `roles.go` for the roles that should hold it, and mirror the grants in `seeds/02_essential_seed.sql`.
+4. Write a new numbered migration that inserts the permission and its system-role grants for existing organizations (copy the pattern in `000011_permission_registry`; insert-if-missing, never delete grants).
+5. Protect the route with `rbac.RequirePermission(rbac.<Constant>)` (or `RequireAny` when several keys qualify) and gate the UI with `v-can` / `usePermissions().can('<same string>')`.
+6. Run `make test-backend-db`; the registry, seed and migration parity tests must pass.
+
+Note: permissions are carried in the JWT, so a user only receives a newly granted or renamed permission after logging in again or refreshing their token.
 

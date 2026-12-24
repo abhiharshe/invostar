@@ -10,6 +10,14 @@ export default defineNuxtConfig({
     '@nuxtjs/color-mode',
   ],
 
+  components: [
+    {
+      path: '~/components/common',
+      pathPrefix: false,
+    },
+    '~/components',
+  ],
+
   colorMode: {
     classSuffix: '', // Applies 'dark' class directly without suffix
     preference: 'system',
@@ -28,7 +36,13 @@ export default defineNuxtConfig({
     ],
   },
 
+  // Needed by server/api/v1/support/ws.ts.
+  nitro: {
+    experimental: { websocket: true },
+  },
+
   runtimeConfig: {
+    apiProxyTarget: process.env.NUXT_API_PROXY_TARGET || 'http://localhost:8080',
     public: {
       apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api/v1',
       wsBase: process.env.NUXT_PUBLIC_WS_BASE || '/api/v1/collaboration/ws',

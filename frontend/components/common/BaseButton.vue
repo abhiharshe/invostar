@@ -1,6 +1,6 @@
 <script setup lang="ts">
 interface Props {
-  variant?: 'primary' | 'outline' | 'ghost' | 'danger'
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger'
   size?: 'sm' | 'md' | 'lg'
   icon?: string
   iconPosition?: 'left' | 'right'
@@ -18,7 +18,7 @@ const props = withDefaults(defineProps<Props>(), {
   type: 'button',
 })
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'click', event: MouseEvent): void
 }>()
 
@@ -26,6 +26,8 @@ const variantClasses = computed(() => {
   switch (props.variant) {
     case 'primary':
       return 'bg-[#766a7a] hover:bg-[#5f5462] active:bg-[#5f5462] text-white border-transparent'
+    case 'secondary':
+      return 'bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 border-neutral-200 dark:border-neutral-700'
     case 'outline':
       return 'bg-transparent hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700'
     case 'ghost':
@@ -56,7 +58,7 @@ const sizeClasses = computed(() => {
     :disabled="disabled || loading"
     class="inline-flex items-center justify-center font-medium border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none focus:outline-none focus:ring-2 focus:ring-[#766a7a] focus:ring-offset-2 dark:focus:ring-offset-neutral-900"
     :class="[variantClasses, sizeClasses]"
-    @click="$emit('click', $event)"
+    @click="emit('click', $event)"
   >
     <!-- Loading spinner icon -->
     <i v-if="loading" class="ri-loader-4-line animate-spin" />

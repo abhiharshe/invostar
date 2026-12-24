@@ -23,10 +23,11 @@ Use this skill when implementing services, calculations, API handlers, or databa
    - Payments recorded as unearned customer deposits until final tax invoice generation.
 3. **Commercial Tax Invoice:**
    - Establishes customer Accounts Receivable balance and statutory tax liability.
-   - Posts balanced entry:
-     - **Debit:** `1030 Accounts Receivable` (Total)
-     - **Credit:** `4010 Sales Revenue` (Subtotal minus Discounts)
-     - **Credit:** `2020 Tax Output Payable` (Tax Amount)
+   - Posts a balanced entry in the same transaction as the invoice insert:
+     - **Debit:** Accounts Receivable (Total)
+     - **Credit:** B2B Sales Revenue (Subtotal minus Discounts)
+     - **Credit:** Sales-tax payable (Tax Amount; skip the line if zero)
+   - Accounts come from the single standard chart (`accounting.Acct*` constants: AR 1200, B2B revenue 4020, sales-tax payable 2110). See `invostar-accounting-ledger` §2; never hardcode a literal number.
 4. **Delivery Challans:**
    - Physical dispatch note with driver and vehicle metadata.
    - Decrements warehouse inventory if not already deducted upon invoice issuance.
@@ -78,11 +79,11 @@ $$\text{Effective Unit Cost} = \text{Base Purchase Price} + \frac{\text{Allocate
 1. **Credit Note (Sales Return / Pricing Adjustment):**
    - Linked to original Tax Invoice.
    - Reverses sales revenue and output tax liability.
-   - If goods are restocked: restores inventory asset (`1040`) and reverses COGS (`5010`).
+   - If goods are restocked: restores the inventory asset and reverses COGS (accounts per `invostar-accounting-ledger` §2).
    - Customer can allocate credit to future open invoices or request a cash/bank refund.
 2. **Debit Note (Purchase Return / Vendor Deduction):**
    - Linked to original Vendor Bill.
-   - Reduces Accounts Payable liability to the vendor (`2010`).
+   - Reduces Accounts Payable liability to the vendor.
    - Decrements inventory asset balance or writes off expense.
 
 ---
@@ -93,6 +94,15 @@ $$\text{Effective Unit Cost} = \text{Base Purchase Price} + \frac{\text{Allocate
    - Every invoice and bill records `currency_code`, `exchange_rate`, line amounts in transaction currency, and base currency equivalents (`base_total_amount = total_amount * exchange_rate`).
 2. **Settlement Currency Fluctuations:**
    $$\Delta \text{FX} = \text{Payment in Base Currency} - \text{Invoice Value in Base Currency}$$
-   - If $\Delta \text{FX} > 0$ on Customer AR: Credit `4080 Realized Foreign Exchange Gain`.
-   - If $\Delta \text{FX} < 0$ on Customer AR: Debit `6040 Realized Foreign Exchange Loss`.
+   - If $\Delta \text{FX} > 0$ on Customer AR: Credit a Realized FX Gain account.
+   - If $\Delta \text{FX} < 0$ on Customer AR: Debit a Realized FX Loss account.
+   - FX gain/loss accounts exist in the chart (`AcctFXGain` 4080, `AcctFXLoss` 6040), but nothing posts to them yet. Multi-currency (`currency_code`/`exchange_rate`) is still a backlog item (TASKS 6.8): ask before building on it.
+
+---
+
+## 7. Money rules specific to this module
+
+- Quantities and unit prices `NUMERIC(15,4)`, totals `NUMERIC(15,2)`; all `decimal.Decimal` with explicit Half-Up rounding.
+- Invoice/GRN/payment status changes and balance updates use `SELECT … FOR UPDATE` on the parent row inside the transaction (existing handlers do this; keep it).
+- Never hard-delete financial documents; void/cancel with a reversing journal (cancel endpoint is still TASKS 6.7).
 

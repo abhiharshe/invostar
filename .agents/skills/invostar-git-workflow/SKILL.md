@@ -58,22 +58,32 @@ Follow the **Conventional Commits** specification:
 ### Step 3: Verification & Test Execution
 Before merging any feature branch, all automated suites must pass:
 ```bash
-# Backend unit & race tests
+# Backend unit & race tests (watch for SKIPped Postgres integration tests)
 cd backend && go test -v -race ./...
 
-# Frontend Playwright E2E tests
-cd frontend && npx playwright test
+# Frontend unit tests, then Playwright E2E
+cd frontend && npm run test:unit
+cd frontend && npm run test:e2e
 ```
+See `invostar-testing` for what a green run does and does not prove.
 
 ### Step 4: Documentation Synchronization
 Never close or merge a branch without updating:
-1. Master task tracker in `TASKS.md`
-2. Architectural docs in `docs/` (e.g. `docs/04_FRONTEND_STRUCTURE.md`)
+1. `TASKS.md` (group tracker) and `PROJECT_STATE.md` (check off / add backlog items, correct the CRUD matrix and stub lists; this file is the live status, `TASKS.md` alone is stale)
+2. Architectural docs in `docs/` (e.g. `docs/04_FRONTEND_STRUCTURE.md`, `docs/06_DATABASE.md` for schema changes)
 
 ### Step 5: Clean Merge Protocol
-Once manual UAT and automated tests succeed:
+Once manual UAT and automated tests succeed, the **user** decides to merge:
 ```bash
 git checkout main
 git merge --no-ff feat/<module-name>
 git push origin main
 ```
+
+## 3. Agent safety rules (override anything above)
+
+- **Never commit, merge, push, rebase or delete branches unless the user asks for that action in this conversation.** Approval for one commit is not approval for the next.
+- Never push to or commit directly on `main`; branch first.
+- Stage specific files by name; never `git add -A` (avoid `.env`, `frontend/test-results/`, `backend/bin/`, `node_modules`).
+- Commit messages follow Conventional Commits above; include scope (`feat(billing): …`).
+- Do not use `--no-verify`, force-push, or `reset --hard` without explicit instruction.

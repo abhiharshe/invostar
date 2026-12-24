@@ -14,8 +14,7 @@ Invostar is a high-performance, modular ERP application designed for retail, who
 5. **Dynamic Multi-Tax Engine:** Configurable for VAT, GST (split CGST/SGST/IGST), US/Canadian sales taxes, compound taxes, and inclusive/exclusive price calculations.
 6. **Double-Entry Accounting Ledger:** Automated balanced journal entries originating from all financial and inventory transactions, with real-time financial reporting (P&L, Balance Sheet, Trial Balance).
 7. **Dynamic RBAC:** Runtime creation of custom roles with granular `<domain>:<resource>:<action>` permissions and multi-branch scoping.
-8. **WhatsApp Cloud API Integration:** Automated digital POS e-receipts, tax invoices, payment links, and two-way customer support chat.
-9. **Internal Team Chat & Support Desk:** Real-time branch staff messaging, transaction-linked discussion threads, and a support ticket escalation engine.
+8. **Internal Team Chat & Support Desk:** Real-time branch staff messaging, transaction-linked discussion threads, and a support ticket escalation engine.
 
 ---
 
@@ -130,16 +129,15 @@ Detailed documentation is maintained in the `docs/` directory:
 - [docs/15_TAX_ENGINE.md](docs/15_TAX_ENGINE.md): Dynamic Multi-Tax calculation specification (VAT, GST, compound taxes).
 - [docs/16_FINANCIAL_YEAR_MANAGEMENT.md](docs/16_FINANCIAL_YEAR_MANAGEMENT.md): Fiscal years, accounting period locks (soft/hard close), automated year-end closing entries, and fiscal sequence resets.
 - [docs/17_REPORTS_AND_ANALYTICS.md](docs/17_REPORTS_AND_ANALYTICS.md): Business intelligence dashboards, filter matrix, exports (PDF, Excel, CSV, Thermal), async generator, and 7 report domains.
-- [docs/18_WHATSAPP_INTEGRATION.md](docs/18_WHATSAPP_INTEGRATION.md): WhatsApp Cloud API, digital receipts, e-invoices, and two-way chat.
 - [docs/19_INTERNAL_CHAT_AND_TICKETS.md](docs/19_INTERNAL_CHAT_AND_TICKETS.md): Real-time team messaging, transaction threads, and support ticketing.
 - [docs/20_TESTING.md](docs/20_TESTING.md): Testing strategy, coverage standards, and CI pipelines.
 - [docs/21_DEVELOPMENT_AND_DEPLOYMENT.md](docs/21_DEVELOPMENT_AND_DEPLOYMENT.md): Local development runbook, Docker Compose environment, production deployment, and Makefile.
-
+- [PROJECT_STATE.md]: The current project state & status, bugs, missing features, new requrirements, in-complete and complete tasks etc
 ---
 
 ## 7. AI Skills Available in this Project
 
-Project-specific AI skills are housed in `.agents/skills/`:
+Project-specific AI skills are housed in `.claude/skills/` (real files, no symlinks):
 - `invostar-architecture`: Architectural guidelines for Go + Nuxt 3 Clean Architecture and microservices.
 - `invostar-frontend-ui`: Strict UI/UX, Remix-icons, Tailwind v4, spacing multiple-of-2, and component guardrails.
 - `invostar-pos-barcode`: High-Speed Web POS, scanner wedge listener, offline survivability, and ESC/POS thermal receipts.
@@ -147,3 +145,7 @@ Project-specific AI skills are housed in `.agents/skills/`:
 - `invostar-accounting-ledger`: Double-entry accounting principles, COA design, and automatic journal triggers.
 - `invostar-database-pgx`: PostgreSQL 16+ pgx/v5 repository patterns, tenant isolation, and row-level locking.
 - `invostar-testing`: Test execution runbook, test fixtures, and mock strategies for backend and frontend.
+- `invostar-backend-module`: Step-by-step recipe and known pitfalls for adding Go endpoints/domains.
+- `invostar-rbac`: Permission registry, backend/frontend enforcement, and current enforcement gaps.
+- `invostar-git-workflow`: Branching, Conventional Commits, docs synchronization, and agent git safety rules.
+- `karpathy-guidelines`: General behavior rules (state assumptions, simplicity, surgical changes, verifiable goals). See `CLAUDE.md` for precedence.

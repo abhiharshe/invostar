@@ -274,13 +274,17 @@ async function handleLogin() {
         res.data.organization?.name
       )
 
-      if (res.data.user.branch_id) {
+      const resolvedBranchId = res.data.branch?.id || res.data.user.branch_id
+      if (resolvedBranchId) {
         authStore.setActiveBranch({
-          id: res.data.user.branch_id,
+          id: resolvedBranchId,
           name: res.data.branch?.name || 'Assigned Branch',
           code: res.data.branch?.code || 'BR-01',
+          is_active: true,
         })
       }
+
+      await authStore.hydrateSession(true)
 
       const redirect = (route.query.redirect as string) || '/'
       await navigateTo(redirect)
@@ -315,6 +319,16 @@ async function handlePinLogin() {
         res.data.tokens,
         res.data.organization?.name
       )
+      const resolvedBranchId = res.data.branch?.id || res.data.user?.branch_id
+      if (resolvedBranchId) {
+        authStore.setActiveBranch({
+          id: resolvedBranchId,
+          name: res.data.branch?.name || 'Assigned Branch',
+          code: res.data.branch?.code || 'BR-01',
+          is_active: true,
+        })
+      }
+      await authStore.hydrateSession(true)
       await navigateTo('/pos')
     } else {
       errorMessage.value = res.error?.message || 'Invalid cashier badge or PIN.'

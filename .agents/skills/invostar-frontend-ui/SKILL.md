@@ -1,93 +1,66 @@
 ---
 name: invostar-frontend-ui
 description: >-
-  Rules, constraints, and component implementation patterns for Nuxt 3 (Vue 3, TypeScript, Vite)
-  and Tailwind CSS v4+. Use when authoring frontend pages, Vue components, design system atoms,
-  or refactoring UI code in Invostar.
+  Rules, constraints, and component patterns for Nuxt 3 (Vue 3, TypeScript, Vite) and
+  Tailwind CSS v4 in Invostar: theme tokens, text/spacing/typography invariants, Remix icons,
+  BaseDrawer CRUD, useApi, permissions. Use when authoring pages, components or styles.
 ---
 
-# Invostar Frontend UI/UX & Design System Skill
+# Invostar Frontend UI/UX Skill
 
-Use this skill whenever creating, modifying, or refactoring Vue components, Nuxt 3 pages, Tailwind CSS styles, or user interaction workflows.
-
----
-
-## 1. Non-Negotiable Brand & Color Constraints
-
-All UI code must strictly adhere to the Invostar brand specifications:
-
-- **Primary Color:** `#766a7a` (Slate Mauve / Invostar Plum)
-  - Classes: `bg-[#766a7a]`, `text-[#766a7a]`, `border-[#766a7a]`, `focus:ring-[#766a7a]`
-- **Primary Hover / Active:** `#5f5462` (`hover:bg-[#5f5462]`, `active:bg-[#5f5462]`)
-- **Primary Tint / Soft Surface:** `#f3f0f5` (Selected rows, active tabs, soft pill badges)
-- **Primary Contrast Text:** `#ffffff` (`text-white` on primary buttons and headers)
-- **Theme Support:** Native Light, Dark, and System modes (`@nuxtjs/color-mode`)
-  - Canvas: Pure White `#ffffff` (Light) / `bg-neutral-900` (Dark)
-  - Page Background / Sidebar: Off-White `#f8f9fa` (Light) / `bg-neutral-950` (Dark)
-  - Borders: `border-neutral-200 dark:border-neutral-800`
+Use whenever creating or changing Vue components, Nuxt pages, Tailwind styles, or UI workflows.
 
 ---
 
-## 2. Text Color Invariant: Strictly `text-neutral-*`
+## 1. Brand tokens: use the `@theme` tokens, never raw hex
 
-Never use `text-gray-*`, `text-slate-*`, `text-zinc-*`, or arbitrary hex codes (`text-[#...]`) for typography. Use only:
+`frontend/assets/css/main.css` defines the tokens. Use the generated utilities:
 
-- **Page Titles & H1/H2:** `text-neutral-900 dark:text-neutral-100`
-- **Section Headers & H3/H4:** `text-neutral-800 dark:text-neutral-200`
-- **Body Text & Table Data:** `text-neutral-700 dark:text-neutral-300`
-- **Labels & Column Headers:** `text-neutral-600 dark:text-neutral-400`
-- **Muted Metadata & SKUs:** `text-neutral-500 dark:text-neutral-400`
-- **Placeholders:** `placeholder:text-neutral-400 dark:placeholder:text-neutral-500`
+| Purpose | Value | Use |
+|---|---|---|
+| Primary | `#766a7a` | `bg-primary`, `text-primary`, `border-primary`, `ring-primary` |
+| Primary hover/active | `#5f5462` | `hover:bg-primary-hover` |
+| Primary tint/surface | `#f3f0f5` | `bg-primary-surface` (selected rows, active tabs, soft badges) |
+| Text on primary | `#ffffff` | `text-primary-contrast` |
+| Success / Warning / Danger | `#10b981` / `#f59e0b` / `#ef4444` | `text-status-success`, `bg-status-warning`, `text-status-danger` … |
 
-*(Status text colors like `text-emerald-700`, `text-amber-700`, `text-rose-700` are permitted ONLY inside status badges).*
+Do not write `bg-[#766a7a]`: arbitrary values are banned everywhere else in this design system and bypass the token. If a token you need is missing, add it to `@theme` rather than inlining.
 
----
+Surfaces: canvas `bg-white dark:bg-neutral-900`; app background / sidebar `bg-[#f8f9fa]`-equivalent (see `main.css` body) / `dark:bg-neutral-950`; borders `border-neutral-200 dark:border-neutral-800`. Light, Dark and System modes via `@nuxtjs/color-mode`: every new surface needs its `dark:` variant.
 
-## 3. Typography & Weight Constraints
+## 2. Text colours: strictly `text-neutral-*`
 
-1. **Two Fonts Only:** Heading font for `H1`–`H4` (`font-heading`); Body font for all other text (`font-sans`).
-2. **Weight Restrictions:**
-   - Permitted: `font-normal` (400), `font-medium` (500), `font-semibold` (600).
-   - **FORBIDDEN:** Bold (`font-bold`) ❌, Extra Bold (`font-extrabold`) ❌, Black (`font-black`) ❌.
+- H1/H2: `text-neutral-900 dark:text-neutral-100`; H3/H4: `text-neutral-800 dark:text-neutral-200`
+- Body/table data: `text-neutral-700 dark:text-neutral-300`; labels/column heads: `text-neutral-600 dark:text-neutral-400`
+- Muted/SKU/meta: `text-neutral-500 dark:text-neutral-400`
+- Never `text-gray-*`, `slate`, `zinc`, or hex. Status hues (`text-emerald-700` etc.) only inside status badges (prefer `BaseBadge`).
 
----
+## 3. Typography
 
-## 4. Spacing Scale Invariant: Multiples of 2, Max Up to 8
+Two families only (`font-heading`, `font-sans`; both Inter today). Allowed weights: `font-normal`, `font-medium`, `font-semibold`. **Forbidden:** `font-bold`, `font-extrabold`, `font-black` (CSS also caps them to 600, but do not rely on it; code review rejects them).
 
-All padding (`p`), margins (`m`), gaps (`gap`), and space-between (`space`) utilities are strictly restricted to:
+## 4. Spacing: only 0, 2, 4, 6, 8
 
-$$\{ 0, 2, 4, 6, 8 \}$$
+For `p* m* gap* space-*` use only `0 2 4 6 8` (`p-4`, `gap-2`, `mt-6`…). Forbidden: odd steps (`p-1 p-3 p-5 p-7`), anything above 8 (`p-10`, `gap-12`), and arbitrary pixels (`p-[14px]`, `w-[320px]`). For sizing use Tailwind scale or `max-w-*` utilities, not arbitrary px.
 
-- **Allowed:** `p-0`, `p-2`, `p-4`, `p-6`, `p-8` (and corresponding `px-*`, `py-*`, `m-*`, `gap-*`).
-- **FORBIDDEN:** Odd numbers like `p-1`, `p-3`, `p-5`, `p-7`, `m-1`, `m-3`, `gap-3`, `gap-5`.
-- **FORBIDDEN:** Numbers exceeding 8 like `p-10`, `p-12`, `p-16`, `m-10`, `gap-10`.
-- **FORBIDDEN:** Arbitrary pixel classes (`p-[14px]`, `m-[7px]`, `w-[320px]`).
+## 5. Icons
 
----
+Remix Icons only (`ri-*-line`; `-fill` for active). No other icon set, no hand-written SVG.
 
-## 5. Iconography: Remix-Icons Only
+## 6. Components and patterns
 
-All icons must come exclusively from Remix-Icons (`ri-*`). No Heroicons, Lucide, FontAwesome, or custom inline SVGs:
-- Default variant: `-line` (e.g. `ri-dashboard-line`, `ri-barcode-line`).
-- Active/selected state: `-fill` (e.g. `ri-dashboard-fill`).
+Reuse `components/common/` atoms: `BaseButton BaseInput BaseSelect BaseTextarea BaseToggle BaseCheckbox BaseRadio BaseCard BaseBadge BaseSkeleton BaseDrawer BaseModal BaseConfirmDialog BaseDropdown BaseTableActions BaseAccordion BaseBreadcrumbs BasePageHeader`. Do not hand-roll equivalents.
 
----
+1. **CRUD = `BaseDrawer`** (props `v-model`, `title`, `subtitle`; slots `default`/`footer`/`header`) or a full page. **Never `BaseModal` for create/edit.** Modals are only for delete confirmation, blind drops and payment-split calculators.
+2. **Delete = `BaseConfirmDialog`** before any `DELETE`. Row actions: visible Show/Edit/Delete/Print icons; everything else (Void, Duplicate, Export) in the `ri-more-fill` dropdown (`BaseTableActions`).
+3. **Loading = `BaseSkeleton`** shaped like the content. No blank screens, no spinner-only pages.
+4. **Entity pickers = searchable `BaseSelect`** (300 ms debounce, paginated from the API). No raw `<select>` for business entities.
+5. **Network = `useApi` only** (`api.get/post/put/delete`, returns `{success,data,meta,error}`; it adds Bearer + `X-Branch-ID` and handles refresh). Surface failures with a toast. **Do not add mock fallback data or silent `catch`**: a populated screen that is really mock data is a correctness bug in an ERP. (Legacy pages still have some; remove when touching them.)
+6. **Permissions:** gate buttons with `v-can` / `usePermissions().can('domain:resource:action')`, using exactly the strings in the backend seed. Hiding is UX only; the server must also enforce (`invostar-rbac`).
+7. **TypeScript:** `<script setup lang="ts">`, interfaces for every DTO, no `any` (`useApi` still exports `ApiResponse<T = any>`; always pass `T`). Money/quantity values arrive as strings or decimals: never do arithmetic with JS `Number` on stored amounts; use integer minor units or a decimal helper, and display-format only at the edge.
+8. **Hotkeys:** `useKeybindings()`; show `<kbd>` hints. POS hotkeys per `invostar-pos-barcode`.
+9. **Layout:** use `layouts/default.vue` (AppSidebar). Do not add secondary per-section sidebars (`inventory.vue`, `settings.vue` are being removed).
 
-## 6. Component Guidelines & Interaction Patterns
+## 7. Self-check before finishing a UI change
 
-1. **Loading States (Skeletons Only):**
-   - Never show blank views or spinner-only pages. Use content-shaped skeleton blocks (`animate-pulse bg-neutral-200 dark:bg-neutral-800 rounded`).
-2. **Searchable API Select Dropdowns (`BaseSelect`):**
-   - Standard HTML `<select>` is prohibited for business entities.
-   - Dropdowns must be searchable with $300\text{ms}$ debounce and infinite scroll pagination via backend APIs.
-3. **No Modal Popups for CRUD:**
-   - Entity creation and editing must use dedicated full-page routes (`/pages/entity/new`) or slide-over drawers (`AppDrawer`).
-   - Modals are reserved strictly for Deletion Confirmations, Cashier Blind Drops, and Payment Split calculators.
-4. **Table Actions Standard:**
-   - Directly visible action icons on each row: **Show** (`ri-eye-line`), **Edit** (`ri-edit-line`), **Delete** (`ri-delete-bin-line`), **Print** (`ri-printer-line`).
-   - Any additional actions (WhatsApp, Duplicate, Void, Export) **must** reside inside a 3-dots dropdown menu (`ri-more-fill`).
-5. **Mandatory Deletion Confirmation:**
-   - Clicking `ri-delete-bin-line` must always open `BaseConfirmDialog` requiring explicit user confirmation before triggering `DELETE /api/v1/...`.
-6. **Keyboard Shortcuts:**
-   - Use `useKeybindings()` to capture hotkeys (`Cmd+K`, `Cmd+S`, `F1`–`F12`) and always display visual `<kbd>` badges.
-
+Grep your diff for: `font-bold|font-extrabold|font-black`, `text-gray|text-slate|text-zinc`, `\b(p|m|gap)-(1|3|5|7|9|1[0-9])\b`, `\[[0-9]+px\]`, `bg-\[#`, `<select`, `BaseModal` used for a form, `alert(`, `console.error` as the only error handling.

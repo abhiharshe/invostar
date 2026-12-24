@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS uq_whatsapp_channels_active_phone_number_id;

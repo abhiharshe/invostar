@@ -22,11 +22,13 @@ export function useApi() {
 
   async function request<T>(
     endpoint: string,
-    options: Parameters<typeof $fetch>[1] = {}
+    options: Parameters<typeof $fetch>[1] = {},
+    isRetry = false
   ): Promise<ApiResponse<T>> {
     let baseURL = config.public.apiBase || '/api/v1'
     if (import.meta.server && !baseURL.startsWith('http://') && !baseURL.startsWith('https://')) {
-      baseURL = 'http://backend:8080' + (baseURL.startsWith('/') ? baseURL : '/' + baseURL)
+      const target = String(config.apiProxyTarget || 'http://localhost:8080').replace(/\/+$/, '')
+      baseURL = target + (baseURL.startsWith('/') ? baseURL : '/' + baseURL)
     }
 
     const headers: Record<string, string> = {
@@ -50,10 +52,38 @@ export function useApi() {
       })
       return response
     } catch (err: any) {
-      const status = err.response?.status
-      if (status === 401) {
+      const status = err.response?.status ?? err.statusCode
+      const isAuthEndpoint =
+        endpoint.includes('/auth/login') ||
+        endpoint.includes('/auth/refresh') ||
+        endpoint.includes('/auth/reset-password') ||
+        endpoint.includes('/auth/forgot-password')
+
+      if (status === 401 && !isAuthEndpoint) {
+        const rfToken = authStore.tokens?.refresh_token || useCookie<string | null>('invostar_refresh_token').value
+        if (!isRetry && rfToken) {
+          const refreshed = await authStore.refreshTokens()
+          if (refreshed) {
+            const retryOptions = { ...options }
+            if (authStore.tokens?.access_token) {
+              retryOptions.headers = {
+                ...(retryOptions.headers as Record<string, string> || {}),
+                Authorization: `Bearer ${authStore.tokens.access_token}`,
+              }
+            }
+            return request<T>(endpoint, retryOptions, true)
+          }
+        }
+
         authStore.clearAuth()
+        if (import.meta.client) {
+          const route = useRoute()
+          if (!route.path.startsWith('/login')) {
+            await navigateTo({ path: '/login', query: { redirect: route.fullPath } })
+          }
+        }
       }
+
       return {
         success: false,
         error: {

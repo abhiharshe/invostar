@@ -211,7 +211,7 @@ func runMigrationsUp(path, databaseURL string) {
 		if _, err := tx.Exec(ctx, string(content)); err != nil {
 			_ = tx.Rollback(ctx)
 			if pgErr, ok := err.(*pgconn.PgError); ok {
-				fmt.Printf("❌ Migration [%06d] failed at position %d: %s (Detail: %s, Hint: %s, SQLState: %s)\n", m.Version, pgErr.Position, pgErr.Message, pgErr.Detail, pgErr.Hint, pgErr.SQLState)
+				fmt.Printf("❌ Migration [%06d] failed at position %d: %s (Detail: %s, Hint: %s, SQLState: %s)\n", m.Version, pgErr.Position, pgErr.Message, pgErr.Detail, pgErr.Hint, pgErr.SQLState())
 				if pgErr.Position > 0 && int(pgErr.Position) <= len(content) {
 					start := int(pgErr.Position) - 40
 					if start < 0 {

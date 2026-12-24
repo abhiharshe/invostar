@@ -690,6 +690,18 @@ CREATE TABLE pos_sessions (
     notes TEXT
 );
 
+-- 9.1b Safe drops and one-open-shift rule (migration 000009)
+CREATE TABLE pos_safe_drops (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    session_id UUID NOT NULL REFERENCES pos_sessions(id) ON DELETE CASCADE,
+    amount NUMERIC(15, 2) NOT NULL CHECK (amount > 0),
+    reason TEXT,
+    created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX uq_pos_sessions_one_open_per_register ON pos_sessions (register_id) WHERE status = 'open';
+
 -- 9.2 POS Orders (Guest Customer Unrestricted: customer_id is NULLABLE)
 CREATE TABLE pos_orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1521,3 +1533,12 @@ WHERE warehouse_id = $1 AND variant_id = $2;
 ```
 
 If `quantity_on_hand - $3 < 0` and the organization configuration prohibits negative stock, the transaction immediately rolls back with domain error `ErrInsufficientStock`.
+
+---
+
+## Migration & Chart-of-Accounts Notes (2026-11-28)
+
+- `000008_standardize_chart_of_accounts`: aligns every organization with the standard chart (see below). Idempotent; renames only where the old name matches exactly, adds missing accounts, and deactivates the legacy onboarding accounts `1030`/`2020` only when they have no journal lines. `down` is intentionally a no-op.
+- `000009_pos_safe_drops`: adds `pos_safe_drops`, a partial unique index allowing one open `pos_sessions` row per register, and lookup indexes for POS orders.
+- **Standard chart** (single source: `backend/internal/accounting/chart.go`; mirrored in `seeds/02_essential_seed.sql`): `1010` Cash, `1020` Bank, `1200` Accounts Receivable, `1300` Inventory, `1590` Accumulated Depreciation, `2010` Accounts Payable, `2110` Sales Tax Payable, `3010` Owner Capital, `3020` Retained Earnings, `4010` POS Revenue, `4020` B2B Revenue, `4080` Realized FX Gain, `5010` COGS, `6010` Rent, `6020` Utilities, `6040` Realized FX Loss, `6050` Depreciation Expense. Other account numbers quoted elsewhere in these docs (for example `1030`, `1040`, `1210`, `2020`) are historical and are not in the chart.
+

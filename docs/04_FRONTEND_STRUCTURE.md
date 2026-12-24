@@ -111,7 +111,7 @@ frontend/
 ├── layouts/                        # Application layout templates
 │   ├── default.vue                 # Standard ERP back-office shell with sidebar & header
 │   ├── auth.vue                    # Centered, distraction-free branding card layout for authentication
-│   └── settings.vue                # 2-column layout with category sub-navigation sidebar for settings hub
+│   └── settings.vue                # System Settings layout: its own SettingsSidebar (components/layout) replaces the app sidebar on every /settings page
 │
 ├── middleware/                     # Nuxt route guards
 │   └── auth.global.ts              # Protects routes, redirects unauthenticated users to /login

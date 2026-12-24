@@ -1,85 +1,73 @@
 ---
 name: invostar-accounting-ledger
 description: >-
-  Rules, account hierarchies, and automated journal entry patterns for the
-  Invostar Double-Entry Accounting Engine. Use when writing ledger services,
-  financial reports, or linking business operations to journal entries.
+  Double-entry rules, the real (and currently inconsistent) chart-of-accounts codes, journal
+  posting patterns and fiscal-year closing for Invostar. Use when writing or reviewing anything
+  that posts journal entries, reads account balances, or builds financial reports.
 ---
 
 # Invostar Accounting & General Ledger Skill
 
-Use this skill when developing accounting services, Chart of Accounts (COA) templates, automated journal entry generators, or financial statements (P&L, Balance Sheet, Trial Balance).
+## 1. Invariants
 
----
+1. Σ debit = Σ credit for every `journal_entries` row. Compute this in code before inserting and **fail the transaction if it does not balance**; the DB does not check it (it only enforces per-line `debit>0 XOR credit>0`, so **never insert a zero-amount line**: skip it).
+2. Posted entries are immutable. Corrections = a new reversing entry referencing the original (`reference_type`/`reference_id`). The DB has no immutability trigger; the application must never `UPDATE`/`DELETE` journal rows.
+3. Balances are derived by aggregating `journal_lines`; never store or edit a balance. (`accounting/handler.go` still has an in-memory `CurrentBalance` mock; do not extend it.)
+4. Amounts are `NUMERIC(15,2)` and `decimal.Decimal` with explicit Half-Up rounding. Lines in one entry must sum exactly after rounding: put any rounding remainder on the largest line.
+5. A financial event and its journal are **one transaction**. If the journal cannot be written (missing account, closed period) the whole business operation fails. Do not copy the existing `_ = tx.QueryRow(...)` / `if jErr == nil` pattern in `pos/handler.go` and `billing/handler.go`: it silently commits a sale with no journal.
+6. Check the fiscal period lock (`fiscal_periods` soft/hard close) before posting. No handler does this yet (PROJECT_STATE.md §7.5); new posting code should.
 
-## 1. Accounting Invariants
+Entry numbers are unique per org (`UNIQUE(organization_id, entry_number)`). The counter segment comes from `accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqJournalEntry)` (table `document_counters`, migration `000012`; atomic upsert, row lock held to commit, so it serializes per org+type). Use it for any new document number instead of `COUNT(*)+1`.
 
-1. **Balance Guarantee:** Every journal entry must have balanced debits and credits:
-   $$\sum \text{Debit Amounts} \equiv \sum \text{Credit Amounts}$$
-2. **Immutability:** Once committed, a journal entry cannot be edited or deleted. Corrections require an explicit reversing journal entry referencing the original transaction.
-3. **No Direct Account Mutation:** Account balances are never edited directly; they are calculated by aggregating posted journal lines.
+## 2. Chart of accounts (single source of truth)
 
----
+The standard chart lives in **`backend/internal/accounting/chart.go`** (`StandardChart` + `Acct*` constants). Onboarding seeds from it, `seeds/02_essential_seed.sql` mirrors it (a unit test, `TestSeedEssentialMatchesStandardChart`, fails if they diverge), and migration `000008_standardize_chart_of_accounts` aligned existing orgs. Accounts are rows in `accounts(organization_id, account_number, name, account_type)`.
 
-## 2. Standard Chart of Accounts (COA) Blueprint
+| Role | Constant | No. | Role | Constant | No. |
+|---|---|---|---|---|---|
+| Cash on hand | `AcctCash` | 1010 | POS revenue | `AcctPOSRevenue` | 4010 |
+| Bank | `AcctBank` | 1020 | B2B revenue | `AcctB2BRevenue` | 4020 |
+| Accounts receivable | `AcctReceivable` | 1200 | Realized FX gain | `AcctFXGain` | 4080 |
+| Inventory | `AcctInventory` | 1300 | COGS | `AcctCOGS` | 5010 |
+| Accumulated depreciation | `AcctAccumDepreciation` | 1590 | Rent | `AcctRent` | 6010 |
+| Accounts payable | `AcctPayable` | 2010 | Utilities | `AcctUtilities` | 6020 |
+| Sales-tax payable | `AcctSalesTaxPayable` | 2110 | Realized FX loss | `AcctFXLoss` | 6040 |
+| Owner capital | `AcctOwnerCapital` | 3010 | Depreciation expense | `AcctDepreciationExpense` | 6050 |
+| Retained earnings | `AcctRetainedEarnings` | 3020 | | | |
 
-| Range | Type | Normal Balance | Purpose & Sub-Accounts |
-| :--- | :--- | :--- | :--- |
-| **1000–1999** | **Assets** | Debit | `1010` Cash on Hand (Register Drawer), `1020` Bank Accounts, `1210` Merchandise Inventory, `1310` Accounts Receivable |
-| **2000–2999** | **Liabilities** | Credit | `2010` Accounts Payable, `2110` Sales Tax / VAT Payable, `2210` Customer Store Credit Liability |
-| **3000–3999** | **Equity** | Credit | `3010` Owner's Capital, `3020` Retained Earnings |
-| **4000–4999** | **Revenue** | Credit | `4010` Retail POS Sales, `4020` Wholesale B2B Sales, `4090` Sales Discounts Allowed (Contra-Revenue) |
-| **5000–5999** | **Cost of Goods Sold** | Debit | `5010` Cost of Goods Sold - Retail, `5020` Shipping Inward & Freight |
-| **6000–6999** | **Expenses** | Debit | `6010` Inventory Shrinkage & Damage, `6020` Merchant Card Fees, `6030` Rent & Utilities |
+Rules:
+- Never write a literal account number in handler SQL. Use the `Acct*` constants and resolve the ID with `Service.GetAccountID`, which **returns an error** when the account is missing. Treat that error as a failed transaction, not a skipped line.
+- To add or change an account: edit `StandardChart`, mirror it in `02_essential_seed.sql`, add a migration for existing orgs (insert-if-missing; rename only where the old name matches exactly; never delete accounts that have journal lines), then run the chart tests.
+- Fixed-asset depreciation does not use literal numbers: it reads `asset_account_id`, `depreciation_expense_account_id`, `accumulated_depreciation_account_id` from the `fixed_assets` row.
+- Legacy: older orgs may still have inactive `1030`/`2020` (retired by migration 000008 when unused). Do not post to them.
+- **Posting helpers (use these, do not hand-roll inserts):** `accounting.BuildSaleLines` / `BuildSettlementLines` / `BuildSaleReturnLines` (pure, unit-tested) and `Service.PostSaleTx` / `PostSettlementTx` / `PostSaleReturnTx` (credit notes: Dr revenue, Dr tax payable, Cr AR) (resolve accounts by number via `GetAccountID`, validate balance, write the entry inside the caller's `tx`). A missing account, unbalanced lines or bad amount returns an error, so the business document rolls back with it. Revenue is derived as `total - tax`; never recompute it from subtotal/discount (billing did, and posted unbalanced entries whenever a discount was present). Billing invoices, payments, credit notes and quotation conversion and the POS checkout use them. Entries for GRNs, vendor bills/payments, stock adjustments, returns and transfers are **not posted yet**.
+- **Period locks and closing (migration 000010):** every posting goes through `PostJournalEntryAtTx`, which calls `CheckPeriodOpenTx` first (`open` ok; `soft_closed` needs `accounting:period:lock` via `PostOptions`; `hard_closed` always rejected; no covering period means no lock). Use the `...AtTx` variants when the entry date is not today (offline sync). `CloseFiscalYearTx` posts one balanced `year_end_close` entry to `3020`. The chart also has `4070` gain / `6060` loss on asset disposal and `6030` inventory shrinkage.
+- Known gaps: POS card/QR tenders are debited to cash (no per-tender account split) and POS posts no COGS/inventory lines; asset-disposal postings and per-document journals for GRNs, vendor bills/debit notes and credit-note inventory/COGS reversal are still missing (Task 9.6).
 
----
+## 3. Account types and normal balances
 
-## 3. Automated Journal Entry Generators
+`asset`/`expense` normal debit; `liability`/`equity`/`revenue` normal credit. Ranges: 1xxx assets, 2xxx liabilities, 3xxx equity, 4xxx revenue, 5xxx COGS, 6xxx expenses .
 
-### 3.1 POS Checkout Transaction
-When a POS order of \$104.50 (\$95 subtotal + \$9.50 VAT) with \$40 item cost of goods is completed:
+## 4. Posting patterns (use roles, then map to the constants in §2)
 
-| Account Code | Account Name | Debit | Credit |
-| :--- | :--- | :--- | :--- |
-| `1010` | Cash on Hand (Register 01) | \$104.50 | - |
-| `4010` | Retail POS Sales | - | \$95.00 |
-| `2110` | Output VAT Payable | - | \$9.50 |
-| `5010` | Cost of Goods Sold | \$40.00 | - |
-| `1210` | Merchandise Inventory Asset | - | \$40.00 |
-| **Total** | | **\$144.50** | **\$144.50** |
+**POS sale** (total T = net N + tax X; cost C):
+Dr Cash (or per-tender account) T · Cr POS Revenue N · Cr Sales-tax payable X · Dr COGS C · Cr Inventory C.
+(Today only the first three are posted; COGS/inventory is not. PROJECT_STATE.md tracks it.)
 
----
+**B2B tax invoice:** Dr AR T · Cr B2B Revenue N · Cr Sales-tax payable X. **Payment:** Dr Cash/Bank · Cr AR.
 
-### 3.2 Inventory Shrinkage / Damage Adjustment
-When \$150 worth of expired or damaged inventory is written off:
+**GRN (goods in):** Dr Inventory (incl. allocated landed cost) · Dr Input-tax receivable (if tracked) · Cr Accounts Payable.
 
-| Account Code | Account Name | Debit | Credit |
-| :--- | :--- | :--- | :--- |
-| `6010` | Inventory Shrinkage & Damage | \$150.00 | - |
-| `1210` | Merchandise Inventory Asset | - | \$150.00 |
-| **Total** | | **\$150.00** | **\$150.00** |
+**Stock write-off / shrinkage:** Dr Shrinkage expense · Cr Inventory. Stock gain is the reverse. (Not wired yet: TASKS 8.3.)
 
----
+**POS return / credit note:** reverse the original revenue/tax lines; if restocked, Dr Inventory · Cr COGS.
 
-### 3.3 Supplier Goods Received Note (GRN)
-When goods arrive from a vendor on credit terms:
+**Depreciation:** Dr Depreciation Expense · Cr Accumulated Depreciation (monthly, straight-line or declining balance).
 
-| Account Code | Account Name | Debit | Credit |
-| :--- | :--- | :--- | :--- |
-| `1210` | Merchandise Inventory Asset | \$1,000.00 | - |
-| `1320` | Input Tax Credit Receivable | \$100.00 | - |
-| `2010` | Accounts Payable (Vendor) | - | \$1,100.00 |
-| **Total** | | **\$1,100.00** | **\$1,100.00** |
+## 5. Year-end close
 
----
+Net income = Σ revenue − Σ (COGS + expenses). Close revenue (Dr), expenses/COGS (Cr), and post the difference to Retained Earnings (3020: Cr if profit, Dr if loss) in one closing entry (`reference_type = 'year_end_close'`), then set the fiscal year to `closed`. Reopening writes a `fiscal_year_reopen_logs` row with reason and IP.
 
-## 4. Financial Year-End Closing Entry (Closing Books)
+## 6. Test checklist for any posting code
 
-At fiscal year end, nominal accounts (Revenues 4000s and Expenses/COGS 5000s–6000s) must be closed into **Retained Earnings (`3020`)**:
-
-1. **Calculate Net Income:** $\text{Net Income} = \sum \text{Revenues} - \sum \text{Expenses}$.
-2. **Debit** all revenue accounts to bring their balances to zero.
-3. **Credit** all expense and COGS accounts to bring their balances to zero.
-4. **Credit** Retained Earnings (`3020`) if Net Income $> 0$, or **Debit** Retained Earnings if Net Loss $< 0$.
-5. Lock the fiscal year to `closed` to forbid further postings.
-
+Σdebit = Σcredit asserted; zero-amount lines absent; missing account → transaction fails and nothing is written; reversal nets the original to zero; closed-period posting rejected. See `invostar-testing`.

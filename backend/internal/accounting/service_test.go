@@ -42,7 +42,7 @@ func TestDoubleEntryBalancedInvariant(t *testing.T) {
 }
 
 func TestJournalReversalWorkflow(t *testing.T) {
-	h := NewHandler(nil)
+	h := NewHandler(nil, mockAuth)
 	router := h.Routes()
 
 	cashAccID := uuid.MustParse("a1000000-0000-0000-0000-000000001010")

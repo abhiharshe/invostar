@@ -78,11 +78,11 @@
       </div>
     </div>
 
-    <!-- Interactive Dynamic RBAC Permission Matrix Modal Drawer -->
-    <BaseModal
+    <!-- Interactive Dynamic RBAC Permission Matrix Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       :title="isEditing ? `Edit Role: ${modalForm.name}` : 'Create Dynamic RBAC Role'"
-      size="lg"
+      size="xl"
     >
       <div class="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
         <!-- Role Meta -->
@@ -199,7 +199,7 @@
           </div>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -209,7 +209,7 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
 
 definePageMeta({
   layout: 'settings',

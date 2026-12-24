@@ -87,7 +87,7 @@
               <td class="px-4 py-3 text-neutral-400 text-[11px]">
                 {{ u.last_login_at ? new Date(u.last_login_at).toLocaleDateString() : 'Never' }}
               </td>
-              <td class="px-4 py-3 text-right">
+              <td class="px-4 py-3 text-right space-x-2">
                 <button
                   type="button"
                   class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
@@ -96,6 +96,14 @@
                 >
                   <i class="ri-edit-line text-sm" />
                 </button>
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Deactivate Staff Account"
+                  @click="confirmDelete(u)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -103,8 +111,8 @@
       </div>
     </div>
 
-    <!-- Create/Edit Modal Drawer -->
-    <BaseModal
+    <!-- Create/Edit Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       :title="isEditing ? 'Edit Staff Member' : 'Invite New Staff Member'"
       size="md"
@@ -205,7 +213,17 @@
           </BaseButton>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
+    <!-- Confirm Deletion Dialog -->
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Deactivate Staff Member"
+      :message="`Are you sure you want to deactivate ${itemToDelete?.full_name}? The user will immediately lose access to sign in.`"
+      confirm-text="Deactivate User"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -215,7 +233,8 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
   layout: 'settings',
@@ -231,6 +250,33 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedUserId = ref('')
 const feedbackMsg = ref('')
+
+const showDeleteDialog = ref(false)
+const itemToDelete = ref<any>(null)
+const isDeleting = ref(false)
+
+function confirmDelete(u: any) {
+  itemToDelete.value = u
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!itemToDelete.value) return
+  isDeleting.value = true
+  try {
+    const res = await api.delete(`/settings/users/${itemToDelete.value.id}`)
+    if (res.success) {
+      feedbackMsg.value = `Staff user ${itemToDelete.value.full_name} deactivated successfully`
+      showDeleteDialog.value = false
+      itemToDelete.value = null
+      await fetchUsers()
+    }
+  } catch (err: any) {
+    console.error('Failed to deactivate user', err)
+  } finally {
+    isDeleting.value = false
+  }
+}
 
 const modalForm = reactive({
   full_name: '',

@@ -32,9 +32,11 @@
 ### Phase 1: Workspace Infrastructure & Container Topology (COMPLETED ✅)
 - [x] **TASK-1.1:** Initialize Git repository and author comprehensive `.gitignore` (ignoring Go build artifacts, Node modules, `.env` files, temporary SQLite/IndexedDB caches, and OS files).
 - [x] **TASK-1.2:** Create root `.env.example` containing application secrets placeholders, database credentials, Redis ports, JWT key pairs, and master encryption key (`APP_KEY`).
-- [x] **TASK-1.3:** Create `docker/docker-compose.infra.yml` orchestrating:
+- [x] **TASK-1.3:** Create simplified root `docker-compose.yml` (and infrastructure configs) orchestrating:
   - PostgreSQL 16+ Alpine with persistent named volumes and healthcheck probes.
   - Redis 7+ Alpine with persistent snapshot volume and connection password.
+  - Go Backend Gateway & Microservices with multi-arch build support.
+  - Nuxt 3 Frontend Web App & Cashier POS terminal.
 - [x] **TASK-1.4:** Create root `Makefile` with standardized cross-platform targets:
   - `make dev-infra` (launches database & redis containers).
   - `make dev-backend` (runs Go API Gateway and microservices).
@@ -282,10 +284,25 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | **1** | **Authentication & User Profile Security** | `layouts/auth.vue`, `/login`, `/forgot-password`, `/reset-password`, `/profile`, `auth.global.ts`, `SessionConflictModal`, Argon2id backend | `feat/auth-security` | 6/6 Playwright E2E (`auth.spec.ts`) | **COMPLETED** ✅ |
 | **2** | **System Settings, RBAC & Multi-Location** | Dedicated settings layout & sidebar, 10 settings tabs, dynamic role/permission manager, branch/terminal manager | `feat/settings-rbac` | 7/7 Playwright E2E (`settings_rbac.spec.ts`) | **COMPLETED** ✅ |
-| **3** | **Customer Relationship Management & B2B Sales** | Customer directory, credit limits, price lists, quotations, proforma invoices, sales orders | `feat/crm-sales` | Pending | **NEXT** ⏳ |
-| **4** | **Commercial B2B Billing & Accounts Receivable** | Tax invoice builder, credit notes, receipts, aged AR aging, payment allocations | `feat/b2b-billing` | Pending | ⏳ |
+| **3** | **Customer Relationship Management & B2B Sales** | Customer directory, credit limits, price lists, quotations, proforma invoices, sales orders | `feat/crm-sales` | 7/7 Playwright E2E (`crm_sales.spec.ts`) | **COMPLETED** ✅ |
+| **4** | **Commercial B2B Billing & Accounts Receivable** | Tax invoice builder, credit notes, receipts, aged AR aging, payment allocations | `feat/b2b-billing` | Pending | **NEXT** ⏳ |
 | **5** | **Procurement, Vendor Management & Landed Cost** | Vendor directory, POs, GRN, Landed cost allocation, vendor bills, debit notes | `feat/procurement-grn` | Pending | ⏳ |
 | **6** | **Promotions, Discounts & Loyalty Engine** | Percentage/fixed coupons, BXGY rules, customer tier loyalty points, POS validation | `feat/promotions-loyalty` | Pending | ⏳ |
 | **7** | **General Ledger, Financial Year & Period Closing** | COA hierarchy, manual journals, recurring entries, fiscal period soft/hard lock, year-end closing | `feat/general-ledger` | Pending | ⏳ |
 | **8** | **Live Team Collaboration & Omnichannel Support** | WebSocket team chat, customer WhatsApp inbox, support tickets, internal mentions | `feat/chat-support` | Pending | ⏳ |
 
+---
+
+## 🧱 Ledger & POS Integrity (branch `fix/ledger-and-stock-integrity`, 2026-11-28)
+
+Cross-cutting fixes that sit under Groups 4-7; details and open items are in `PROJECT_STATE.md` (section 0 and Priority 9).
+
+| Item | Deliverable | Verification | Status |
+| :--- | :--- | :--- | :---: |
+| **Single chart of accounts** | `accounting.StandardChart`, seed/onboarding parity, migration `000008` | Go parity + well-formed tests; migration tested on legacy and fresh DBs | **COMPLETED** ✅ |
+| **Atomic journal posting** | `PostSaleTx`/`PostSettlementTx`; billing + POS use them; discount imbalance fixed | Unit + Postgres tests (red before fix) | **COMPLETED** ✅ |
+| **POS persistence (backend)** | DB-backed shifts, orders, payments, stock ledger, idempotent sync, migration `000009` | 10 new Postgres tests, mutation-checked | **COMPLETED** ✅ |
+| **POS persistence (frontend)** | Real shifts, honest checkout errors, safe sync | 36 Vitest + 7/7 Playwright | **COMPLETED** ✅ |
+| **Dev DB hygiene, remaining journals, period close, RBAC sweep** | See Priority 9 (9.5-9.8) | - | **Mostly done**, open items listed there ⏳ |
+| **POS history and returns (8.2)** | Order list, refunds with stock and journal reversal, Receipts drawer, migration `000014` | Go Postgres, Vitest, Playwright 8/8 | **COMPLETED** ✅ |
+| **POS frontend follow-ups (9.9)** | Register store, shift cache, integer-cent money math, per-product tax, toasts | Vitest, Go Postgres, Playwright 7/7 | **COMPLETED** ✅ |

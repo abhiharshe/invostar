@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,19 +18,21 @@ import (
 	"github.com/invostar/invostar/internal/auth"
 	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/internal/catalog"
+	"github.com/invostar/invostar/internal/crm"
 	"github.com/invostar/invostar/internal/inventory"
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
+	"github.com/invostar/invostar/internal/promotions"
 	"github.com/invostar/invostar/internal/reports"
 	"github.com/invostar/invostar/internal/settings"
 	"github.com/invostar/invostar/internal/support"
 	"github.com/invostar/invostar/internal/tax"
-	"github.com/invostar/invostar/internal/whatsapp"
 	"github.com/invostar/invostar/pkg/cache"
 	"github.com/invostar/invostar/pkg/database"
 	"github.com/invostar/invostar/pkg/jwt"
 	"github.com/invostar/invostar/pkg/logger"
+	"github.com/invostar/invostar/pkg/mailer"
 	"github.com/invostar/invostar/pkg/response"
 	"github.com/redis/go-redis/v9"
 )
@@ -139,6 +142,7 @@ func main() {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Use(newCORSMiddleware(os.Getenv("CORS_ALLOWED_ORIGINS"), env))
 	r.Use(middleware.Timeout(30 * time.Second))
 
 	// Security Headers Middleware
@@ -150,21 +154,6 @@ func main() {
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			if os.Getenv("APP_ENV") == "production" {
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-			}
-			next.ServeHTTP(w, r)
-		})
-	})
-
-	// CORS Middleware
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Correlation-ID")
-
-			if r.Method == "OPTIONS" {
-				w.WriteHeader(http.StatusOK)
-				return
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -187,39 +176,68 @@ func main() {
 
 	// Mount Domain Services
 	authHandler := auth.NewHandler(pool, rdb, jwtMgr)
+
+	// Transactional email: requests only enqueue into email_outbox; the worker below sends.
+	mailSender, smtpConfigured := mailer.NewFromEnv()
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	if pool != nil {
+		appURL := os.Getenv("FRONTEND_URL")
+		if appURL == "" {
+			appURL = "http://localhost:3000"
+		}
+		authHandler.WithMailer(mailer.PoolQueue{Pool: pool}, appURL)
+		if !smtpConfigured {
+			level := slog.LevelInfo
+			if env == "production" {
+				level = slog.LevelWarn
+			}
+			slog.Log(context.Background(), level, "SMTP_HOST/SMTP_FROM not set: queued emails are logged without content and dropped (password reset links will not be delivered)")
+		}
+		go func() {
+			defer close(workerDone)
+			mailer.NewWorker(pool, mailSender, mailer.WorkerConfig{}).Run(workerCtx)
+		}()
+	} else {
+		close(workerDone)
+	}
 	r.Mount("/api/v1/auth", authHandler.Routes())
 
 	onboardingHandler := onboarding.NewHandler(pool, jwtMgr)
 	r.Mount("/api/v1/onboarding", onboardingHandler.Routes())
 
-	catalogHandler := catalog.NewHandler(pool, cacheClient)
+	catalogHandler := catalog.NewHandler(pool, cacheClient, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/catalog", catalogHandler.Routes())
 
-	inventoryHandler := inventory.NewHandler(pool)
+	inventoryHandler := inventory.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/inventory", inventoryHandler.Routes())
 
-	posHandler := pos.NewHandler(pool)
+	posHandler := pos.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/pos", posHandler.Routes())
 
-	billingHandler := billing.NewHandler(pool)
+	promotionsHandler := promotions.NewHandler(pool, authHandler.AuthMiddleware)
+	r.Mount("/api/v1/promotions", promotionsHandler.Routes())
+
+	billingHandler := billing.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/billing", billingHandler.Routes())
 
-	procurementHandler := procurement.NewHandler(pool)
+	crmHandler := crm.NewHandler(pool, authHandler.AuthMiddleware)
+	r.Mount("/api/v1/crm", crmHandler.Routes())
+
+	procurementHandler := procurement.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/procurement", procurementHandler.Routes())
 
-	taxHandler := tax.NewHandler(pool)
+	taxHandler := tax.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/tax", taxHandler.Routes())
 
-	accountingHandler := accounting.NewHandler(pool)
+	accountingHandler := accounting.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/accounting", accountingHandler.Routes())
 
-	reportsHandler := reports.NewHandler(pool)
+	reportsHandler := reports.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/reports", reportsHandler.Routes())
 
-	whatsappHandler := whatsapp.NewHandler(pool)
-	r.Mount("/api/v1/whatsapp", whatsappHandler.Routes())
-
-	supportHandler := support.NewHandler(pool)
+	supportHandler := support.NewHandler(pool, authHandler.AuthMiddleware).WithRedis(rdb)
+	supportHandler.StartHub(context.Background())
 	r.Mount("/api/v1/support", supportHandler.Routes())
 
 	settingsHandler := settings.NewHandler(pool, authHandler.AuthMiddleware)
@@ -253,10 +271,86 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	stopWorker()
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+		slog.Warn("Mail worker did not stop before the shutdown deadline")
+	}
+
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("Forced shutdown error", slog.String("error", err.Error()))
 	} else {
 		slog.Info("API Gateway stopped cleanly")
+	}
+}
+
+func newCORSMiddleware(allowedOriginsEnv, env string) func(http.Handler) http.Handler {
+	var allowedOrigins []string
+	allowAll := false
+	for _, o := range strings.Split(allowedOriginsEnv, ",") {
+		trimmed := strings.TrimSpace(o)
+		if trimmed == "" {
+			continue
+		}
+		if trimmed == "*" {
+			allowAll = true
+		}
+		allowedOrigins = append(allowedOrigins, strings.TrimRight(trimmed, "/"))
+	}
+	if len(allowedOrigins) == 0 && env != "production" {
+		allowAll = true
+	}
+
+	isOriginAllowed := func(origin string) bool {
+		if allowAll || env != "production" {
+			return true
+		}
+		normalized := strings.TrimRight(origin, "/")
+		for _, allowed := range allowedOrigins {
+			if strings.EqualFold(normalized, allowed) {
+				return true
+			}
+		}
+		return false
+	}
+
+	baseAllowedHeaders := "Accept, Authorization, Content-Type, Origin, X-Requested-With, X-Correlation-ID, X-Branch-ID, X-Organization-ID, X-Idempotency-Key, X-CSRF-Token, Cache-Control, Pragma"
+	allowedMethods := "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
+	exposeHeaders := "Content-Length, Content-Type, X-Correlation-ID, X-RateLimit-Limit, X-RateLimit-Remaining"
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origin := r.Header.Get("Origin")
+			w.Header().Set("Vary", "Origin")
+
+			allowHeaders := baseAllowedHeaders
+			if reqHeaders := strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")); reqHeaders != "" {
+				allowHeaders = baseAllowedHeaders + ", " + reqHeaders
+			}
+
+			if origin != "" {
+				if isOriginAllowed(origin) {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+					w.Header().Set("Access-Control-Allow-Methods", allowedMethods)
+					w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
+					w.Header().Set("Access-Control-Expose-Headers", exposeHeaders)
+					w.Header().Set("Access-Control-Max-Age", "86400")
+				}
+			} else if allowAll {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.Header().Set("Access-Control-Allow-Methods", allowedMethods)
+				w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
+				w.Header().Set("Access-Control-Expose-Headers", exposeHeaders)
+			}
+
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 }
 

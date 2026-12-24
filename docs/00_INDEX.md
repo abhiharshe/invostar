@@ -25,7 +25,6 @@ Welcome to the **Invostar** documentation repository. All architectural blueprin
 | **15** | **[15_TAX_ENGINE.md](./15_TAX_ENGINE.md)** | Dynamic Multi-Tax calculation engine (VAT, split GST, compound taxes, inclusive/exclusive reverse math). |
 | **16** | **[16_FINANCIAL_YEAR_MANAGEMENT.md](./16_FINANCIAL_YEAR_MANAGEMENT.md)** | Fiscal years, accounting period locking (soft/hard close), automated year-end closing entries, and fiscal sequence resets. |
 | **17** | **[17_REPORTS_AND_ANALYTICS.md](./17_REPORTS_AND_ANALYTICS.md)** | Visual analytics dashboards, multi-parameter filters, export formats (PDF, Excel, CSV, Thermal), async generator, and 7 report domains. |
-| **18** | **[18_WHATSAPP_INTEGRATION.md](./18_WHATSAPP_INTEGRATION.md)** | Meta WhatsApp Cloud API integration, automated e-receipts, tax invoices, and two-way customer support chat. |
 | **19** | **[19_INTERNAL_CHAT_AND_TICKETS.md](./19_INTERNAL_CHAT_AND_TICKETS.md)** | Real-time WebSocket team chat, branch channels, contextual transaction threads, and support ticketing desk. |
 | **20** | **[20_TESTING.md](./20_TESTING.md)** | Testing strategy, Go table-driven tests, PostgreSQL transaction rollbacks, Vitest composables, and Playwright E2E. |
 | **21** | **[21_DEVELOPMENT_AND_DEPLOYMENT.md](./21_DEVELOPMENT_AND_DEPLOYMENT.md)** | Local development runbook, Docker Compose environment, production deployment, `.env` variables, and Makefile targets. |

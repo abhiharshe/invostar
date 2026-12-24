@@ -3,11 +3,13 @@
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>
+    <BaseToast />
   </div>
 </template>
 
 <script setup lang="ts">
 import { useHead } from '#imports'
+import BaseToast from '~/components/common/BaseToast.vue'
 
 useHead({
   titleTemplate: (titleChunk) => {

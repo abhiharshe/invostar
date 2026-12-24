@@ -80,6 +80,14 @@
                 >
                   <i class="ri-edit-line text-sm" />
                 </button>
+                <button
+                  type="button"
+                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  title="Deactivate Branch"
+                  @click="confirmDelete(branch)"
+                >
+                  <i class="ri-delete-bin-line text-sm" />
+                </button>
               </td>
             </tr>
           </tbody>
@@ -87,8 +95,8 @@
       </div>
     </div>
 
-    <!-- Create/Edit Modal Drawer -->
-    <BaseModal
+    <!-- Create/Edit Drawer -->
+    <BaseDrawer
       v-model="isModalOpen"
       :title="isEditing ? 'Edit Store Branch' : 'Add New Store Branch'"
       size="md"
@@ -156,7 +164,17 @@
           </BaseButton>
         </div>
       </template>
-    </BaseModal>
+    </BaseDrawer>
+    <!-- Confirm Deletion Dialog -->
+    <BaseConfirmDialog
+      v-model="showDeleteDialog"
+      title="Deactivate Store Branch"
+      :message="`Are you sure you want to deactivate ${itemToDelete?.name} (${itemToDelete?.code})? Existing transactions and audit history will remain intact.`"
+      confirm-text="Deactivate Branch"
+      variant="danger"
+      :loading="isDeleting"
+      @confirm="executeDelete"
+    />
   </div>
 </template>
 
@@ -166,7 +184,8 @@ import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
+import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 
 definePageMeta({
   layout: 'settings',
@@ -180,6 +199,33 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedBranchId = ref('')
 const feedbackMsg = ref('')
+
+const showDeleteDialog = ref(false)
+const itemToDelete = ref<any>(null)
+const isDeleting = ref(false)
+
+function confirmDelete(branch: any) {
+  itemToDelete.value = branch
+  showDeleteDialog.value = true
+}
+
+async function executeDelete() {
+  if (!itemToDelete.value) return
+  isDeleting.value = true
+  try {
+    const res = await api.delete(`/settings/branches/${itemToDelete.value.id}`)
+    if (res.success) {
+      feedbackMsg.value = `Branch ${itemToDelete.value.name} deactivated successfully`
+      showDeleteDialog.value = false
+      itemToDelete.value = null
+      await fetchBranches()
+    }
+  } catch (err: any) {
+    console.error('Failed to deactivate branch', err)
+  } finally {
+    isDeleting.value = false
+  }
+}
 
 const modalForm = reactive({
   name: '',

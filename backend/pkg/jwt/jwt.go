@@ -50,6 +50,9 @@ func New(cfg Config) *Manager {
 	if cfg.RefreshTTL == 0 {
 		cfg.RefreshTTL = 7 * 24 * time.Hour
 	}
+	if cfg.RefreshSecret == "" {
+		cfg.RefreshSecret = cfg.Secret
+	}
 	if cfg.Issuer == "" {
 		cfg.Issuer = "invostar-auth-service"
 	}
@@ -127,4 +130,29 @@ func (m *Manager) ValidateAccessToken(tokenStr string) (*Claims, error) {
 
 	return claims, nil
 }
+
+// ValidateRefreshToken parses and validates a signed refresh token string.
+func (m *Manager) ValidateRefreshToken(tokenStr string) (*jwt.RegisteredClaims, error) {
+	token, err := jwt.ParseWithClaims(tokenStr, &jwt.RegisteredClaims{}, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing algorithm: %v", t.Header["alg"])
+		}
+		return []byte(m.cfg.RefreshSecret), nil
+	})
+
+	if err != nil {
+		if errors.Is(err, jwt.ErrTokenExpired) {
+			return nil, ErrExpiredToken
+		}
+		return nil, ErrInvalidToken
+	}
+
+	claims, ok := token.Claims.(*jwt.RegisteredClaims)
+	if !ok || !token.Valid {
+		return nil, ErrInvalidToken
+	}
+
+	return claims, nil
+}
+
 
