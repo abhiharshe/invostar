@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('Inventory & Stock Synchronization with Session, Branch Switcher & Sidebars', () => {
-  const apiBase = 'http://localhost:8080/api/v1'
+  // Relative to Playwright's baseURL, so API setup hits the same stack as the browser.
+  const apiBase = '/api/v1'
 
   test('1. Session hydration, header profile, branch switcher, sidebar sub-navigation, and CRUD + ledger persistence', async ({ page, request }) => {
     const unauthorizedResponses: string[] = []

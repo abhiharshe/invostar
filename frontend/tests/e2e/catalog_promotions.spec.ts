@@ -30,7 +30,7 @@ test.describe('Catalog Categories, Product Groups & Promotions Management (E2E)'
     await expect(page.locator('text=Total Categories')).toBeVisible()
     await expect(page.locator('text=Active Categories')).toBeVisible()
     await expect(page.locator('text=Top-Level Groups')).toBeVisible()
-    await expect(page.locator('text=Linked Products')).toBeVisible()
+    await expect(page.locator('text=Linked Products').first()).toBeVisible()
 
     // Open Create Category BaseDrawer
     const newCategoryBtn = page.locator('button:has-text("New Category")')
@@ -55,7 +55,7 @@ test.describe('Catalog Categories, Product Groups & Promotions Management (E2E)'
 
     // Drawer closes and success banner appears
     await expect(drawerTitle).not.toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=Category created successfully')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=/Category .* created successfully/')).toBeVisible({ timeout: 5000 })
 
     // Verify row appears in categories table
     const categoryRow = page.locator(`tr:has-text("${categoryName}")`)
@@ -111,13 +111,17 @@ test.describe('Catalog Categories, Product Groups & Promotions Management (E2E)'
       await priceInput.fill('79.99')
     }
 
+    // A group needs at least one component
+    await page.getByText('Select product...').click()
+    await page.getByPlaceholder('Search...').locator('xpath=../following-sibling::div').locator('button').first().click()
+
     // Submit group creation
     const submitBtn = page.locator('button:has-text("Create Group")')
     await submitBtn.click()
 
     // Drawer closes and feedback appears
     await expect(drawerTitle).not.toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=Product group created successfully')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=/Product group .* created successfully/')).toBeVisible({ timeout: 5000 })
 
     // Verify bundle appears in the groups table
     const groupRow = page.locator(`tr:has-text("${groupName}")`)
@@ -136,21 +140,21 @@ test.describe('Catalog Categories, Product Groups & Promotions Management (E2E)'
     await expect(page.locator('text=Claimable Coupons')).toBeVisible()
 
     // Verify Tab switching
-    const couponsTab = page.locator('button:has-text("Claimable Coupon Codes")')
+    const couponsTab = page.locator('button:has-text("Coupon Codes (")')
     await expect(couponsTab).toBeVisible()
     await couponsTab.click()
     await expect(page.locator('table thead')).toContainText('Coupon Code')
 
     const campaignsTab = page.locator('button:has-text("Discount Campaigns")')
     await campaignsTab.click()
-    await expect(page.locator('table thead')).toContainText('Promotion Name')
+    await expect(page.locator('table thead')).toContainText('Campaign & Type')
 
     // Open Create Promotion Campaign BaseDrawer
     const newPromoBtn = page.locator('button:has-text("New Promotion")')
     await expect(newPromoBtn).toBeVisible()
     await newPromoBtn.click()
 
-    const drawerTitle = page.locator('h3:has-text("Create Promotional Campaign")')
+    const drawerTitle = page.locator('h3:has-text("Create Promotion Campaign")')
     await expect(drawerTitle).toBeVisible({ timeout: 5000 })
 
     const suffix = Date.now().toString().slice(-4)
@@ -182,7 +186,7 @@ test.describe('Catalog Categories, Product Groups & Promotions Management (E2E)'
     await submitBtn.click()
 
     await expect(drawerTitle).not.toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=Promotional campaign created successfully')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('text=/Promotion .* created successfully/')).toBeVisible({ timeout: 5000 })
 
     // Verify campaign is listed
     await expect(page.locator(`tr:has-text("${promoName}")`)).toBeVisible()
