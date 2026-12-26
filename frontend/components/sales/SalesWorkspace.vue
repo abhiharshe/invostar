@@ -59,7 +59,7 @@
     </div>
 
     <!-- Financial KPI Summary Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div v-if="isInvoices || isQuotations || isProformas" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <BaseCard v-if="isInvoices" class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Total B2B Invoiced</span>
@@ -148,9 +148,6 @@
       <DeliveryChallansTab
         v-else-if="activeTab === 'challans'"
         :search="searchQuery"
-        :customers="customerList"
-        :invoices="invoices"
-        :product-choices="productChoices"
       />
 
       <!-- Invoices / Quotations Table -->
@@ -520,13 +517,13 @@
             <div class="mt-2 flex justify-between text-xs font-mono">
               <span class="text-neutral-500">Balance Due:</span>
               <span class="font-semibold text-amber-600 dark:text-amber-400">
-                {{ money(selectedInvoice.balance_due) }}
+                {{ money(selectedInvoice.balance_due, selectedInvoice.currency_code) }}
               </span>
             </div>
           </div>
 
           <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Payment Amount') }}</label>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Payment Amount', selectedInvoice.currency_code) }}</label>
             <input
               v-model.number="paymentAmount"
               type="number"
@@ -855,7 +852,6 @@
     <AllocatePaymentDrawer
       v-model="showAllocateDrawer"
       :invoices="invoices"
-      :customers="customerList"
       @saved="fetchLiveInvoices"
     />
 
@@ -876,32 +872,26 @@
             <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Client / Customer Account *
             </label>
-            <select
+            <BaseLookupSelect
               v-model="invoiceForm.customer_id"
+              resource="customers"
+              placeholder="Select customer account..."
+              :fallback-label="editingInvoice?.customer_name"
+              data-testid="invoice-customer"
               required
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-            >
-              <option value="" disabled>Select customer account...</option>
-              <option v-for="c in customerList" :key="c.id" :value="c.id">
-                {{ c.name }} ({{ c.phone || c.email || 'Customer' }})
-              </option>
-            </select>
+            />
           </div>
 
           <div>
             <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Operating Branch *
             </label>
-            <select
+            <BaseLookupSelect
               v-model="invoiceForm.branch_id"
+              resource="branches"
+              placeholder="Select branch..."
               :disabled="!!editingInvoice"
-              class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-            >
-              <option value="" disabled>Select branch...</option>
-              <option v-for="b in branchList" :key="b.id" :value="b.id">
-                {{ b.name }} ({{ b.code }})
-              </option>
-            </select>
+            />
           </div>
         </div>
 
@@ -981,10 +971,8 @@
               v-for="(it, idx) in invoiceForm.items"
               :key="idx"
               :line="it"
-              :options="productChoices"
               :can-remove="invoiceForm.items.length > 1"
-              @select="(id: string) => selectProduct(it, id)"
-              @search="searchProducts"
+              @select="(option) => selectProduct(it, option)"
               @remove="removeInvoiceItem(idx)"
             />
           </div>
@@ -1089,17 +1077,15 @@
               <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
                 Client / Customer Account *
               </label>
-              <select
+              <BaseLookupSelect
                 v-model="quoteForm.customer_id"
-                required
+                resource="customers"
+                placeholder="Select customer account..."
+                :fallback-label="editingQuotation?.customer_name"
                 :disabled="!!editingQuotation"
-                class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-              >
-                <option value="" disabled>Select customer account...</option>
-                <option v-for="c in customerList" :key="c.id" :value="c.id">
-                  {{ c.name }} ({{ c.customer_type === 'business' ? 'Corporate' : 'Retail' }})
-                </option>
-              </select>
+                data-testid="quote-customer"
+                required
+              />
             </div>
 
             <!-- Branch & Validity -->
@@ -1108,17 +1094,13 @@
                 <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
                   Operating Branch *
                 </label>
-                <select
+                <BaseLookupSelect
                   v-model="quoteForm.branch_id"
-                  required
+                  resource="branches"
+                  placeholder="Select branch..."
                   :disabled="!!editingQuotation"
-                  class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-                >
-                  <option value="" disabled>Select branch...</option>
-                  <option v-for="b in branchList" :key="b.id" :value="b.id">
-                    {{ b.name }}
-                  </option>
-                </select>
+                  required
+                />
               </div>
 
               <div>
@@ -1190,10 +1172,8 @@
                 v-for="(it, idx) in quoteForm.items"
                 :key="idx"
                 :line="it"
-                :options="productChoices"
                 :can-remove="quoteForm.items.length > 1"
-                @select="(id: string) => selectProduct(it, id)"
-                @search="searchProducts"
+                @select="(option) => selectProduct(it, option)"
                 @remove="removeQuoteItem(idx)"
               />
 
@@ -1250,6 +1230,7 @@ import { ref, reactive, computed, watch, onMounted } from 'vue'
 import SalesDocumentPreview, { type PreviewLine, type SalesDocument } from '~/components/sales/SalesDocumentPreview.vue'
 import { isActive, isLapsed } from '~/utils/quotations'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi, type CustomerLookupData, type LookupOption, type VariantLookupData } from '~/composables/useLookup'
 import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
 import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
@@ -1258,7 +1239,7 @@ import CreditNotesLedger from '~/components/sales/CreditNotesLedger.vue'
 import DeliveryChallansTab from '~/components/sales/DeliveryChallansTab.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
-  applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
+  applyVariant, blankLine, lineAmounts, lineFromSaved,
   type CatalogProduct, type SalesLine, type SavedInvoiceLine,
 } from '~/utils/salesLines'
 
@@ -1375,14 +1356,16 @@ const detailError = ref('')
 const isLoadingDetail = ref(false)
 const voidTarget = ref<Invoice | null>(null)
 const isVoiding = ref(false)
-const props = defineProps<{ section: 'invoices' | 'quotations' | 'proformas' }>()
+const props = defineProps<{ section: 'invoices' | 'quotations' | 'proformas' | 'challans' | 'credit_notes' }>()
 const isInvoices = props.section === 'invoices'
 const isQuotations = props.section === 'quotations'
 const isProformas = props.section === 'proformas'
 const heading = {
-  invoices: { title: 'Invoices', subtitle: 'Tax invoices, payments, delivery challans and credit notes' },
+  invoices: { title: 'Invoices', subtitle: 'Tax invoices and payments' },
   quotations: { title: 'Quotations', subtitle: 'Price estimates sent to customers' },
   proformas: { title: 'Proforma Invoices', subtitle: 'Advance payments and finalization into tax invoices' },
+  challans: { title: 'Delivery Challans', subtitle: 'Goods dispatch and delivery acknowledgements' },
+  credit_notes: { title: 'Credit Notes', subtitle: 'Returns and price adjustments against invoices' },
 }[props.section]
 const activeTab = ref(isInvoices ? 'all' : props.section)
 const searchQuery = ref('')
@@ -1413,10 +1396,10 @@ const creditNoteRefresh = ref(0)
 const savingQuote = ref(false)
 
 const selectedInvoice = ref<Invoice | null>(null)
-const customerList = ref<any[]>([])
-const branchList = ref<any[]>([])
-const catalogProducts = ref<CatalogProduct[]>([])
-const uomIds = ref<Record<string, string>>({})
+const lookups = useLookupApi()
+// What a new document starts on.
+const defaults = reactive({ customer_id: '', branch_id: '' })
+const pendingProducts = ref(0)
 
 const invoiceForm = reactive({
   customer_id: '',
@@ -1457,8 +1440,6 @@ const tabs = isInvoices
       { id: 'all', label: 'All Invoices' },
       { id: 'unpaid', label: 'Unpaid / Partially Paid' },
       { id: 'paid', label: 'Settled (Paid)' },
-      { id: 'challans', label: 'Delivery Challans' },
-      { id: 'credit_notes', label: 'Credit Notes' },
     ]
   : []
 
@@ -1522,10 +1503,7 @@ const filteredProformas = computed(() => {
 
 const openProformaCount = computed(() => proformas.value.filter(p => p.status !== 'finalized').length)
 
-const selectedInvoiceCustomerStoreCredit = computed(() => {
-  if (!selectedInvoice.value?.customer_id) return 0
-  return Number(customerList.value.find(c => c.id === selectedInvoice.value?.customer_id)?.store_credit_balance || 0)
-})
+const selectedInvoiceCustomerStoreCredit = ref(0)
 
 const branding = useBrandingStore()
 const money = branding.formatMoney
@@ -1564,49 +1542,22 @@ const invoiceDiscountTotal = computed(() => discountOf(invoiceForm.items))
 const invoiceTaxTotal = computed(() => taxOf(invoiceForm.items))
 const invoiceGrandTotal = computed(() => totalOf(invoiceForm.items))
 
-// Product picker: every product seen so far, so a chosen one keeps its label after a new search.
-const productChoices = computed(() => {
-  const choices = catalogProducts.value.flatMap(p =>
-    p.variants.filter(v => !v.inactive).map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
-  )
-  // Lines of an invoice being edited keep their label even if the product is not in the loaded list.
-  const known = new Set(choices.map(c => c.value))
-  for (const line of invoiceForm.items) {
-    if (line.variant_id && !known.has(line.variant_id)) {
-      known.add(line.variant_id)
-      choices.push({ value: line.variant_id, label: line.product_name || line.sku, sublabel: line.sku })
-    }
+/** Fills the line from the chosen variant. The product itself is read for its tax rate and pack prices. */
+async function selectProduct(line: SalesLine, option: LookupOption) {
+  const chosen = option.data as unknown as VariantLookupData
+  line.variant_id = option.id
+  pendingProducts.value++
+  const res = await api.get<CatalogProduct>(`/catalog/products/${chosen.product_id}`)
+  pendingProducts.value--
+  if (line.variant_id !== option.id) return // another product was picked meanwhile
+  const variant = res.data?.variants.find(v => v.id === option.id)
+  if (!res.success || !res.data || !variant) {
+    line.variant_id = ''
+    formError.value = res.error?.message || 'Could not load the product'
+    return
   }
-  return choices
-})
-
-function mergeProducts(found: CatalogProduct[]) {
-  const byId = new Map(catalogProducts.value.map(p => [p.id, p]))
-  for (const p of found) byId.set(p.id, p)
-  catalogProducts.value = [...byId.values()]
-}
-
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-// The first load is capped at 100 products, so typing also asks the server.
-function searchProducts(query: string) {
-  clearTimeout(searchTimer)
-  if (!query.trim()) return
-  searchTimer = setTimeout(async () => {
-    const res = await api.get<CatalogProduct[]>(`/catalog/products?status=active&q=${encodeURIComponent(query.trim())}`)
-    if (res.success && res.data) mergeProducts(res.data)
-    else formError.value = res.error?.message || 'Could not search products'
-  }, 300)
-}
-
-function selectProduct(line: SalesLine, variantId: string) {
-  for (const product of catalogProducts.value) {
-    const variant = product.variants.find(v => v.id === variantId)
-    if (variant) {
-      applyVariant(line, product, variant, uomIds.value)
-      formError.value = ''
-      return
-    }
-  }
+  applyVariant(line, res.data, variant, { [chosen.uom_code]: chosen.uom_id })
+  formError.value = ''
 }
 
 function addInvoiceItem() {
@@ -1619,8 +1570,8 @@ function removeInvoiceItem(idx: number) {
 
 function resetInvoiceForm() {
   editingInvoice.value = null
-  invoiceForm.customer_id = customerList.value[0]?.id || ''
-  invoiceForm.branch_id = branchList.value[0]?.id || ''
+  invoiceForm.customer_id = defaults.customer_id
+  invoiceForm.branch_id = defaults.branch_id
   invoiceForm.payment_terms_days = 30
   invoiceForm.currency_code = branding.data.currency_code
   invoiceForm.exchange_rate = 1
@@ -1630,12 +1581,8 @@ function resetInvoiceForm() {
 
 function openCreateInvoiceDrawer() {
   if (editingInvoice.value) resetInvoiceForm() // a form left over from an edit must not become a new invoice
-  if (!invoiceForm.customer_id && customerList.value.length > 0) {
-    invoiceForm.customer_id = customerList.value[0].id
-  }
-  if (!invoiceForm.branch_id && branchList.value.length > 0) {
-    invoiceForm.branch_id = branchList.value[0].id
-  }
+  invoiceForm.customer_id ||= defaults.customer_id
+  invoiceForm.branch_id ||= defaults.branch_id
   formError.value = ''
   showInvoiceDrawer.value = true
 }
@@ -1664,16 +1611,21 @@ async function submitCreateInvoice() {
     formError.value = 'Choose a product on every line'
     return
   }
+  if (!invoiceForm.customer_id) {
+    formError.value = 'Choose a customer'
+    return
+  }
+  if (pendingProducts.value > 0) {
+    formError.value = 'The product price is still loading, try again in a moment'
+    return
+  }
   isSubmittingInvoice.value = true
   formError.value = ''
 
   try {
-    const selectedCust = customerList.value.find(c => c.id === invoiceForm.customer_id)
     const payload = {
-      customer_id: invoiceForm.customer_id || (customerList.value[0]?.id ?? undefined),
-      customer_name: selectedCust?.name || 'Commercial Customer',
-      customer_tax_id: selectedCust?.tax_id || undefined,
-      branch_id: invoiceForm.branch_id || (branchList.value[0]?.id ?? undefined),
+      customer_id: invoiceForm.customer_id,
+      branch_id: invoiceForm.branch_id || undefined,
       payment_terms_days: Number(invoiceForm.payment_terms_days || 30),
       currency_code: invoiceForm.currency_code || undefined,
       exchange_rate: Number(invoiceForm.exchange_rate || 1),
@@ -1719,6 +1671,16 @@ function openPaymentModal(inv: Invoice) {
   paymentRefCode.value = ''
   formError.value = ''
   showPaymentModal.value = true
+  loadStoreCredit(inv)
+}
+
+async function loadStoreCredit(inv: Invoice) {
+  selectedInvoiceCustomerStoreCredit.value = 0
+  if (!inv.customer_id) return
+  const customer = await lookups.byId<CustomerLookupData>('customers', inv.customer_id)
+  if (selectedInvoice.value?.id === inv.id) {
+    selectedInvoiceCustomerStoreCredit.value = Number(customer?.data?.store_credit_balance || 0)
+  }
 }
 
 async function submitPayment() {
@@ -1739,7 +1701,7 @@ async function submitPayment() {
   }
   showPaymentModal.value = false
   toast.success(`Payment recorded on ${selectedInvoice.value.invoice_number}`)
-  await Promise.all([fetchLiveInvoices(), loadDependencies()])
+  await fetchLiveInvoices()
 }
 
 /** What credit notes took off the balance: the part of the total neither paid nor still due. */
@@ -1815,40 +1777,13 @@ function removeQuoteItem(idx: number) {
   quoteForm.items.splice(idx, 1)
 }
 
-async function loadDependencies() {
-  try {
-    const custs = await api.get<any[]>('/crm/customers')
-    if (custs?.success && custs.data && custs.data.length > 0) {
-      customerList.value = custs.data
-      if (!quoteForm.customer_id) {
-        quoteForm.customer_id = custs.data[0].id
-      }
-      if (!invoiceForm.customer_id) {
-        invoiceForm.customer_id = custs.data[0].id
-      }
-    }
-    const branches = await api.get<any[]>('/settings/branches')
-    if (branches?.success && branches.data && branches.data.length > 0) {
-      branchList.value = branches.data
-      if (!quoteForm.branch_id) {
-        quoteForm.branch_id = branches.data[0].id
-      }
-      if (!invoiceForm.branch_id) {
-        invoiceForm.branch_id = branches.data[0].id
-      }
-    }
-    const uoms = await api.get<{ id: string; code: string }[]>('/catalog/uoms')
-    if (uoms.success && uoms.data) {
-      uomIds.value = Object.fromEntries(uoms.data.map(u => [u.code, u.id]))
-    }
-    const prods = await api.get<CatalogProduct[]>('/catalog/products?status=active')
-    if (prods.success && prods.data) {
-      mergeProducts(prods.data)
-    } else {
-      pageError.value = prods.error?.message || 'Could not load products'
-    }
-  } catch (e) {
-    console.error('Failed to load customers, branches or catalog products', e)
+async function loadDefaults() {
+  const [customer, branch] = await Promise.all([lookups.first('customers'), lookups.first('branches')])
+  defaults.customer_id = customer?.id ?? ''
+  defaults.branch_id = branch?.id ?? ''
+  for (const form of [quoteForm, invoiceForm]) {
+    form.customer_id ||= defaults.customer_id
+    form.branch_id ||= defaults.branch_id
   }
 }
 
@@ -1871,6 +1806,8 @@ async function fetchLiveInvoices() {
         total_amount: String(inv.total_amount || '0.00'),
         paid_amount: String(inv.paid_amount || '0.00'),
         balance_due: String(inv.balance_due != null ? inv.balance_due : inv.total_amount),
+        currency_code: inv.currency_code,
+        exchange_rate: String(inv.exchange_rate || 1),
         status: inv.status || 'issued',
         created_at: inv.created_at || new Date().toISOString(),
         items: [],
@@ -1895,8 +1832,8 @@ async function fetchLiveQuotations() {
 
 function resetQuoteForm() {
   editingQuotation.value = null
-  quoteForm.customer_id = customerList.value[0]?.id || ''
-  quoteForm.branch_id = branchList.value[0]?.id || ''
+  quoteForm.customer_id = defaults.customer_id
+  quoteForm.branch_id = defaults.branch_id
   quoteForm.valid_until = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
   quoteForm.currency_code = branding.data.currency_code
   quoteForm.exchange_rate = 1
@@ -2015,6 +1952,10 @@ async function submitCreateQuotation() {
   formError.value = ''
   if (!quoteForm.customer_id || !quoteForm.branch_id) {
     formError.value = 'Choose a customer and a branch'
+    return
+  }
+  if (pendingProducts.value > 0) {
+    formError.value = 'The product price is still loading, try again in a moment'
     return
   }
   if (quoteForm.items.some(it => !it.variant_id || !it.uom_id)) {
@@ -2161,12 +2102,11 @@ function openCreateQuotationModal() {
   activeTab.value = 'quotations'
   formError.value = ''
   showQuotationDrawer.value = true
-  loadDependencies()
 }
 
 onMounted(() => {
   branding.load()
-  loadDependencies()
+  loadDefaults()
   fetchLiveInvoices()
   fetchLiveQuotations()
   fetchLiveProformas()

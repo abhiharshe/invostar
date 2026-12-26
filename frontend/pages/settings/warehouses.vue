@@ -132,15 +132,11 @@
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Linked Retail Branch (Optional)
           </label>
-          <select
+          <BaseLookupSelect
             v-model="modalForm.branch_id"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="">Unassigned / Central Hub</option>
-            <option v-for="b in branches" :key="b.id" :value="b.id">
-              {{ b.name }} ({{ b.code }})
-            </option>
-          </select>
+            resource="branches"
+            :static-options="[{ value: '', label: 'Unassigned / Central Hub' }]"
+          />
         </div>
 
         <div v-if="isEditing && !isPrimary" class="pt-2">
@@ -194,7 +190,6 @@ definePageMeta({
 
 const api = useApi()
 const warehouses = ref<any[]>([])
-const branches = ref<any[]>([])
 const isLoading = ref(false)
 const isSaving = ref(false)
 const isModalOpen = ref(false)
@@ -248,17 +243,6 @@ async function fetchWarehouses() {
     console.error(err)
   } finally {
     isLoading.value = false
-  }
-}
-
-async function fetchBranches() {
-  try {
-    const res = await api.get<any[]>('/settings/branches')
-    if (res.success && res.data) {
-      branches.value = res.data
-    }
-  } catch (err: any) {
-    console.error(err)
   }
 }
 
@@ -319,6 +303,5 @@ async function saveWarehouse() {
 
 onMounted(() => {
   fetchWarehouses()
-  fetchBranches()
 })
 </script>

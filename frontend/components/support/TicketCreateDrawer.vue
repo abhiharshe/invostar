@@ -32,10 +32,11 @@
 
       <div>
         <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">Assign To (optional)</label>
-        <select v-model="form.assigned_user_id" class="w-full text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
-          <option value="">Unassigned</option>
-          <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.full_name }}</option>
-        </select>
+        <BaseLookupSelect
+          v-model="form.assigned_user_id"
+          resource="assignees"
+          :static-options="[{ value: '', label: 'Unassigned' }]"
+        />
       </div>
 
       <div>
@@ -59,11 +60,10 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { TICKET_CATEGORIES, type Assignee } from '~/utils/supportTypes'
+import { TICKET_CATEGORIES } from '~/utils/supportTypes'
 
 const props = defineProps<{
   modelValue: boolean
-  assignees: Assignee[]
   submitting?: boolean
   error?: string
 }>()

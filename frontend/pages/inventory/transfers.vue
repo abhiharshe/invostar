@@ -259,7 +259,7 @@
             </div>
 
             <div
-              v-if="activeWarehouses.length < 2"
+              v-if="!canTransfer"
               class="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between gap-4"
             >
               <span>At least 2 active warehouses are needed to create an inter-warehouse stock transfer.</span>
@@ -272,18 +272,19 @@
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.source_warehouse_id"
                 label="Originating Source Warehouse"
-                :options="sourceWarehouseOptions"
+                resource="warehouses"
                 placeholder="Select source..."
                 required
               />
 
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.destination_warehouse_id"
                 label="Destination Target Warehouse"
-                :options="destinationWarehouseOptions"
+                resource="warehouses"
+                :filters="{ exclude: createForm.source_warehouse_id }"
                 placeholder="Select destination..."
                 required
               />
@@ -323,20 +324,21 @@
                   </button>
                 </div>
 
-                <BaseSelect
+                <BaseLookupSelect
                   v-model="line.variant_id"
                   label="SKU / Product Variant"
-                  :options="variantSelectOptions"
+                  resource="variants"
                   placeholder="Search SKU or product name..."
+                  :describe="describeVariant"
                   required
-                  @update:model-value="() => syncLineUom(line)"
+                  @select="(option) => onVariantSelected(line, option)"
                 />
 
                 <div class="grid grid-cols-2 gap-4">
                   <BaseSelect
                     v-model="line.uom_code"
                     label="Unit of Measure"
-                    :options="getUomOptionsForVariant(line.variant_id)"
+                    :options="uomOptions(line)"
                     :searchable="false"
                   />
                   <BaseInput
@@ -370,7 +372,7 @@
               variant="primary"
               size="sm"
               :loading="isSubmitting"
-              :disabled="activeWarehouses.length < 2"
+              :disabled="!canTransfer"
               icon="ri-save-line"
               @click="submitTransfer"
             >
@@ -596,6 +598,7 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi, type LookupOption, type VariantLookupData } from '~/composables/useLookup'
 import { useAuthStore } from '~/stores/auth'
 import { usePermissions } from '~/composables/usePermissions'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
@@ -614,6 +617,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
+const lookups = useLookupApi()
 const authStore = useAuthStore()
 const { can } = usePermissions()
 
@@ -631,8 +635,7 @@ const isReceiveDrawerOpen = ref(false)
 const isDetailDrawerOpen = ref(false)
 
 const transfers = ref<any[]>([])
-const warehouses = ref<any[]>([])
-const catalogProducts = ref<any[]>([])
+const canTransfer = ref(true)
 const stockMatrix = ref<any[]>([])
 
 const receiveTargetTransfer = ref<any | null>(null)
@@ -640,6 +643,7 @@ const detailTransfer = ref<any | null>(null)
 
 interface DraftTransferLine {
   variant_id: string | number
+  variant?: VariantLookupData
   uom_code: string | number
   quantity_dispatched: string
 }
@@ -672,32 +676,6 @@ const receiveForm = reactive({
   }>,
 })
 
-const activeWarehouses = computed(() => warehouses.value.filter((w) => w.is_active !== false))
-
-const sourceWarehouseOptions = computed<SelectOption[]>(() => {
-  const activeBranchId = authStore.activeBranch?.id
-  const sorted = [...activeWarehouses.value].sort((a, b) => {
-    const aMatch = activeBranchId && a.branch_id === activeBranchId ? 0 : 1
-    const bMatch = activeBranchId && b.branch_id === activeBranchId ? 0 : 1
-    return aMatch - bMatch || String(a.name).localeCompare(String(b.name))
-  })
-  return sorted.map((w) => ({
-    value: w.id,
-    label: w.name,
-    sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-  }))
-})
-
-const destinationWarehouseOptions = computed<SelectOption[]>(() => {
-  return activeWarehouses.value
-    .filter((w) => w.id !== createForm.source_warehouse_id)
-    .map((w) => ({
-      value: w.id,
-      label: w.name,
-      sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-    }))
-})
-
 const stockByWarehouseVariant = computed(() => {
   const map = new Map<string, any>()
   for (const s of stockMatrix.value) {
@@ -706,47 +684,12 @@ const stockByWarehouseVariant = computed(() => {
   return map
 })
 
-const variantSelectOptions = computed<SelectOption[]>(() => {
-  const options: SelectOption[] = []
-  const seen = new Set<string>()
-  const srcId = String(createForm.source_warehouse_id || '')
-
-  for (const prod of catalogProducts.value) {
-    for (const v of prod.variants || []) {
-      seen.add(v.id)
-      const stockRow = srcId ? stockByWarehouseVariant.value.get(`${srcId}:${v.id}`) : null
-      const availText = stockRow ? ` • Source avail: ${stockRow.available_stock} ${prod.base_uom}` : ''
-      options.push({
-        value: v.id,
-        label: `${v.sku} — ${prod.name}`,
-        sublabel: `${v.variant_name || 'Standard'} (${prod.base_uom})${availText}`,
-      })
-    }
-  }
-
-  for (const st of stockMatrix.value) {
-    if (!seen.has(st.variant_id)) {
-      seen.add(st.variant_id)
-      options.push({
-        value: st.variant_id,
-        label: `${st.sku} — ${st.product_name}`,
-        sublabel: `${st.variant_name || 'Standard'} (${st.base_uom})`,
-      })
-    }
-  }
-
-  return options
-})
-
-const variantCatalogMap = computed(() => {
-  const map = new Map<string, any>()
-  for (const prod of catalogProducts.value) {
-    for (const v of prod.variants || []) {
-      map.set(v.id, { product: prod, variant: v })
-    }
-  }
-  return map
-})
+function describeVariant(option: LookupOption): string {
+  const variant = option.data as unknown as VariantLookupData
+  const row = stockByWarehouseVariant.value.get(`${createForm.source_warehouse_id}:${option.id}`)
+  const available = row ? ` • Source avail: ${row.available_stock} ${variant.uom_code}` : ''
+  return `${variant.sku} (${variant.uom_code})${available}`
+}
 
 const hasReceiveDiscrepancy = computed(() => {
   return receiveForm.items.some(
@@ -758,40 +701,22 @@ function showBanner(type: 'success' | 'error', message: string) {
   feedbackBanner.value = { type, message }
 }
 
-function getUomOptionsForVariant(variantId: string | number): SelectOption[] {
-  const entry = variantId ? variantCatalogMap.value.get(String(variantId)) : null
-  if (!entry) {
-    const stockFallback = stockMatrix.value.find((s) => s.variant_id === variantId)
-    const code = stockFallback?.base_uom || 'PCS'
-    return [{ value: code, label: `${code} (Base)` }]
-  }
-  const prod = entry.product
-  const opts: SelectOption[] = [
-    { value: prod.base_uom, label: `${prod.base_uom} (Base Unit)` },
+function uomOptions(line: DraftTransferLine): SelectOption[] {
+  const variant = line.variant
+  if (!variant) return []
+  return [
+    { value: variant.uom_code, label: `${variant.uom_code} (Base Unit)` },
+    ...variant.units.map((u) => ({ value: u.code, label: `${u.code} (×${Number(u.factor)} ${variant.uom_code})` })),
   ]
-  for (const conv of prod.uom_conversions || []) {
-    opts.push({
-      value: conv.uom_code,
-      label: `${conv.uom_code} (×${conv.conversion_factor} ${prod.base_uom})`,
-    })
-  }
-  return opts
 }
 
-function syncLineUom(line: DraftTransferLine) {
-  const opts = getUomOptionsForVariant(line.variant_id)
-  line.uom_code = opts[0]?.value || 'PCS'
+function onVariantSelected(line: DraftTransferLine, option?: LookupOption) {
+  line.variant = option?.data as unknown as VariantLookupData | undefined
+  line.uom_code = line.variant?.uom_code ?? ''
 }
 
 function addTransferLine() {
-  const defaultVariant = variantSelectOptions.value[0]?.value || ''
-  const line: DraftTransferLine = {
-    variant_id: defaultVariant,
-    uom_code: 'PCS',
-    quantity_dispatched: '1',
-  }
-  syncLineUom(line)
-  createForm.items.push(line)
+  createForm.items.push({ variant_id: '', uom_code: '', quantity_dispatched: '1' })
 }
 
 function removeTransferLine(index: number) {
@@ -800,14 +725,16 @@ function removeTransferLine(index: number) {
 }
 
 async function fetchLookups() {
-  const [whRes, prodRes, stockRes] = await Promise.all([
-    api.get<any[]>('/settings/warehouses'),
-    api.get<any[]>('/catalog/products?status=active'),
+  const [warehouses, stockRes] = await Promise.all([
+    lookups.list('warehouses', { per_page: 2 }),
     api.get<any[]>('/inventory/stock-matrix'),
   ])
-  if (whRes?.success && Array.isArray(whRes.data)) warehouses.value = whRes.data
-  if (prodRes?.success && Array.isArray(prodRes.data)) catalogProducts.value = prodRes.data
+  canTransfer.value = warehouses.length > 1
   if (stockRes?.success && Array.isArray(stockRes.data)) stockMatrix.value = stockRes.data
+}
+
+async function otherWarehouseId(sourceId: string | number): Promise<string> {
+  return (await lookups.first('warehouses', { exclude: sourceId }))?.id ?? ''
 }
 
 async function fetchTransfers() {
@@ -877,16 +804,11 @@ function formatDate(dt: string): string {
   })
 }
 
-function openCreateDrawer() {
+async function openCreateDrawer() {
   drawerError.value = ''
-  const active = activeWarehouses.value
-  const activeBranchId = authStore.activeBranch?.id
-  const branchWh = activeBranchId ? active.find((w) => w.branch_id === activeBranchId) : undefined
-  const srcId = branchWh?.id || active[0]?.id || ''
-  const dstId = active.find((w) => w.id !== srcId)?.id || ''
-
-  createForm.source_warehouse_id = srcId
-  createForm.destination_warehouse_id = dstId
+  const sourceId = await lookups.defaultWarehouseId(authStore.activeBranch?.id)
+  createForm.source_warehouse_id = sourceId
+  createForm.destination_warehouse_id = sourceId ? await otherWarehouseId(sourceId) : ''
   createForm.notes = ''
   createForm.items = []
   addTransferLine()
@@ -1000,11 +922,10 @@ async function submitTransfer() {
       drawerError.value = 'Every line item quantity must be greater than zero.'
       return
     }
-    const catalogEntry = variantCatalogMap.value.get(String(line.variant_id))
     formattedItems.push({
       variant_id: String(line.variant_id),
-      sku: catalogEntry?.variant?.sku || '',
-      variant_name: catalogEntry?.variant?.variant_name || '',
+      sku: line.variant?.sku || '',
+      variant_name: line.variant?.variant_name || '',
       quantity_dispatched: String(line.quantity_dispatched),
       uom_code: String(line.uom_code || 'PCS'),
     })
@@ -1079,10 +1000,11 @@ function exportTransfers() {
 
 watch(
   () => createForm.source_warehouse_id,
-  (newSource) => {
+  async (newSource) => {
     if (newSource && createForm.destination_warehouse_id === newSource) {
-      createForm.destination_warehouse_id =
-        activeWarehouses.value.find((w) => w.id !== newSource)?.id || ''
+      createForm.destination_warehouse_id = ''
+      const other = await otherWarehouseId(newSource)
+      if (createForm.source_warehouse_id === newSource) createForm.destination_warehouse_id ||= other
     }
   }
 )

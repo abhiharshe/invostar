@@ -2,14 +2,14 @@
   <div class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/30 space-y-2">
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
       <div class="sm:col-span-2" data-testid="line-product">
-        <BaseSelect
-          :model-value="line.variant_id || null"
+        <BaseLookupSelect
+          :model-value="line.variant_id"
+          resource="variants"
           label="Product / SKU"
           placeholder="Search products..."
-          :options="options"
+          :fallback-label="line.product_name"
           required
-          @update:model-value="(id: string | number) => $emit('select', String(id))"
-          @search="(query: string) => $emit('search', query)"
+          @select="(option) => option && $emit('select', option)"
         />
       </div>
       <label class="block">
@@ -61,7 +61,7 @@
 
 <script setup lang="ts">
 import { useBrandingStore } from '~/stores/branding'
-import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
+import type { LookupOption } from '~/composables/useLookup'
 import { applyUnit, lineAmounts, type SalesLine } from '~/utils/salesLines'
 
 const money = useBrandingStore().formatMoney
@@ -69,14 +69,12 @@ const withCurrency = useBrandingStore().withCurrency
 
 const props = defineProps<{
   line: SalesLine
-  options: SelectOption[]
   canRemove: boolean
   currency?: string
 }>()
 
 defineEmits<{
-  (e: 'select', variantId: string): void
-  (e: 'search', query: string): void
+  (e: 'select', option: LookupOption): void
   (e: 'remove'): void
 }>()
 

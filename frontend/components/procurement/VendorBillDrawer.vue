@@ -14,19 +14,24 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Supplier / Vendor *</label>
-          <select v-model="form.vendor_id" required :class="inputClass" @change="onVendorChange">
-            <option value="" disabled>Select supplier</option>
-            <option v-for="v in vendors" :key="v.id" :value="v.id">{{ v.name }}</option>
-          </select>
+          <BaseLookupSelect
+            v-model="form.vendor_id"
+            resource="vendors"
+            placeholder="Select supplier"
+            required
+            @select="onVendorChange"
+          />
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Linked Purchase Order</label>
-          <select v-model="form.purchase_order_id" :disabled="!form.vendor_id" :class="inputClass" @change="onPoChange">
-            <option value="">None (no 3-way match)</option>
-            <option v-for="po in vendorPOs" :key="po.id" :value="po.id">
-              {{ po.po_number }} ({{ po.status }})
-            </option>
-          </select>
+          <BaseLookupSelect
+            v-model="form.purchase_order_id"
+            resource="purchase-orders"
+            :filters="{ vendor_id: form.vendor_id }"
+            :static-options="[{ value: '', label: 'None (no 3-way match)' }]"
+            :disabled="!form.vendor_id"
+            @select="onPoChange"
+          />
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Supplier Bill Number</label>
@@ -109,17 +114,16 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
+import type { LookupOption } from '~/composables/useLookup'
 import { useBrandingStore } from '~/stores/branding'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import { fromCents, toCents } from '~/utils/money'
 
 
-interface VendorOpt { id: string; name: string; payment_terms_days?: number }
-interface PoOpt { id: string; po_number: string; vendor_id?: string; status: string }
 interface BillLine { variant_id: string; sku: string; product_name: string; po_cost: string; quantity: number; unit_price: number }
 
-const props = defineProps<{ modelValue: boolean; vendors: VendorOpt[]; purchaseOrders: PoOpt[] }>()
+const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', bill: any): void
@@ -144,7 +148,6 @@ const form = reactive({
   currency_code: '', exchange_rate: 1, total_amount: undefined as number | undefined,
 })
 
-const vendorPOs = computed(() => props.purchaseOrders.filter((p) => p.vendor_id === form.vendor_id))
 const canSubmit = computed(() => !!form.vendor_id && !!form.total_amount && form.total_amount > 0)
 
 watch(
@@ -161,9 +164,9 @@ watch(
   { immediate: true },
 )
 
-function onVendorChange() {
-  const v = props.vendors.find((x) => x.id === form.vendor_id)
-  if (v?.payment_terms_days) form.payment_terms_days = v.payment_terms_days
+function onVendorChange(vendor?: LookupOption) {
+  const terms = Number(vendor?.data?.payment_terms_days)
+  if (terms) form.payment_terms_days = terms
   form.purchase_order_id = ''
   lines.value = []
 }

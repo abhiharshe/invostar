@@ -889,12 +889,11 @@
             Could not check for an open shift: {{ register.sessionError }}
           </p>
 
-          <BaseSelect
+          <BaseLookupSelect
             v-model="selectedRegisterId"
             label="Register"
+            resource="registers"
             placeholder="Select a register..."
-            :options="registerOptions"
-            :loading="isLoadingRegisters"
           />
 
           <div>
@@ -1283,11 +1282,11 @@
 <script setup lang="ts">
 import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
 import { useRegisterStore, type ShiftSummary } from '~/stores/register'
 import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import { useToast } from '~/composables/useToast'
 import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
 import PosCalculatorModal from '~/components/pos/PosCalculatorModal.vue'
@@ -1300,6 +1299,7 @@ definePageMeta({
 })
 
 const api = useApi()
+const lookups = useLookupApi()
 const toast = useToast()
 const posCart = usePosCartStore()
 const register = useRegisterStore()
@@ -1340,19 +1340,9 @@ const checkoutError = ref('')
 const isFinalizing = ref(false)
 const sessionChecked = ref(false)
 const isOpeningShift = ref(false)
-const isLoadingRegisters = ref(false)
 const selectedRegisterId = ref<string | number | null>(null)
 const openingFloatInput = ref<number>(0)
-const registerOptions = ref<SelectOption[]>([])
 const lastZReport = ref<ShiftSummary | null>(null)
-
-interface RegisterRow {
-  id: string
-  name: string
-  code: string
-  branch_name?: string
-  is_active?: boolean
-}
 
 // Sales are blocked until a real shift exists on the server.
 const needsShift = computed(() => sessionChecked.value && !register.hasOpenSession)
@@ -1566,27 +1556,18 @@ function addCreditTender() {
   posCart.addPayment('credit', posCart.remainingDue, 'STORE-CREDIT')
 }
 
-async function loadRegisters() {
-  isLoadingRegisters.value = true
-  try {
-    const res = await api.get<RegisterRow[]>('/settings/registers')
-    const rows = (res.success && res.data ? res.data : []).filter(r => r.is_active !== false)
-    registerOptions.value = rows.map(r => ({ value: r.id, label: `${r.name} (${r.code})`, sublabel: r.branch_name }))
-    if (!selectedRegisterId.value && rows.length === 1) {
-      selectedRegisterId.value = rows[0].id
-    }
-  } catch (err) {
-    shiftError.value = err instanceof Error ? err.message : 'Could not load registers'
-  } finally {
-    isLoadingRegisters.value = false
-  }
+/** A shop with a single register should not have to pick it. */
+async function preselectOnlyRegister() {
+  if (selectedRegisterId.value) return
+  const registers = await lookups.list('registers', { per_page: 2 })
+  if (registers.length === 1) selectedRegisterId.value = registers[0]!.id
 }
 
 async function retryShiftCheck() {
   shiftError.value = ''
   await register.loadActiveSession()
   if (!register.hasOpenSession) {
-    await loadRegisters()
+    await preselectOnlyRegister()
   }
 }
 
@@ -1794,14 +1775,14 @@ onMounted(async () => {
   await register.loadActiveSession()
   sessionChecked.value = true
   if (!register.hasOpenSession) {
-    await loadRegisters()
+    await preselectOnlyRegister()
   }
 })
 
-// After a shift closes, the prompt reappears and needs the register list again.
+// After a shift closes, the prompt reappears.
 watch(() => register.hasOpenSession, (open) => {
-  if (!open && sessionChecked.value && registerOptions.value.length === 0) {
-    loadRegisters()
+  if (!open && sessionChecked.value) {
+    preselectOnlyRegister()
   }
 })
 

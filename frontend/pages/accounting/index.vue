@@ -465,15 +465,16 @@
               :key="idx"
               class="flex items-center gap-2"
             >
-              <select
-                v-model="line.accountNumber"
-                class="flex-1 px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-                @change="onLineAccountChange(idx)"
-              >
-                <option v-for="a in accounts" :key="a.account_number" :value="a.account_number">
-                  {{ a.account_number }} - {{ a.name }}
-                </option>
-              </select>
+              <div class="flex-1 min-w-0">
+                <BaseLookupSelect
+                  v-model="line.accountNumber"
+                  resource="accounts"
+                  value-field="code"
+                  placeholder="Select account..."
+                  :fallback-label="`${line.accountNumber} - ${getAccountName(line.accountNumber)}`"
+                  @select="(account) => (line.accountId = account?.id || '')"
+                />
+              </div>
 
               <div class="relative w-32">
                 <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">{{ currencySymbol() }}</span>
@@ -670,17 +671,22 @@
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Asset Cost Account *</label>
-          <select v-model="assetForm.asset_account_id" required class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
-            <option value="" disabled>Select an asset account</option>
-            <option v-for="a in assetAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
-          </select>
+          <BaseLookupSelect
+            v-model="assetForm.asset_account_id"
+            resource="accounts"
+            :filters="{ type: 'asset' }"
+            placeholder="Select an asset account"
+            required
+          />
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Paid From / Funding Account</label>
-          <select v-model="assetForm.funding_account_id" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
-            <option value="">None: register only, do not post a journal entry</option>
-            <option v-for="a in fundingAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
-          </select>
+          <BaseLookupSelect
+            v-model="assetForm.funding_account_id"
+            resource="accounts"
+            :filters="{ type: 'asset,liability', exclude: assetForm.asset_account_id }"
+            :static-options="[{ value: '', label: 'None: register only, do not post a journal entry' }]"
+          />
           <p class="text-2xs text-neutral-500 mt-1">
             With a funding account, Dr Asset Cost / Cr Funding is posted for the purchase cost dated the purchase date.
             Without one, nothing is posted to the ledger.
@@ -850,10 +856,6 @@ const assetForm = reactive({
   asset_account_id: '',
   funding_account_id: '',
 })
-const assetAccounts = computed(() => accounts.value.filter((a) => a.account_type === 'asset'))
-const fundingAccounts = computed(() =>
-  accounts.value.filter((a) => (a.account_type === 'asset' || a.account_type === 'liability') && a.id !== assetForm.asset_account_id),
-)
 const canSubmitAsset = computed(
   () =>
     !!assetForm.asset_code.trim() &&
@@ -980,14 +982,6 @@ function onDebitInput(idx: number) {
 function onCreditInput(idx: number) {
   if (newLines.value[idx].credit > 0) {
     newLines.value[idx].debit = 0
-  }
-}
-
-function onLineAccountChange(idx: number) {
-  const line = newLines.value[idx]
-  const acc = accounts.value.find((a) => a.account_number === line.accountNumber)
-  if (acc) {
-    line.accountId = acc.id
   }
 }
 

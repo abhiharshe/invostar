@@ -89,14 +89,12 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await expect(page.locator('h3:has-text("Edit Customer Profile")')).not.toBeVisible({ timeout: 8000 })
   })
 
-  test('4. Access Quotations, view the tab and open Create Quotation drawer', async ({ page }) => {
+  test('4. Access Quotations, view the list and open Create Quotation drawer', async ({ page }) => {
     await login(page)
     await page.goto('/quotations')
     await page.waitForSelector('h1', { timeout: 10000 })
     await expect(page.locator('h1')).toContainText('Quotations')
 
-    // Click Quotations Tab
-    await page.click('button:has-text("Quotations")')
     await expect(page.locator('th', { hasText: 'Valid Until' })).toBeVisible({ timeout: 5000 })
 
     // Click New Quotation button — drawer should open immediately
@@ -135,8 +133,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
   test('6. Transition Quotation status: Send to Client, then Mark Accepted', async ({ page }) => {
     await login(page)
     await page.goto('/quotations')
-    await page.waitForSelector('button:has-text("Quotations")', { timeout: 10000 })
-    await page.click('button:has-text("Quotations")')
+    await expect(page.locator('tbody tr', { hasText: 'QT-' }).first()).toBeVisible({ timeout: 10000 })
 
     // If there is a "Send" button on a draft quote, click it
     const sendBtn = page.locator('button:has-text("Send")').first()
@@ -156,8 +153,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
   test('7. Convert accepted Quotation to Commercial Tax Invoice', async ({ page }) => {
     await login(page)
     await page.goto('/quotations')
-    await page.waitForSelector('button:has-text("Quotations")', { timeout: 10000 })
-    await page.click('button:has-text("Quotations")')
+    await expect(page.locator('tbody tr', { hasText: 'QT-' }).first()).toBeVisible({ timeout: 10000 })
 
     const convertBtn = page.locator('button:has-text("Convert to Invoice")').first()
     await expect(convertBtn).toBeVisible({ timeout: 10000 })
@@ -190,8 +186,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await row.getByTestId('edit-invoice').click()
     await page.waitForSelector('h3:has-text("Edit Invoice")', { timeout: 10000 })
     // The edit form must open on the invoice's own customer, not the first one in the list
-    const editCustomer = await page.locator('form select').first().evaluate((el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? '')
-    expect(editCustomer).toContain(rowCustomer)
+    await expect(page.getByTestId('invoice-customer').getByRole('button').first()).toContainText(rowCustomer)
     await page.locator('input[type="number"][step="any"]').first().fill('2')
     await page.click('button:has-text("Save Changes")')
     await expect(page.locator('h3:has-text("Edit Invoice")')).not.toBeVisible({ timeout: 8000 })
@@ -210,14 +205,17 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await page.getByTestId('allocate-payment').click()
     await page.waitForSelector('h3:has-text("Allocate Customer Payment")', { timeout: 10000 })
 
-    await page.getByTestId('alloc-customer').selectOption({ label: customerName })
+    const customer = page.getByTestId('alloc-customer')
+    await customer.getByRole('button').first().click()
+    await customer.getByPlaceholder('Search...').fill(customerName)
+    await customer.getByRole('option', { name: customerName }).first().click()
     await expect(page.getByTestId('alloc-amount').first()).toBeVisible()
-    await page.getByTestId('alloc-receipt').fill('50')
+    await page.getByTestId('alloc-receipt').fill('20')
     await page.click('button:has-text("Fill oldest first")')
     await expect(page.getByText('Not yet allocated:')).toBeVisible()
     await page.click('button:has-text("Record Payment")')
 
     await expect(page.locator('h3:has-text("Allocate Customer Payment")')).not.toBeVisible({ timeout: 8000 })
-    await expect(page.getByText('Payment of $50.00 recorded')).toBeVisible({ timeout: 5000 })
+    await expect(page.getByText('Payment of $20.00 recorded')).toBeVisible({ timeout: 5000 })
   })
 })

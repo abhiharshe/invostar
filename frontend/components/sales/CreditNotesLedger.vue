@@ -22,7 +22,7 @@
         <tr v-else-if="filtered.length === 0">
           <td colspan="7" class="py-8 text-center text-neutral-400">
                 <i class="ri-refund-2-line text-3xl mb-2 block" />
-                <span>No credit notes yet. Issue one from an invoice with the return arrow.</span>
+                <span>No credit notes yet. Issue one from the Invoices page with the return arrow.</span>
               </td>
         </tr>
         <template v-for="cn in filtered" :key="cn.id">

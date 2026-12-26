@@ -588,10 +588,10 @@
       @update:model-value="isCouponModalOpen = false"
     >
       <form class="space-y-4" @submit.prevent="saveCoupon">
-        <BaseSelect
+        <BaseLookupSelect
           v-model="couponForm.promotion_id"
           label="Target Campaign"
-          :options="promoSelectOptions"
+          resource="promotions"
           placeholder="Select campaign..."
           required
         />
@@ -752,13 +752,6 @@ const typeSelectOptions: SelectOption[] = [
   { label: 'Flat Amount Savings', value: 'flat_discount' },
   { label: 'Buy X Get Y (BXGY)', value: 'bxgy' },
 ]
-
-const promoSelectOptions = computed<SelectOption[]>(() => {
-  return promotions.value.map((p) => ({
-    label: `${p.name} (${formatPromoType(p.promotion_type)})`,
-    value: p.id,
-  }))
-})
 
 // Computed KPI Metrics
 const activePromotionsCount = computed(() => {

@@ -392,12 +392,13 @@
             >
               <!-- Component Product Selector -->
               <div class="w-full sm:flex-1">
-                <BaseSelect
+                <BaseLookupSelect
                   v-model="item.component_product_id"
                   label="Component Product"
-                  :options="availableProductOptions"
+                  resource="products"
+                  :filters="{ exclude_type: 'composite' }"
                   placeholder="Select product..."
-                  @update:model-value="onComponentProductSelected(item)"
+                  @select="(option) => onComponentProductSelected(item, option)"
                 />
               </div>
 
@@ -586,6 +587,7 @@
 import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi, type LookupOption } from '~/composables/useLookup'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseCard from '~/components/common/BaseCard.vue'
@@ -605,13 +607,15 @@ definePageMeta({
 })
 
 const api = useApi()
+const lookups = useLookupApi()
 
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isDeleting = ref(false)
 
 const groups = ref<any[]>([])
-const catalogProducts = ref<any[]>([])
+// Prices of the products used in the form, for the live totals.
+const componentProducts = reactive(new Map<string, { variant_id?: string; retail_price?: string; cost_price?: string }>())
 
 const searchQuery = ref('')
 const selectedType = ref<string | number>('')
@@ -686,15 +690,6 @@ const totalAssemblableUnits = computed(() => {
   return groups.value.reduce((acc, g) => acc + (Number(g.max_assemblable_qty) || 0), 0)
 })
 
-const availableProductOptions = computed<SelectOption[]>(() => {
-  return catalogProducts.value
-    .filter((p) => p.product_type !== 'composite') // Exclude composites to prevent recursion
-    .map((p) => ({
-      label: `${p.name} (${p.variants?.[0]?.sku || 'No SKU'})`,
-      value: p.id,
-    }))
-})
-
 const filteredGroups = computed(() => {
   return groups.value.filter((g) => {
     if (searchQuery.value) {
@@ -720,10 +715,7 @@ const filteredGroups = computed(() => {
 const computedLiveCost = computed(() => {
   let cost = 0
   for (const item of groupForm.items) {
-    const prod = catalogProducts.value.find((p) => p.id === item.component_product_id)
-    if (prod && prod.variants?.[0]?.cost_price) {
-      cost += Number(prod.variants[0].cost_price) * (Number(item.quantity) || 1)
-    }
+    cost += (Number(componentProducts.get(item.component_product_id)?.cost_price) || 0) * (Number(item.quantity) || 1)
   }
   return cost
 })
@@ -731,10 +723,7 @@ const computedLiveCost = computed(() => {
 const computedLiveRegularPrice = computed(() => {
   let price = 0
   for (const item of groupForm.items) {
-    const prod = catalogProducts.value.find((p) => p.id === item.component_product_id)
-    if (prod && prod.variants?.[0]?.retail_price) {
-      price += Number(prod.variants[0].retail_price) * (Number(item.quantity) || 1)
-    }
+    price += (Number(componentProducts.get(item.component_product_id)?.retail_price) || 0) * (Number(item.quantity) || 1)
   }
   return price
 })
@@ -788,12 +777,8 @@ function groupTypeIcon(type: string): string {
 async function fetchGroups() {
   isLoading.value = true
   try {
-    const [groupsRes, prodsRes] = await Promise.all([
-      api.get<any[]>('/api/v1/catalog/groups'),
-      api.get<any[]>('/api/v1/catalog/products'),
-    ])
+    const groupsRes = await api.get<any[]>('/api/v1/catalog/groups')
     groups.value = groupsRes.data || []
-    catalogProducts.value = prodsRes.data || []
   } catch (err: any) {
     feedbackBanner.value = {
       type: 'error',
@@ -817,11 +802,10 @@ function removeComponentRow(idx: number) {
   groupForm.items.splice(idx, 1)
 }
 
-function onComponentProductSelected(item: any) {
-  const prod = catalogProducts.value.find((p) => p.id === item.component_product_id)
-  if (prod && prod.variants?.length > 0) {
-    item.component_variant_id = prod.variants[0].id
-  }
+function onComponentProductSelected(item: { component_variant_id: string }, option?: LookupOption) {
+  if (!option?.data) return
+  componentProducts.set(option.id, option.data)
+  item.component_variant_id = String(option.data.variant_id ?? '')
 }
 
 function openCreateDrawer() {
@@ -886,7 +870,10 @@ async function editGroup(grp: any) {
       unit_cost_share_pct: String(it.unit_cost_share_pct || '0'),
     }))
 
-    if (groupForm.items.length === 0) {
+    if (groupForm.items.length > 0) {
+      const ids = groupForm.items.map((it) => it.component_product_id).filter(Boolean).join(',')
+      for (const option of await lookups.list('products', { ids })) componentProducts.set(option.id, option.data ?? {})
+    } else {
       addComponentRow()
     }
 

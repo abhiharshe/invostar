@@ -384,14 +384,12 @@
 
             <div>
               <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Select Tax Group / Jurisdiction</label>
-              <select
+              <BaseLookupSelect
                 v-model="selectedTaxGroupCode"
-                class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-              >
-                <option v-for="g in groups" :key="g.code" :value="g.code">
-                  {{ g.name }} ({{ g.code }})
-                </option>
-              </select>
+                resource="tax-groups"
+                value-field="code"
+                :fallback-label="groups.find((g) => g.code === selectedTaxGroupCode)?.name"
+              />
             </div>
 
             <div class="flex items-center gap-2 pt-2">
@@ -510,15 +508,12 @@
 
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Tax Bracket Category</label>
-          <select
+          <BaseLookupSelect
             v-model="newRateCategoryID"
-            class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-          >
-            <option value="">Default Standard Category</option>
-            <option v-for="c in categories" :key="c.id" :value="c.id">
-              {{ c.name }} ({{ c.code }})
-            </option>
-          </select>
+            resource="tax-categories"
+            :static-options="[{ value: '', label: 'Default Standard Category' }]"
+            :fallback-label="categories.find((c) => c.id === newRateCategoryID)?.name"
+          />
         </div>
 
         <div class="flex items-center gap-2 pt-2">

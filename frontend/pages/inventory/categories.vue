@@ -248,11 +248,12 @@
         </div>
 
         <div>
-          <BaseSelect
+          <BaseLookupSelect
             v-model="modalForm.parent_category_id"
             label="Parent Category (Optional)"
-            placeholder="None (Top-Level Category)"
-            :options="parentCategoryOptions"
+            resource="categories"
+            :filters="{ exclude: editingCategory?.id }"
+            :static-options="[{ value: '', label: 'None (Top-Level Category)' }]"
           />
         </div>
 
@@ -377,21 +378,6 @@ const filteredCategories = computed(() => {
 
     return true
   })
-})
-
-// Options for parent category selection (excluding current editing category to prevent self-parenting)
-const parentCategoryOptions = computed(() => {
-  const currentId = editingCategory.value?.id
-  const opts = [{ value: '', label: 'None (Top-Level Category)' }]
-  categories.value
-    .filter(c => c.id !== currentId)
-    .forEach(c => {
-      opts.push({
-        value: c.id,
-        label: c.name,
-      })
-    })
-  return opts
 })
 
 async function fetchCategories() {

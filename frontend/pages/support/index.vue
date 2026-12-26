@@ -88,7 +88,7 @@
             <BaseSelect v-model="categoryFilter" :options="[{ value: 'all', label: 'All Categories' }, ...TICKET_CATEGORIES]" :searchable="false" />
           </div>
           <div class="w-48">
-            <BaseSelect v-model="assigneeFilter" :options="assigneeOptions" :searchable="false" />
+            <BaseLookupSelect v-model="assigneeFilter" resource="assignees" :static-options="assigneeOptions" />
           </div>
           <BaseButton variant="outline" size="sm" icon="ri-refresh-line" :loading="isLoadingTickets" @click="fetchTickets">
             Refresh
@@ -183,7 +183,6 @@
       v-model="showTicketDrawer"
       :ticket="activeTicket"
       :comments="activeComments"
-      :assignees="assignees"
       :busy="isUpdatingTicket"
       :posting="isPostingComment"
       :error="drawerError"
@@ -194,7 +193,6 @@
 
     <TicketCreateDrawer
       v-model="showCreateModal"
-      :assignees="assignees"
       :submitting="isSubmittingTicket"
       :error="createError"
       @submit="submitNewTicket"
@@ -205,7 +203,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
-import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Assignee, type Ticket, type TicketComment } from '~/utils/supportTypes'
+import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Ticket, type TicketComment } from '~/utils/supportTypes'
 import { avgResolutionMinutes, slaCompliancePercent, formatDuration } from '~/utils/supportKpis'
 import { useToast } from '~/composables/useToast'
 import { useTicketsStore } from '~/stores/tickets'
@@ -229,12 +227,11 @@ const priorityOptions = [
   { value: 'medium', label: 'Medium' },
   { value: 'low', label: 'Low' },
 ]
-const assigneeOptions = computed(() => [
+const assigneeOptions = [
   { value: 'all', label: 'Anyone' },
   { value: 'me', label: 'Assigned to me' },
   { value: 'unassigned', label: 'Unassigned' },
-  ...assignees.value.map((a) => ({ value: a.id, label: a.full_name })),
-])
+]
 const searchQuery = ref('')
 const showTicketDrawer = ref(false)
 const showCreateModal = ref(false)
@@ -246,7 +243,7 @@ const isSubmittingTicket = ref(false)
 const drawerError = ref('')
 const createError = ref('')
 
-const { tickets, kpiTickets, assignees, commentsMap } = storeToRefs(ticketsStore)
+const { tickets, kpiTickets, commentsMap } = storeToRefs(ticketsStore)
 
 const activeTicket = ref<Ticket | null>(null)
 
@@ -303,11 +300,6 @@ const fetchTickets = async () => {
   } finally {
     isLoadingTickets.value = false
   }
-}
-
-const fetchAssignees = async () => {
-  const res = await api.get<Assignee[]>('/support/assignees')
-  if (res.success && Array.isArray(res.data)) assignees.value = res.data
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -427,7 +419,6 @@ const formatTime = (iso: string) => {
 
 onMounted(() => {
   fetchTickets()
-  fetchAssignees()
   const token = authStore.tokens?.access_token
   if (token) ticketsStore.connectWS(token)
 })

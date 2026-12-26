@@ -98,22 +98,26 @@
         <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label class="block">
+          <div>
             <span :class="labelClass">Customer *</span>
-            <select v-model="form.customer_id" required :class="inputClass">
-              <option value="" disabled>Select customer...</option>
-              <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</option>
-            </select>
-          </label>
-          <label class="block">
+            <!-- An invoice belongs to one customer, so switching customer drops the linked one. -->
+            <BaseLookupSelect
+              v-model="form.customer_id"
+              resource="customers"
+              placeholder="Select customer..."
+              required
+              @select="form.invoice_id = ''"
+            />
+          </div>
+          <div>
             <span :class="labelClass">Link Commercial Invoice (Optional)</span>
-            <select v-model="form.invoice_id" :class="inputClass">
-              <option value="">None (manual items)</option>
-              <option v-for="inv in customerInvoices" :key="inv.id" :value="inv.id">
-                {{ inv.invoice_number }} ({{ money(inv.total_amount, inv.currency_code) }})
-              </option>
-            </select>
-          </label>
+            <BaseLookupSelect
+              v-model="form.invoice_id"
+              resource="invoices"
+              :filters="{ customer_id: form.customer_id }"
+              :static-options="[{ value: '', label: 'None (manual items)' }]"
+            />
+          </div>
           <label class="block">
             <span :class="labelClass">Driver Name</span>
             <input v-model="form.driver_name" type="text" placeholder="e.g. Alex Driver" :class="inputClass">
@@ -140,10 +144,9 @@
             </BaseButton>
           </div>
           <div v-for="(it, idx) in form.items" :key="idx" class="grid grid-cols-12 gap-2 items-center">
-            <select v-model="it.variant_id" class="col-span-7" :class="inputClass">
-              <option value="" disabled>Select product...</option>
-              <option v-for="p in productChoices" :key="p.value" :value="p.value">{{ p.label }}</option>
-            </select>
+            <div class="col-span-7">
+              <BaseLookupSelect v-model="it.variant_id" resource="variants" placeholder="Select product..." required />
+            </div>
             <input v-model.number="it.quantity" type="number" min="1" step="1" class="col-span-3 text-right" :class="inputClass">
             <button v-if="form.items.length > 1" type="button" class="col-span-2 text-rose-500" @click="form.items.splice(idx, 1)">
               <i class="ri-delete-bin-line" />
@@ -193,12 +196,10 @@
 </template>
 
 <script setup lang="ts">
-import { useBrandingStore } from '~/stores/branding'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 
-const money = useBrandingStore().formatMoney
 
 interface ChallanRow {
   id: string
@@ -213,12 +214,7 @@ interface ChallanRow {
   status: string
 }
 
-const props = defineProps<{
-  search: string
-  customers: { id: string; name: string }[]
-  invoices: { id: string; invoice_number: string; customer_id?: string; total_amount: string; status: string }[]
-  productChoices: { value: string; label: string }[]
-}>()
+const props = defineProps<{ search: string }>()
 
 const api = useApi()
 const toast = useToast()
@@ -249,10 +245,6 @@ const deliverForm = reactive({
   acknowledgement_notes: '',
 })
 
-const customerInvoices = computed(() =>
-  props.invoices.filter(i => i.status !== 'cancelled' && (!form.customer_id || i.customer_id === form.customer_id)),
-)
-
 const filtered = computed(() => {
   const q = props.search.toLowerCase().trim()
   return challans.value.filter(
@@ -272,21 +264,29 @@ async function fetchChallans() {
 
 function openCreate() {
   formError.value = ''
-  form.customer_id = props.customers[0]?.id || ''
+  form.customer_id = ''
   form.invoice_id = ''
   form.driver_name = ''
   form.vehicle_number = ''
   form.notes = ''
-  form.items = [{ variant_id: props.productChoices[0]?.value || '', quantity: 1 }]
+  form.items = [{ variant_id: '', quantity: 1 }]
   showCreate.value = true
 }
 
 function addLine() {
-  form.items.push({ variant_id: props.productChoices[0]?.value || '', quantity: 1 })
+  form.items.push({ variant_id: '', quantity: 1 })
 }
 
 async function submitCreate() {
   formError.value = ''
+  if (!form.customer_id) {
+    formError.value = 'Choose a customer'
+    return
+  }
+  if (!form.invoice_id && form.items.some(it => !it.variant_id)) {
+    formError.value = 'Choose a product on every line'
+    return
+  }
   saving.value = true
   try {
     const payload: Record<string, any> = {

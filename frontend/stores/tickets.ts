@@ -1,14 +1,13 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
-import type { Assignee, Ticket, TicketComment } from '~/utils/supportTypes'
+import type { Ticket, TicketComment } from '~/utils/supportTypes'
 
 export const useTicketsStore = defineStore('tickets', () => {
   const api = useApi()
 
   const tickets = ref<Ticket[]>([])
   const kpiTickets = ref<Ticket[]>([])
-  const assignees = ref<Assignee[]>([])
   const commentsMap = ref<Record<string, TicketComment[]>>({})
   const loading = ref(false)
 
@@ -37,13 +36,6 @@ export const useTicketsStore = defineStore('tickets', () => {
     const res = await api.get<Ticket[]>('/support/tickets')
     if (res.success && Array.isArray(res.data)) {
       kpiTickets.value = res.data
-    }
-  }
-
-  async function fetchAssignees() {
-    const res = await api.get<Assignee[]>('/support/assignees')
-    if (res.success && Array.isArray(res.data)) {
-      assignees.value = res.data
     }
   }
 
@@ -108,14 +100,12 @@ export const useTicketsStore = defineStore('tickets', () => {
     disconnectWS,
     tickets,
     kpiTickets,
-    assignees,
     commentsMap,
     loading,
     openCount,
     urgentCount,
     fetchTickets,
     fetchKpiTickets,
-    fetchAssignees,
     fetchTicketDetail,
     applyStatusEvent,
   }

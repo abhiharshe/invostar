@@ -141,33 +141,20 @@
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Assigned Branch Outlet <span class="text-red-500">*</span>
           </label>
-          <select
+          <BaseLookupSelect
             v-model="modalForm.branch_id"
-            required
+            resource="branches"
+            placeholder="Select Branch"
             :disabled="isEditing"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="" disabled>Select Branch</option>
-            <option v-for="b in branches" :key="b.id" :value="b.id">
-              {{ b.name }} ({{ b.code }})
-            </option>
-          </select>
+            required
+          />
         </div>
 
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Warehouse Stock Source <span class="text-red-500">*</span>
           </label>
-          <select
-            v-model="modalForm.warehouse_id"
-            required
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="" disabled>Select Warehouse</option>
-            <option v-for="w in warehouses" :key="w.id" :value="w.id">
-              {{ w.name }} ({{ w.code }})
-            </option>
-          </select>
+          <BaseLookupSelect v-model="modalForm.warehouse_id" resource="warehouses" placeholder="Select Warehouse" required />
         </div>
 
         <!-- ESC/POS Thermal Printer Profile -->
@@ -240,6 +227,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
@@ -251,9 +239,9 @@ definePageMeta({
 })
 
 const api = useApi()
+const lookups = useLookupApi()
 const registers = ref<any[]>([])
-const branches = ref<any[]>([])
-const warehouses = ref<any[]>([])
+const defaults = reactive({ branch_id: '', warehouse_id: '' })
 const isLoading = ref(false)
 const isSaving = ref(false)
 const isModalOpen = ref(false)
@@ -313,13 +301,10 @@ async function fetchRegisters() {
   }
 }
 
-async function fetchMeta() {
-  const [bRes, wRes] = await Promise.all([
-    api.get<any[]>('/settings/branches'),
-    api.get<any[]>('/settings/warehouses'),
-  ])
-  if (bRes.success && bRes.data) branches.value = bRes.data
-  if (wRes.success && wRes.data) warehouses.value = wRes.data
+async function loadDefaults() {
+  const [branch, warehouse] = await Promise.all([lookups.first('branches'), lookups.first('warehouses')])
+  defaults.branch_id = branch?.id ?? ''
+  defaults.warehouse_id = warehouse?.id ?? ''
 }
 
 function openCreateModal() {
@@ -327,8 +312,8 @@ function openCreateModal() {
   selectedRegId.value = ''
   modalForm.name = ''
   modalForm.code = ''
-  modalForm.branch_id = branches.value[0]?.id || ''
-  modalForm.warehouse_id = warehouses.value[0]?.id || ''
+  modalForm.branch_id = defaults.branch_id
+  modalForm.warehouse_id = defaults.warehouse_id
   modalForm.printer_type = 'webusb'
   modalForm.printer_paper = '80mm'
   modalForm.auto_cut = true
@@ -394,6 +379,6 @@ async function saveRegister() {
 
 onMounted(() => {
   fetchRegisters()
-  fetchMeta()
+  loadDefaults()
 })
 </script>

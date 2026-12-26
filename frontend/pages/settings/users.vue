@@ -164,31 +164,18 @@
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Assigned RBAC Role <span class="text-red-500">*</span>
           </label>
-          <select
-            v-model="modalForm.role_id"
-            required
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="" disabled>Select Role</option>
-            <option v-for="role in roles" :key="role.id" :value="role.id">
-              {{ role.name }} ({{ role.is_system ? 'System' : 'Custom' }})
-            </option>
-          </select>
+          <BaseLookupSelect v-model="modalForm.role_id" resource="roles" placeholder="Select Role" required />
         </div>
 
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
             Branch Access Scope
           </label>
-          <select
+          <BaseLookupSelect
             v-model="modalForm.branch_id"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="">Global (All Store Branches)</option>
-            <option v-for="b in branches" :key="b.id" :value="b.id">
-              {{ b.name }} ({{ b.code }})
-            </option>
-          </select>
+            resource="branches"
+            :static-options="[{ value: '', label: 'Global (All Store Branches)' }]"
+          />
         </div>
 
         <div v-if="isEditing" class="pt-2">
@@ -230,6 +217,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
@@ -241,8 +229,9 @@ definePageMeta({
 })
 
 const api = useApi()
+const lookups = useLookupApi()
 const users = ref<any[]>([])
-const roles = ref<any[]>([])
+const defaultRoleId = ref('')
 const branches = ref<any[]>([])
 const isLoading = ref(false)
 const isSaving = ref(false)
@@ -303,11 +292,11 @@ async function fetchUsers() {
 }
 
 async function fetchMeta() {
-  const [rRes, bRes] = await Promise.all([
-    api.get<any[]>('/settings/roles'),
-    api.get<any[]>('/settings/branches'),
+  const [role, bRes] = await Promise.all([
+    lookups.first('roles'),
+    api.get<any[]>('/settings/branches'), // names the branch of each user in the table
   ])
-  if (rRes.success && rRes.data) roles.value = rRes.data
+  defaultRoleId.value = role?.id ?? ''
   if (bRes.success && bRes.data) branches.value = bRes.data
 }
 
@@ -330,7 +319,7 @@ function openCreateUserModal() {
   modalForm.email = ''
   modalForm.password = ''
   modalForm.phone = ''
-  modalForm.role_id = roles.value[0]?.id || ''
+  modalForm.role_id = defaultRoleId.value
   modalForm.branch_id = ''
   modalForm.is_active = true
   isModalOpen.value = true
@@ -342,7 +331,7 @@ function openEditUserModal(u: any) {
   modalForm.full_name = u.full_name
   modalForm.email = u.email
   modalForm.phone = u.phone
-  modalForm.role_id = u.role_ids?.[0] || roles.value[0]?.id || ''
+  modalForm.role_id = u.role_ids?.[0] || defaultRoleId.value
   modalForm.branch_id = u.branch_id || ''
   modalForm.is_active = u.is_active
   isModalOpen.value = true

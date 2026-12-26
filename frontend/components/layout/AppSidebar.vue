@@ -246,6 +246,18 @@ const navSections: NavSection[] = [
         permissionsAny: ['invoicing:invoice:view', 'invoicing:invoice:create', 'invoicing:invoice:approve'],
       },
       {
+        label: 'Delivery Challans',
+        to: '/challans',
+        icon: 'ri-send-plane-line',
+        permissionsAny: ['invoicing:invoice:view'],
+      },
+      {
+        label: 'Credit Notes',
+        to: '/credit-notes',
+        icon: 'ri-arrow-go-back-line',
+        permissionsAny: ['invoicing:invoice:view'],
+      },
+      {
         label: 'Procurement & GRN',
         to: '/procurement',
         icon: 'ri-truck-line',

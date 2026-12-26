@@ -21,10 +21,12 @@
 
     <BaseCard :padded="false">
       <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-        <BaseSelect
+        <BaseLookupSelect
           :model-value="productId"
           label="Product"
-          :options="productOptions"
+          resource="products"
+          :filters="{ has_variants: true }"
+          :fallback-label="product?.name"
           @update:model-value="(id) => router.push(`/inventory/products/${id}`)"
         />
         <BaseInput v-model="search" label="Search" placeholder="Variant, SKU or barcode..." prefix-icon="ri-search-line" />
@@ -149,7 +151,6 @@ const { can } = usePermissions()
 
 const productId = computed(() => String(route.params.id))
 const product = ref<Product | null>(null)
-const products = ref<Product[]>([])
 const isLoading = ref(true)
 const error = ref('')
 const isVariantsOpen = ref(false)
@@ -171,12 +172,6 @@ const stockOptions = [
   { value: 'in', label: 'In stock' },
   { value: 'out', label: 'Out of stock' },
 ]
-
-const productOptions = computed(() =>
-  products.value
-    .filter((p) => p.variants.length > 1 || p.id === productId.value)
-    .map((p) => ({ value: p.id, label: p.name })),
-)
 
 const attributeOptions = computed(() =>
   Object.entries(variantAttributes(product.value?.variants ?? [])).map(([name, values]) => ({
@@ -220,12 +215,6 @@ async function load() {
   product.value = res.data
 }
 
-async function loadProducts() {
-  const res = await api.get<Product[]>('/catalog/products')
-  if (res.success && res.data) products.value = res.data
-  else error.value = res.error?.message || 'Could not load the product list'
-}
-
 function printLabels(variants: Variant[]) {
   const p = product.value
   if (!p) return
@@ -253,6 +242,5 @@ watch(() => authStore.activeBranch?.id, load)
 onMounted(() => {
   branding.load()
   load()
-  loadProducts()
 })
 </script>

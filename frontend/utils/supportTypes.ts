@@ -1,8 +1,3 @@
-export interface Assignee {
-  id: string
-  full_name: string
-}
-
 export interface Ticket {
   id: string
   ticket_number: string

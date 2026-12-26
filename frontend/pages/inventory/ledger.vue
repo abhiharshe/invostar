@@ -90,10 +90,11 @@
           />
 
           <div class="w-56">
-            <BaseSelect
+            <BaseLookupSelect
               v-model="selectedWarehouseId"
-              :options="warehouseOptions"
-              placeholder="All Warehouses"
+              resource="warehouses"
+              :filters="{ branch_id: scopedBranchId }"
+              :static-options="allWarehousesOption"
               @update:model-value="fetchLedger"
             />
           </div>
@@ -228,6 +229,7 @@ import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import { useAuthStore } from '~/stores/auth'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
@@ -247,6 +249,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const api = useApi()
+const lookups = useLookupApi()
 const authStore = useAuthStore()
 
 const isLoading = ref(true)
@@ -260,7 +263,6 @@ const selectedReferenceType = ref<string | number>('all')
 const selectedLimit = ref<string | number>('100')
 
 const entries = ref<any[]>([])
-const warehouses = ref<any[]>([])
 
 const referenceTypeOptions: SelectOption[] = [
   { value: 'all', label: 'All Movement Types' },
@@ -279,27 +281,10 @@ const limitOptions: SelectOption[] = [
   { value: '500', label: '500 rows' },
 ]
 
-const warehouseOptions = computed<SelectOption[]>(() => {
-  const activeBranchId = authStore.activeBranch?.id
-  const active = warehouses.value.filter((w) => w.is_active !== false)
-  const list = scopeToActiveBranch.value && activeBranchId
-    ? active.filter((w) => w.branch_id === activeBranchId)
-    : active
-
-  return [
-    {
-      value: '',
-      label: scopeToActiveBranch.value && activeBranchId
-        ? `All ${authStore.branchName} Warehouses`
-        : 'All Warehouses',
-    },
-    ...list.map((w) => ({
-      value: w.id,
-      label: w.name,
-      sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-    })),
-  ]
-})
+const scopedBranchId = computed(() => (scopeToActiveBranch.value ? authStore.activeBranch?.id : undefined))
+const allWarehousesOption = computed<SelectOption[]>(() => [
+  { value: '', label: scopedBranchId.value ? `All ${authStore.branchName} Warehouses` : 'All Warehouses' },
+])
 
 const selectedVariantLabel = computed(() => {
   const hit = entries.value.find((e) => e.variant_id === selectedVariantId.value)
@@ -369,17 +354,10 @@ function shortUuid(id: string): string {
   return id.slice(0, 8).toUpperCase()
 }
 
-async function fetchWarehouses() {
-  const res = await api.get<any[]>('/settings/warehouses')
-  if (res?.success && Array.isArray(res.data)) {
-    warehouses.value = res.data
-    if (selectedWarehouseId.value && scopeToActiveBranch.value && authStore.activeBranch?.id) {
-      const targetWh = warehouses.value.find((w) => w.id === selectedWarehouseId.value)
-      if (targetWh && targetWh.branch_id !== authStore.activeBranch.id) {
-        scopeToActiveBranch.value = false
-      }
-    }
-  }
+async function selectedWarehouseIsOutsideBranch(): Promise<boolean> {
+  if (!selectedWarehouseId.value || !scopedBranchId.value) return false
+  const warehouse = await lookups.byId('warehouses', String(selectedWarehouseId.value))
+  return warehouse?.data?.branch_id !== scopedBranchId.value
 }
 
 async function fetchLedger() {
@@ -482,15 +460,8 @@ function exportLedger() {
 
 watch(
   () => [scopeToActiveBranch.value, authStore.activeBranch?.id],
-  () => {
-    if (selectedWarehouseId.value && scopeToActiveBranch.value && authStore.activeBranch?.id) {
-      const stillInBranch = warehouses.value.some(
-        (w) => w.id === selectedWarehouseId.value && w.branch_id === authStore.activeBranch?.id
-      )
-      if (!stillInBranch) {
-        selectedWarehouseId.value = ''
-      }
-    }
+  async () => {
+    if (await selectedWarehouseIsOutsideBranch()) selectedWarehouseId.value = ''
     fetchLedger()
   }
 )
@@ -507,6 +478,8 @@ onMounted(async () => {
     selectedReferenceType.value = route.query.reference_type
   }
 
-  await Promise.all([fetchWarehouses(), fetchLedger()])
+  // A link may name another branch's warehouse: widen the scope instead of hiding its rows.
+  if (await selectedWarehouseIsOutsideBranch()) scopeToActiveBranch.value = false
+  await fetchLedger()
 })
 </script>

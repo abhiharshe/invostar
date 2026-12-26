@@ -425,12 +425,7 @@
     </BaseCard>
 
     <VendorDrawer v-model="showVendorDrawer" :vendor="editingVendor" @saved="onVendorSaved" />
-    <VendorBillDrawer
-      v-model="showBillDrawer"
-      :vendors="vendorList"
-      :purchase-orders="purchaseOrders"
-      @saved="onBillRecorded"
-    />
+    <VendorBillDrawer v-model="showBillDrawer" @saved="onBillRecorded" />
     <DebitNoteDrawer v-model="showDebitNoteDrawer" :bill="debitNoteBill" @saved="onDebitNoteIssued" />
     <BaseConfirmDialog
       v-model="showDeactivateDialog"
@@ -456,33 +451,21 @@
             <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
               Supplier / Vendor *
             </label>
-            <select
+            <BaseLookupSelect
               v-model="poForm.vendor_id"
+              resource="vendors"
+              placeholder="Select supplier"
+              :fallback-label="poForm.vendor_name"
               required
-              class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-              @change="onVendorChange"
-            >
-              <option value="" disabled>Select supplier</option>
-              <option v-for="v in vendorList" :key="v.id" :value="v.id">
-                {{ v.name }}
-              </option>
-            </select>
+              @select="(vendor) => (poForm.vendor_name = vendor?.label || '')"
+            />
           </div>
 
           <div>
             <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
               Destination Warehouse *
             </label>
-            <select
-              v-model="poForm.warehouse_id"
-              required
-              class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-            >
-              <option value="" disabled>Select destination</option>
-              <option v-for="w in warehouseList" :key="w.id" :value="w.id">
-                {{ w.name }} ({{ w.code || 'WH' }})
-              </option>
-            </select>
+            <BaseLookupSelect v-model="poForm.warehouse_id" resource="warehouses" placeholder="Select destination" required />
           </div>
 
           <div>
@@ -532,16 +515,14 @@
               <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800">
                 <tr v-for="(item, idx) in poForm.items" :key="idx" class="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/40">
                   <td class="py-2 px-3">
-                    <select
+                    <BaseLookupSelect
                       v-model="item.variant_id"
-                      class="w-full px-2 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-                      @change="onProductSelect(idx)"
-                    >
-                      <option value="" disabled>Select catalog item...</option>
-                      <option v-for="p in catalogProducts" :key="p.id" :value="p.variant_id || p.id">
-                        {{ p.name }} ({{ p.sku || 'SKU' }})
-                      </option>
-                    </select>
+                      resource="variants"
+                      placeholder="Select catalog item..."
+                      :fallback-label="item.product_name"
+                      required
+                      @select="(option) => onProductSelect(idx, option)"
+                    />
                   </td>
                   <td class="py-2 px-3">
                     <input
@@ -841,6 +822,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLookupApi, type LookupOption, type VariantLookupData } from '~/composables/useLookup'
 import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, reactive, onMounted } from 'vue'
 import VendorDrawer, { type Vendor } from '~/components/procurement/VendorDrawer.vue'
@@ -897,29 +879,6 @@ interface VendorBill {
   variance_notes?: string
 }
 
-interface VendorOption {
-  id: string
-  name: string
-  payment_terms_days?: number
-}
-
-interface WarehouseOption {
-  id: string
-  name: string
-  code?: string
-}
-
-interface CatalogProductOption {
-  id: string
-  variant_id?: string
-  name: string
-  sku?: string
-  price?: number
-  cost_price?: number
-  uom_id?: string
-  uom_code?: string
-}
-
 const props = defineProps<{ section: 'po' | 'grn' | 'bills' | 'debit' | 'vendors' }>()
 const activeTab = props.section
 const paths = { po: '/procurement', grn: '/procurement/grns', bills: '/procurement/bills', debit: '/procurement/debit-notes', vendors: '/procurement/vendors' }
@@ -942,9 +901,8 @@ const purchaseOrders = ref<PurchaseOrder[]>([])
 const grns = ref<GRN[]>([])
 const vendorBills = ref<VendorBill[]>([])
 
-const vendorList = ref<VendorOption[]>([])
-const warehouseList = ref<WarehouseOption[]>([])
-const catalogProducts = ref<CatalogProductOption[]>([])
+const lookups = useLookupApi()
+const defaults = reactive({ vendor_id: '', vendor_name: '', warehouse_id: '' })
 
 const isLoadingPOs = ref(false)
 const isLoadingGRNs = ref(false)
@@ -1049,16 +1007,15 @@ const poGrandTotal = computed(() => {
 })
 
 function blankPoItem() {
-  const first = catalogProducts.value[0]
   return {
-    variant_id: first?.variant_id || first?.id || '',
-    sku: first?.sku || '',
-    product_name: first?.name || '',
-    uom_id: first?.uom_id || '',
-    uom_code: first?.uom_code || 'PCS',
+    variant_id: '',
+    sku: '',
+    product_name: '',
+    uom_id: '',
+    uom_code: '',
     uom_conversion_factor: 1,
     quantity_ordered: 1,
-    unit_cost: first?.cost_price || 0,
+    unit_cost: 0,
   }
 }
 
@@ -1072,23 +1029,16 @@ function removePoItem(idx: number) {
   }
 }
 
-function onVendorChange() {
-  const v = vendorList.value.find((item) => item.id === poForm.vendor_id)
-  if (v) {
-    poForm.vendor_name = v.name
-  }
-}
-
-function onProductSelect(idx: number) {
+function onProductSelect(idx: number, option?: LookupOption) {
   const item = poForm.items[idx]
-  const prod = catalogProducts.value.find((p) => (p.variant_id || p.id) === item.variant_id)
-  if (prod) {
-    item.sku = prod.sku || ''
-    item.product_name = prod.name
-    item.uom_id = prod.uom_id || ''
-    item.uom_code = prod.uom_code || 'PCS'
-    item.unit_cost = prod.cost_price || prod.price || 50
-  }
+  if (!item || !option) return
+  const chosen = option.data as unknown as VariantLookupData
+  item.sku = chosen.sku
+  item.product_name = option.label
+  item.uom_id = chosen.uom_id
+  item.uom_code = chosen.uom_code
+  item.uom_conversion_factor = 1
+  item.unit_cost = Number(chosen.cost_price) || Number(chosen.retail_price) || 0
 }
 
 // KPI Computations
@@ -1148,7 +1098,6 @@ async function fetchVendors() {
   const res = await api.get<Vendor[]>('/procurement/vendors')
   if (res.success) {
     vendorsAll.value = res.data || []
-    vendorList.value = vendorsAll.value.filter((v) => v.is_active !== false)
   } else reportLoadError(res, 'vendors')
   isLoadingVendors.value = false
 }
@@ -1246,57 +1195,11 @@ async function fetchVendorBills() {
   isLoadingBills.value = false
 }
 
-async function fetchDependencies() {
-  try {
-    const [vendorsRes, whRes, catRes] = await Promise.allSettled([
-      api.get<VendorOption[]>('/procurement/vendors'),
-      api.get<WarehouseOption[]>('/settings/warehouses'),
-      api.get<any[]>('/catalog/products?status=active'),
-    ])
-
-    if (vendorsRes.status === 'fulfilled' && vendorsRes.value.success) {
-      vendorList.value = (vendorsRes.value.data || []).filter((v) => (v as Vendor).is_active !== false)
-    } else if (vendorsRes.status === 'fulfilled') reportLoadError(vendorsRes.value, 'vendors')
-
-    if (whRes.status === 'fulfilled' && whRes.value.success) {
-      warehouseList.value = whRes.value.data || []
-    } else if (whRes.status === 'fulfilled') reportLoadError(whRes.value, 'warehouses')
-
-    if (catRes.status === 'fulfilled' && catRes.value.success && Array.isArray(catRes.value.data)) {
-      const prods: CatalogProductOption[] = []
-      catRes.value.data.forEach((p: any) => {
-        if (Array.isArray(p.variants) && p.variants.length > 0) {
-          p.variants.filter((v: any) => !v.inactive).forEach((v: any) => {
-            prods.push({
-              id: p.id,
-              variant_id: v.id,
-              name: `${p.name} - ${v.variant_name || v.sku || 'Std'}`,
-              sku: v.sku || p.sku || 'SKU',
-              price: parseFloat(v.retail_price || p.retail_price || '0'),
-              cost_price: parseFloat(v.purchase_price || p.purchase_price || '0'),
-              uom_id: p.uom_id,
-              uom_code: p.uom_code || 'PCS',
-            })
-          })
-        } else {
-          prods.push({
-            id: p.id,
-            variant_id: p.id,
-            name: p.name,
-            sku: p.sku || 'SKU',
-            price: parseFloat(p.retail_price || '0'),
-            cost_price: parseFloat(p.purchase_price || '0'),
-            uom_id: p.uom_id,
-            uom_code: p.uom_code || 'PCS',
-          })
-        }
-      })
-      catalogProducts.value = prods
-    } else if (catRes.status === 'fulfilled') reportLoadError(catRes.value, 'products')
-  } catch (err) {
-    console.warn('Failed to load procurement dependencies:', err)
-    loadError.value = 'Could not load vendors, warehouses or products'
-  }
+async function loadDefaults() {
+  const [vendor, warehouse] = await Promise.all([lookups.first('vendors'), lookups.first('warehouses')])
+  defaults.vendor_id = vendor?.id ?? ''
+  defaults.vendor_name = vendor?.label ?? ''
+  defaults.warehouse_id = warehouse?.id ?? ''
 }
 
 async function refreshActiveTabData() {
@@ -1319,13 +1222,11 @@ async function refreshActiveTabData() {
 // Handlers
 function openCreatePoModal() {
   editingPoId.value = null
-  if (vendorList.value.length > 0 && !poForm.vendor_id) {
-    poForm.vendor_id = vendorList.value[0].id
-    poForm.vendor_name = vendorList.value[0].name
+  if (!poForm.vendor_id) {
+    poForm.vendor_id = defaults.vendor_id
+    poForm.vendor_name = defaults.vendor_name
   }
-  if (warehouseList.value.length > 0 && !poForm.warehouse_id) {
-    poForm.warehouse_id = warehouseList.value[0].id
-  }
+  poForm.warehouse_id ||= defaults.warehouse_id
   if (poForm.items.length === 0 || !poForm.items[0].variant_id) {
     poForm.items = [blankPoItem()]
   }
@@ -1350,7 +1251,7 @@ function openEditPoDrawer(po: PODetail) {
   editingPoId.value = po.id
   poForm.vendor_id = po.vendor_id || ''
   poForm.vendor_name = po.vendor_name || ''
-  poForm.warehouse_id = po.warehouse_id || warehouseList.value[0]?.id || ''
+  poForm.warehouse_id = po.warehouse_id || defaults.warehouse_id
   poForm.expected_delivery_days = 7
   poForm.items = (po.items || []).map(it => ({
     variant_id: it.variant_id,
@@ -1387,7 +1288,10 @@ async function updatePoStatus(po: PODetail, nextStatus: 'draft' | 'approved' | '
 }
 
 async function submitCreatePO(status: 'draft' | 'approved' = 'approved') {
-  if (!poForm.vendor_id) return
+  if (!poForm.vendor_id || !poForm.warehouse_id || poForm.items.some((it) => !it.variant_id)) {
+    toast.warning('Choose a supplier, a warehouse and a product on every line')
+    return
+  }
   isSubmittingPO.value = true
 
   const payload = {
@@ -1496,9 +1400,9 @@ async function submitDisbursement() {
 
 onMounted(async () => {
   const loaders = {
-    po: [fetchDependencies, fetchPurchaseOrders],
-    grn: [fetchDependencies, fetchPurchaseOrders, fetchGRNs],
-    bills: [fetchDependencies, fetchPurchaseOrders, fetchVendorBills],
+    po: [loadDefaults, fetchPurchaseOrders],
+    grn: [fetchPurchaseOrders, fetchGRNs],
+    bills: [fetchPurchaseOrders, fetchVendorBills],
     debit: [fetchDebitNotes],
     vendors: [fetchVendors],
   }[props.section]

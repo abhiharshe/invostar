@@ -10,13 +10,17 @@
       <p v-if="error" role="alert" class="text-xs text-status-danger">{{ error }}</p>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <label class="block">
+        <div>
           <span :class="labelClass">Customer *</span>
-          <select v-model="customerId" required :class="inputClass" data-testid="alloc-customer" @change="clear">
-            <option value="" disabled>Select customer account...</option>
-            <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</option>
-          </select>
-        </label>
+          <BaseLookupSelect
+            v-model="customerId"
+            resource="customers"
+            placeholder="Select customer account..."
+            data-testid="alloc-customer"
+            required
+            @select="onCustomer"
+          />
+        </div>
         <label class="block">
           <span :class="labelClass">Payment Instrument</span>
           <select v-model="method" :class="inputClass">
@@ -107,6 +111,7 @@
 import { useBrandingStore } from '~/stores/branding'
 import { computed, reactive, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
+import type { LookupOption } from '~/composables/useLookup'
 import { useToast } from '~/composables/useToast'
 import { autoAllocate, openInvoices, type OpenInvoice } from '~/utils/allocation'
 import { fromCents, toCents } from '~/utils/money'
@@ -119,7 +124,6 @@ type ListedInvoice = OpenInvoice & { customer_id?: string; currency_code?: strin
 const props = defineProps<{
   modelValue: boolean
   invoices: ListedInvoice[]
-  customers: { id: string; name: string; store_credit_balance?: number }[]
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', open: boolean): void
@@ -146,13 +150,18 @@ const sharedCurrency = computed(() => {
   const codes = new Set(open.value.map(i => i.currency_code))
   return codes.size === 1 ? [...codes][0] : undefined
 })
-const selectedCustomerStoreCredit = computed(() => Number(props.customers.find(c => c.id === customerId.value)?.store_credit_balance || 0))
+const selectedCustomerStoreCredit = ref(0)
 const allocatedCents = computed(() => Object.values(amounts).reduce<number>((sum, a) => sum + toCents(a || 0), 0))
 const unallocatedCents = computed(() => toCents(receipt.value || 0) - allocatedCents.value)
 
 function clear() {
   for (const key of Object.keys(amounts)) delete amounts[key]
   error.value = ''
+}
+
+function onCustomer(option?: LookupOption) {
+  clear()
+  selectedCustomerStoreCredit.value = Number(option?.data?.store_credit_balance || 0)
 }
 
 function fill() {
@@ -164,6 +173,7 @@ function fill() {
 watch(() => props.modelValue, (isOpen) => {
   if (!isOpen) return
   customerId.value = ''
+  selectedCustomerStoreCredit.value = 0
   reference.value = ''
   receipt.value = undefined
   clear()

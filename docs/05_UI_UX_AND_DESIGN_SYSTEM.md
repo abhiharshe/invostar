@@ -212,13 +212,12 @@ graph TD
 - **Classes:** `w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:border-[#766a7a] focus:ring-1 focus:ring-[#766a7a] text-sm font-normal`
 - **Features:** Integrated label (`font-medium text-neutral-700 dark:text-neutral-300`), error message (`text-xs text-rose-600`), and optional prefix/suffix icon slots (`ri-search-line`, `ri-barcode-line`).
 
-### 9.3 `BaseSelect` (Searchable & Paginated API Dropdown)
-Standard HTML `<select>` elements are **strictly prohibited** for enterprise entities. All dropdowns utilize `BaseSelect`:
-- **API Driven:** Fetches options lazily (`/api/v1/customers?page=1&limit=20&search=...`).
+### 9.3 `BaseLookupSelect` (Searchable & Paginated API Dropdown) & `BaseSelect`
+Standard HTML `<select>` elements are **strictly prohibited** for enterprise entities. Records use `BaseLookupSelect`; `BaseSelect` is for fixed choices (status, currency):
+- **API Driven:** Fetches options lazily (`/api/v1/lookups/customers?page=1&per_page=20&q=...`).
 - **Searchable:** Built-in search bar with $300\text{ms}$ debounce.
 - **Infinite Scroll / Pagination:** Loads the next page of results as the user scrolls to the bottom of the list.
 - **Keyboard Navigation:** Arrow Up/Down to highlight, Enter to select, Esc to close.
-- **Clear Action:** Quick-clear icon (`ri-close-line`).
 
 ### 9.4 `BaseToggle`, `BaseCheckbox` & `BaseRadio`
 - **Toggle (Switch):** Accessible track (`bg-neutral-200 dark:bg-neutral-700` $\rightarrow$ `bg-[#766a7a]`) with smooth circular thumb translation.

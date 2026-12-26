@@ -17,6 +17,14 @@
 - Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
+## Searchable, paginated record dropdowns (2026-12-26)
+- One dropdown service: `GET /api/v1/lookups/{resource}?q=&page=&per_page=&exclude=` (`internal/lookups`, 18 resources, tenant-scoped, permission per resource), plus `?ids=` / `?codes=` to label a stored value. Add a source by adding a row in `resources.go`.
+- Frontend: `BaseLookupSelect` (search and paging on the server) over `useLookup`; `useLookupApi` for defaults. `BaseSelect` is only for fixed choices; its menu is now `position: fixed`, so tables and drawers do not clip it.
+- All record pickers in sales, procurement, inventory, support, settings, accounting and the POS register prompt use it. The old pickers stopped at the first 100 products.
+- Creating a purchase order no longer fills a missing vendor, warehouse, variant or unit from the first row of any organization. Create and edit share `po_validation.go`: ids must belong to the organization (422), a missing unit means the product's base unit, quantity must be positive. Not audited: orders created earlier may carry another organization's ids.
+- Product lines, the challan customer and transfer lines start blank instead of on the first record. PO lines take the product's own unit and cost (they used the retail price and PCS before).
+- OPEN: the POS customer search window still loads the full customer list; `.env` line 43 has an inline comment that pads `DB_SSLMODE` under `make` and fails `TestDatabaseBackupPostgres`.
+
 ## Quotation fixes and proforma print (2026-12-26)
 - A draft or sent quotation past `valid_until` cannot be accepted or converted (409 `QUOTATION_EXPIRED`); an accepted one still can. Dates compare against the database's `CURRENT_DATE`.
 - The list reads `/crm/quotations` (keeps each currency), "Active" counts open ones only, and action buttons follow permissions.
@@ -35,6 +43,7 @@
 
 ## Separate Quotations and Invoices menus (2026-12-26)
 - `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices), `/challans` (delivery challans) and `/credit-notes` (each its own sidebar entry since 2026-12-26), all rendered by `components/sales/SalesWorkspace.vue`.
+- Fixed (2026-12-26): the invoice list dropped `currency_code` and `exchange_rate`, so summary cards added foreign invoices unconverted and the Record Payment dialog defaulted the settlement rate to 1. OPEN: payments recorded that way may carry a wrong FX gain or loss; not audited.
 
 ## Product variants and POS variant picker (2026-12-26)
 - Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
