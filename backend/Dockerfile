@@ -40,10 +40,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # ==============================================================================
 # Final Minimal Runtime Stage
 # ==============================================================================
-FROM alpine:3.20
+FROM alpine:3.23
 
-# Install runtime dependencies (curl is required for docker healthchecks)
-RUN apk add --no-cache ca-certificates tzdata curl bash
+# Install runtime dependencies (curl is required for docker healthchecks; pg_dump takes the
+# database backup and must be at least as new as the PostgreSQL server)
+RUN apk add --no-cache ca-certificates tzdata curl bash postgresql18-client
 
 # Create non-root unprivileged service user
 RUN addgroup -g 10001 -S invostar && \
