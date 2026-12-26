@@ -62,7 +62,7 @@
                   :class="[
                     'flex-1 flex items-center gap-2 rounded-md px-2 py-1 text-xs font-medium transition-colors group min-w-0',
                     isItemActive(item)
-                      ? 'bg-primary-tint text-primary dark:bg-primary/20 dark:text-neutral-100 font-semibold'
+                      ? 'bg-primary-surface text-primary dark:bg-primary/20 dark:text-neutral-100 font-semibold'
                       : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 hover:text-neutral-900 dark:hover:text-neutral-100',
                     collapsed ? 'justify-center px-2' : '',
                   ]"
@@ -112,7 +112,7 @@
                   :class="[
                     'flex items-center gap-2 rounded-md px-2 py-1 text-xs font-medium transition-colors',
                     isChildActive(child.to)
-                      ? 'bg-[#f3f0f5] text-primary dark:bg-primary/20 dark:text-neutral-100 font-semibold'
+                      ? 'bg-primary-surface text-primary dark:bg-primary/20 dark:text-neutral-100 font-semibold'
                       : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50 hover:text-neutral-900 dark:hover:text-neutral-100',
                   ]"
                 >

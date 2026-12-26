@@ -98,9 +98,9 @@ onUnmounted(() => {
     <button
       type="button"
       :disabled="disabled"
-      class="w-full flex items-center justify-between text-left text-sm font-normal bg-white dark:bg-neutral-900 border rounded-md px-4 py-2 transition-colors cursor-pointer disabled:bg-neutral-100 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+      class="w-full flex items-center justify-between text-left text-sm font-normal bg-white dark:bg-neutral-900 border rounded-md px-4 py-2 transition-colors cursor-pointer disabled:bg-neutral-100 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-primary"
       :class="[
-        error ? 'border-red-500 focus:ring-red-500' : 'border-neutral-300 dark:border-neutral-700 focus:border-[#766a7a]',
+        error ? 'border-red-500 focus:ring-red-500' : 'border-neutral-300 dark:border-neutral-700 focus:border-primary',
       ]"
       @click="toggleDropdown"
     >
@@ -155,7 +155,7 @@ onUnmounted(() => {
           class="w-full text-left px-4 py-2 rounded text-xs flex flex-col transition-colors cursor-pointer"
           :class="[
             opt.value === modelValue
-              ? 'bg-[#f3f0f5] dark:bg-neutral-800 text-[#766a7a] font-medium'
+              ? 'bg-primary-surface dark:bg-neutral-800 text-primary font-medium'
               : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-800 dark:text-neutral-200',
           ]"
           @click="selectOption(opt)"

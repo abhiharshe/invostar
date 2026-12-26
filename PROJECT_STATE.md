@@ -1,5 +1,10 @@
 # Project State & Implementation Specification
 
+## Organization colour scheme and default mode (2026-12-26)
+- System Preferences → Appearance: five preset schemes or a custom primary colour, and a default light/dark/system mode (`color_scheme`, `primary_color`, `default_color_mode` on `/settings/branding`; no migration).
+- Hardcoded plum hex in the frontend now uses `primary*` tokens; the undefined `bg-primary-tint` is now `bg-primary-surface`; `text-primary` uses a lighter shade in dark mode.
+- OPEN: others who are already signed in see a change after reloading; status colours, `indigo-*` accents and fonts are not themed.
+
 ## Team chat removed; support desk only (2026-12-26, `feat/remove-team-chat`)
 - Internal team chat is dropped: channel/message routes, "Discuss" threads on invoices, stock transfers and POS returns, `chat:*` permissions and the chat tables (migration `000028`, which deletes stored messages). Older entries below that mention chat are history.
 - The support WebSocket now carries only ticket status changes. Fixed: the client read a nonexistent `authStore.accessToken`, so it never connected.

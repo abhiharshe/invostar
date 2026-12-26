@@ -51,10 +51,10 @@
     <!-- Active Deep-Link SKU Filter Chip -->
     <div
       v-if="selectedVariantId"
-      class="p-4 rounded-lg bg-[#f3f0f5] dark:bg-[#766a7a]/20 border border-[#766a7a]/20 flex items-center justify-between gap-4 text-xs"
+      class="p-4 rounded-lg bg-primary-surface dark:bg-primary/20 border border-primary/20 flex items-center justify-between gap-4 text-xs"
     >
       <div class="flex items-center gap-2 text-neutral-800 dark:text-neutral-200">
-        <i class="ri-filter-3-line text-[#766a7a]" />
+        <i class="ri-filter-3-line text-primary" />
         <span>
           Filtered by SKU / Variant:
           <span class="font-semibold font-mono">{{ selectedVariantLabel }}</span>

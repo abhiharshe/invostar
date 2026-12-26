@@ -22,7 +22,7 @@ Invostar is a high-performance, modular ERP application designed for retail, who
 
 All frontend UI code must strictly adhere to the Invostar brand specifications:
 
-- **Primary Color:** `#766a7a` (Slate Mauve / Invostar Plum)
+- **Primary Color:** `#766a7a` (Slate Mauve / Invostar Plum) is the system preset. An organization can choose another scheme or a custom colour in System Preferences, so code uses the `primary*` tokens, never the hex.
 - **Primary Hover / Active:** `#5f5462`
 - **Primary Tint / Surface:** `#f3f0f5` (Used for active tabs, selected rows, soft badges)
 - **Primary Contrast Text:** `#ffffff` (On `#766a7a` buttons and headers)

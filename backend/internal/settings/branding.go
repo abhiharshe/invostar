@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // zone validation must not depend on the host having tzdata
@@ -28,6 +31,10 @@ var (
 	logoTypes   = map[string]bool{"image/png": true, "image/jpeg": true, "image/webp": true}
 	dateFormats = map[string]bool{"DD/MM/YYYY": true, "MM/DD/YYYY": true, "YYYY-MM-DD": true, "DD MMM YYYY": true}
 	timeFormats = map[string]bool{"12h": true, "24h": true}
+	// Preset colours are in frontend/assets/css/main.css.
+	colorSchemes = map[string]bool{"plum": true, "blue": true, "teal": true, "indigo": true, "slate": true, "custom": true}
+	colorModes   = map[string]bool{"light": true, "dark": true, "system": true}
+	hexColor     = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
 type brandingFields struct {
@@ -38,6 +45,32 @@ type brandingFields struct {
 	Timezone            string `json:"timezone"`
 	DateFormat          string `json:"date_format"`
 	TimeFormat          string `json:"time_format"`
+	// Omitted appearance fields keep what is stored.
+	ColorScheme      string `json:"color_scheme,omitempty"`
+	PrimaryColor     string `json:"primary_color,omitempty"`
+	DefaultColorMode string `json:"default_color_mode,omitempty"`
+}
+
+// readableUnderWhite reports whether white button text on the colour meets WCAG AA (4.5:1).
+func readableUnderWhite(hex string) bool {
+	if !hexColor.MatchString(hex) {
+		return false
+	}
+	var lum float64
+	for i, weight := range []float64{0.2126, 0.7152, 0.0722} {
+		n, err := strconv.ParseUint(hex[1+2*i:3+2*i], 16, 8)
+		if err != nil {
+			return false
+		}
+		c := float64(n) / 255
+		if c <= 0.03928 {
+			c /= 12.92
+		} else {
+			c = math.Pow((c+0.055)/1.055, 2.4)
+		}
+		lum += weight * c
+	}
+	return 1.05/(lum+0.05) >= 4.5
 }
 
 func (h *Handler) GetBranding(w http.ResponseWriter, r *http.Request) {
@@ -67,13 +100,17 @@ func (h *Handler) GetBranding(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(NULLIF(o.settings->>'timezone', ''), 'UTC'),
 		       COALESCE(NULLIF(o.settings->>'date_format', ''), 'DD MMM YYYY'),
 		       COALESCE(NULLIF(o.settings->>'time_format', ''), '12h'),
+		       COALESCE(NULLIF(o.settings->>'color_scheme', ''), 'plum'),
+		       COALESCE(o.settings->>'primary_color', ''),
+		       COALESCE(NULLIF(o.settings->>'default_color_mode', ''), 'system'),
 		       COALESCE((SELECT s.setting_value #>> '{}' FROM system_settings s
 		                 WHERE s.organization_id = o.id AND s.branch_id IS NULL AND s.register_id IS NULL
 		                   AND s.setting_key = 'pos.receipt_footer_text'), '')
 		FROM organizations o
 		WHERE o.id = $1
 	`, id.OrganizationID).Scan(&out.OrganizationName, &out.CurrencyCode, &out.TaxID, &out.Address, &out.Phone, &out.Email,
-		&out.PaymentInstructions, &out.Timezone, &out.DateFormat, &out.TimeFormat, &out.ReceiptFooter)
+		&out.PaymentInstructions, &out.Timezone, &out.DateFormat, &out.TimeFormat,
+		&out.ColorScheme, &out.PrimaryColor, &out.DefaultColorMode, &out.ReceiptFooter)
 	if err != nil {
 		brandingDBError(w, "load branding", err)
 		return
@@ -126,6 +163,15 @@ func (h *Handler) UpdateBranding(w http.ResponseWriter, r *http.Request) {
 	}
 	if !timeFormats[req.TimeFormat] {
 		invalid["time_format"] = "Unsupported time format"
+	}
+	if req.ColorScheme != "" && !colorSchemes[req.ColorScheme] {
+		invalid["color_scheme"] = "Unsupported colour scheme"
+	}
+	if (req.ColorScheme == "custom" || req.PrimaryColor != "") && !readableUnderWhite(req.PrimaryColor) {
+		invalid["primary_color"] = "Choose a colour dark enough for white button text"
+	}
+	if req.DefaultColorMode != "" && !colorModes[req.DefaultColorMode] {
+		invalid["default_color_mode"] = "Unsupported colour mode"
 	}
 	if len(invalid) > 0 {
 		response.ValidationError(w, invalid)

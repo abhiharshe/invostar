@@ -3,7 +3,7 @@
     <!-- Top Navigation Bar -->
     <header class="w-full px-6 py-4 flex items-center justify-between">
       <NuxtLink to="/login" class="flex items-center gap-2 group">
-        <div class="w-8 h-8 rounded-lg bg-[#766a7a] flex items-center justify-center text-white shadow-xs group-hover:bg-[#5f5462] transition-colors">
+        <div class="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white shadow-xs group-hover:bg-primary-hover transition-colors">
           <i class="ri-store-3-line text-lg" />
         </div>
         <span class="text-base font-semibold tracking-tight text-neutral-900 dark:text-white">Invostar</span>
@@ -16,7 +16,7 @@
         :title="`Current theme: ${colorMode.preference}. Click to cycle.`"
         @click="cycleColorMode"
       >
-        <i v-if="colorMode.preference === 'dark'" class="ri-moon-line text-base text-[#766a7a]" />
+        <i v-if="colorMode.preference === 'dark'" class="ri-moon-line text-base text-primary" />
         <i v-else-if="colorMode.preference === 'light'" class="ri-sun-line text-base text-amber-500" />
         <i v-else class="ri-computer-line text-base" />
       </button>
@@ -41,13 +41,13 @@
 </template>
 
 <script setup lang="ts">
-import { useColorMode } from '#imports'
+import { useThemeMode } from '~/composables/useThemeMode'
 
-const colorMode = useColorMode()
+const { colorMode, chooseMode } = useThemeMode()
 
 function cycleColorMode() {
   const modes = ['light', 'dark', 'system'] as const
   const nextIdx = (modes.indexOf(colorMode.preference as any) + 1) % modes.length
-  colorMode.preference = modes[nextIdx]
+  chooseMode(modes[nextIdx])
 }
 </script>

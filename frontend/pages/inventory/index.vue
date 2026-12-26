@@ -151,7 +151,7 @@
                   <div class="flex items-center gap-2">
                     <button
                       type="button"
-                      class="font-semibold text-neutral-900 dark:text-neutral-100 hover:text-[#766a7a] text-left block cursor-pointer"
+                      class="font-semibold text-neutral-900 dark:text-neutral-100 hover:text-primary text-left block cursor-pointer"
                       @click="viewProduct(product)"
                     >
                       {{ product.name }}
@@ -425,7 +425,7 @@
               v-else
               class="p-3 bg-neutral-50 dark:bg-neutral-800/40 rounded-lg border border-neutral-200 dark:border-neutral-800 text-[11px] text-neutral-500 flex items-center gap-2"
             >
-              <i class="ri-information-line text-sm text-[#766a7a]" />
+              <i class="ri-information-line text-sm text-primary" />
               <span>Services do not hold physical stock levels or require warehouse storage tracking.</span>
             </div>
 
@@ -986,7 +986,7 @@
           <p class="text-xs font-mono tracking-widest text-neutral-800">
             {{ primaryBarcodeText }}
           </p>
-          <p class="text-base font-semibold text-[#766a7a]">
+          <p class="text-base font-semibold text-primary">
             {{ money(barcodeTargetProduct.variants?.[0]?.retail_price || 0) }} / {{ barcodeTargetProduct.base_uom }}
           </p>
         </div>

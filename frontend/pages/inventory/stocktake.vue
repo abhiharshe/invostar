@@ -50,7 +50,7 @@
         :class="[
           'px-4 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer',
           activeTab === tab.id
-            ? 'bg-primary-tint text-primary font-semibold dark:bg-primary/20 dark:text-neutral-100'
+            ? 'bg-primary-surface text-primary font-semibold dark:bg-primary/20 dark:text-neutral-100'
             : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200',
         ]"
         @click="activeTab = tab.id"

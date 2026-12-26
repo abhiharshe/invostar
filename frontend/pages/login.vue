@@ -92,7 +92,7 @@
           </label>
           <NuxtLink
             to="/forgot-password"
-            class="text-xs font-normal text-[#766a7a] hover:text-[#5f5462] dark:text-[#a094a4] transition-colors"
+            class="text-xs font-normal text-primary hover:text-primary-hover dark:text-primary-soft transition-colors"
           >
             Forgot password?
           </NuxtLink>
@@ -106,7 +106,7 @@
             :type="showPassword ? 'text' : 'password'"
             required
             placeholder="••••••••"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#766a7a] border-neutral-300 dark:border-neutral-700 focus:border-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-primary border-neutral-300 dark:border-neutral-700 focus:border-primary"
             :class="fieldErrors.password ? 'border-red-500' : ''"
           />
           <button
@@ -127,7 +127,7 @@
           <input
             v-model="form.rememberMe"
             type="checkbox"
-            class="w-4 h-4 rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a] cursor-pointer"
+            class="w-4 h-4 rounded border-neutral-300 text-primary focus:ring-primary cursor-pointer"
           />
           <span class="text-xs text-neutral-600 dark:text-neutral-400">Remember this device</span>
         </label>
@@ -173,7 +173,7 @@
             maxlength="6"
             required
             placeholder="••••"
-            class="w-full text-center tracking-widest text-lg font-medium bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white placeholder:text-neutral-400 border rounded-md py-2 border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-center tracking-widest text-lg font-medium bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white placeholder:text-neutral-400 border rounded-md py-2 border-neutral-300 dark:border-neutral-700 focus:outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
       </div>

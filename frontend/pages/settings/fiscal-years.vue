@@ -45,7 +45,7 @@
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-lg bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] flex items-center justify-center">
+            <div class="w-10 h-10 rounded-lg bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft flex items-center justify-center">
               <i class="ri-calendar-line text-xl" />
             </div>
             <div>
@@ -91,7 +91,7 @@
               <div class="mt-2 pt-2 border-t border-neutral-200/60 dark:border-neutral-700/60 flex items-center justify-between text-[11px]">
                 <button
                   type="button"
-                  class="text-[#766a7a] hover:underline cursor-pointer"
+                  class="text-primary hover:underline cursor-pointer"
                   @click="toggleLock(p)"
                 >
                   {{ p.status === 'open' ? 'Soft Close' : p.status === 'soft_closed' ? 'Hard Lock' : 'Reopen' }}

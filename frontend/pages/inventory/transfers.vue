@@ -69,7 +69,7 @@
           :class="[
             'px-4 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer',
             activeTab === tab.id
-              ? 'bg-primary-tint text-primary font-semibold dark:bg-primary/20 dark:text-neutral-100'
+              ? 'bg-primary-surface text-primary font-semibold dark:bg-primary/20 dark:text-neutral-100'
               : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200',
           ]"
           @click="activeTab = tab.id"
@@ -127,7 +127,7 @@
               <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100">
                 <button
                   type="button"
-                  class="hover:text-[#766a7a] cursor-pointer text-left"
+                  class="hover:text-primary cursor-pointer text-left"
                   @click="viewDetails(t)"
                 >
                   {{ t.transfer_number }}
@@ -148,7 +148,7 @@
               <!-- Destination Warehouse -->
               <td class="py-4 px-6 text-neutral-700 dark:text-neutral-300">
                 <div class="flex items-center gap-2">
-                  <i class="ri-store-2-line text-[#766a7a]" />
+                  <i class="ri-store-2-line text-primary" />
                   <div>
                     <span class="block font-medium text-neutral-900 dark:text-neutral-100">{{ t.destination_warehouse_name }}</span>
                     <span v-if="t.destination_warehouse_code" class="text-xs font-mono text-neutral-400 block">{{ t.destination_warehouse_code }}</span>

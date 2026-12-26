@@ -27,14 +27,14 @@
         v-for="section in filteredSections"
         :key="section.path"
         :to="section.path"
-        class="group p-5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg hover:border-[#766a7a] dark:hover:border-[#766a7a] transition-all hover:shadow-xs flex items-start gap-4"
+        class="group p-5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg hover:border-primary dark:hover:border-primary transition-all hover:shadow-xs flex items-start gap-4"
       >
-        <div class="w-10 h-10 rounded-lg bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+        <div class="w-10 h-10 rounded-lg bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
           <i :class="[section.icon, 'text-xl']" />
         </div>
         <div class="flex-1 min-w-0">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-neutral-900 dark:text-white group-hover:text-[#766a7a] dark:group-hover:text-[#a094a4] transition-colors truncate">
+            <h2 class="text-sm font-semibold text-neutral-900 dark:text-white group-hover:text-primary dark:group-hover:text-primary-soft transition-colors truncate">
               {{ section.title }}
             </h2>
             <i class="ri-arrow-right-s-line text-neutral-400 group-hover:translate-x-1 transition-transform" />

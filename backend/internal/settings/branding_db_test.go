@@ -44,6 +44,10 @@ func TestBrandingAndLogosPostgres(t *testing.T) {
 			Timezone   string            `json:"timezone"`
 			DateFormat string            `json:"date_format"`
 			Logos      map[string]string `json:"logos"`
+
+			ColorScheme      string `json:"color_scheme"`
+			PrimaryColor     string `json:"primary_color"`
+			DefaultColorMode string `json:"default_color_mode"`
 		} `json:"data"`
 	}
 	read := func(o testdb.Org) branding {
@@ -67,6 +71,38 @@ func TestBrandingAndLogosPostgres(t *testing.T) {
 		if rr := call(org, http.MethodPut, "/branding", p); rr.Code < 400 || rr.Code >= 500 {
 			t.Fatalf("timezone %q accepted: %d", bad, rr.Code)
 		}
+	}
+
+	if d := read(org).Data; d.ColorScheme != "plum" || d.DefaultColorMode != "system" {
+		t.Fatalf("appearance defaults: %+v", d)
+	}
+	appearance := func(extra map[string]any) map[string]any {
+		p := map[string]any{"address": "1 High St", "timezone": "Asia/Kolkata", "date_format": "DD/MM/YYYY", "time_format": "24h"}
+		for k, v := range extra {
+			p[k] = v
+		}
+		return p
+	}
+	want(call(org, http.MethodPut, "/branding", appearance(map[string]any{
+		"color_scheme": "custom", "primary_color": "#1d4ed8", "default_color_mode": "dark",
+	})), http.StatusOK, "save appearance")
+	for _, bad := range []map[string]any{
+		{"color_scheme": "neon"},
+		{"color_scheme": "custom"},
+		{"color_scheme": "custom", "primary_color": "#ffeb3b"},
+		{"color_scheme": "custom", "primary_color": "red; x:y"},
+		{"default_color_mode": "sepia"},
+	} {
+		if rr := call(org, http.MethodPut, "/branding", appearance(bad)); rr.Code < 400 || rr.Code >= 500 {
+			t.Fatalf("appearance %v accepted: %d", bad, rr.Code)
+		}
+	}
+	want(call(org, http.MethodPut, "/branding", prefs), http.StatusOK, "save without appearance")
+	if d := read(org).Data; d.ColorScheme != "custom" || d.PrimaryColor != "#1d4ed8" || d.DefaultColorMode != "dark" {
+		t.Fatalf("appearance not kept: %+v", d)
+	}
+	if d := read(other).Data; d.ColorScheme != "plum" || d.PrimaryColor != "" {
+		t.Fatalf("another organization sees this appearance: %+v", d)
 	}
 
 	want(call(org, http.MethodPut, "/branding/logos/document", dataURL(png)), http.StatusOK, "upload")

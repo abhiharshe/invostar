@@ -88,7 +88,7 @@
         </table>
       </div>
 
-      <div class="p-4 rounded-lg bg-primary-tint dark:bg-neutral-800/80 border border-primary/20 space-y-1 font-mono">
+      <div class="p-4 rounded-lg bg-primary-surface dark:bg-neutral-800/80 border border-primary/20 space-y-1 font-mono">
         <div class="flex justify-between">
           <span class="text-neutral-500">Total Accepted Units:</span>
           <span class="font-medium">{{ totalAccepted.toFixed(2) }}</span>

@@ -314,7 +314,7 @@
                     <button
                       v-if="bill.status !== 'paid'"
                       type="button"
-                      class="px-2 py-1 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                      class="px-2 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-medium transition-colors"
                       title="Disburse vendor payment"
                       @click="openDisbursementModal(bill)"
                     >
@@ -833,7 +833,7 @@
           <button
             type="button"
             :disabled="!disbursementAmount || disbursementAmount <= 0 || isSubmittingDisbursement"
-            class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2"
+            class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-xs disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2"
             @click="submitDisbursement"
           >
             <i v-if="isSubmittingDisbursement" class="ri-loader-4-line animate-spin" />

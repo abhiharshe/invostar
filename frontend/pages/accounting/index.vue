@@ -343,7 +343,7 @@
               </tr>
 
               <!-- Balanced Trial Summary Footer -->
-              <tr class="bg-primary-tint dark:bg-neutral-900 font-semibold text-sm border-t-2 border-primary">
+              <tr class="bg-primary-surface dark:bg-neutral-900 font-semibold text-sm border-t-2 border-primary">
                 <td class="py-3 px-4 font-sans" colspan="3">Grand Trial Balance Totals:</td>
                 <td class="py-3 px-4 text-right text-neutral-900 dark:text-neutral-100 font-mono">
                   {{ money(totalTrialDebit) }}

@@ -14,13 +14,14 @@ Use whenever creating or changing Vue components, Nuxt pages, Tailwind styles, o
 
 ## 1. Brand tokens: use the `@theme` tokens, never raw hex
 
-`frontend/assets/css/main.css` defines the tokens. Use the generated utilities:
+`frontend/assets/css/main.css` defines the tokens. Use the generated utilities. The values below are the plum preset; organizations can switch scheme (`data-theme` on `<html>`, see `utils/theme.ts`), so a hex in markup breaks theming:
 
 | Purpose | Value | Use |
 |---|---|---|
 | Primary | `#766a7a` | `bg-primary`, `text-primary`, `border-primary`, `ring-primary` |
 | Primary hover/active | `#5f5462` | `hover:bg-primary-hover` |
 | Primary tint/surface | `#f3f0f5` | `bg-primary-surface` (selected rows, active tabs, soft badges) |
+| Accent on dark surfaces | `#a093a4` | `dark:border-primary-soft` (`text-primary` already lightens in dark mode) |
 | Text on primary | `#ffffff` | `text-primary-contrast` |
 | Success / Warning / Danger | `#10b981` / `#f59e0b` / `#ef4444` | `text-status-success`, `bg-status-warning`, `text-status-danger` … |
 

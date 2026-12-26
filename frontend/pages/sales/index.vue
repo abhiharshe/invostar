@@ -208,7 +208,7 @@
                     <button
                       v-if="p.status !== 'finalized' && p.quotation_id"
                       type="button"
-                      class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                      class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
                       title="Finalize to Commercial Tax Invoice"
                       @click="finalizeProforma(p)"
                     >
@@ -332,7 +332,7 @@
                     <button
                       v-if="canConvertQuote(q.status)"
                       type="button"
-                      class="px-2 py-1 rounded-md bg-primary hover:bg-[#5f5462] text-white text-2xs font-medium transition-colors"
+                      class="px-2 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-2xs font-medium transition-colors"
                       title="Convert to Commercial Tax Invoice"
                       @click="convertQuoteToInvoice(q.id)"
                     >
@@ -673,7 +673,7 @@
             Void
           </div>
 
-          <!-- Branded Top Header Band (#766a7a) -->
+          <!-- Branded Top Header Band -->
           <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
             <DocumentBrand />
 

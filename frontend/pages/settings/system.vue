@@ -55,6 +55,46 @@
 
       <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 space-y-4">
         <div class="flex items-center gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
+          <i class="ri-palette-line text-primary text-lg" />
+          <h2 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Appearance</h2>
+        </div>
+        <div role="group" aria-label="Colour scheme" class="flex flex-wrap gap-2">
+          <button
+            v-for="scheme in schemeChoices"
+            :key="scheme.id"
+            type="button"
+            :data-testid="`scheme-${scheme.id}`"
+            :aria-pressed="locale.color_scheme === scheme.id"
+            class="flex items-center gap-2 px-4 py-2 rounded-md border text-xs font-medium text-neutral-700 dark:text-neutral-300 cursor-pointer"
+            :class="locale.color_scheme === scheme.id ? 'border-primary ring-2 ring-primary' : 'border-neutral-200 dark:border-neutral-700'"
+            @click="locale.color_scheme = scheme.id"
+          >
+            <span
+              class="w-4 h-4 rounded-full bg-primary"
+              :data-theme="scheme.id"
+              :style="scheme.id === 'custom' ? { '--color-primary': locale.primary_color } : undefined"
+            />
+            {{ scheme.label }}
+          </button>
+        </div>
+        <div v-if="locale.color_scheme === 'custom'" class="space-y-2">
+          <label class="flex items-center gap-4 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+            Primary colour
+            <input v-model="locale.primary_color" type="color" class="w-16 h-8 p-0 rounded-md border border-neutral-200 dark:border-neutral-700 bg-transparent cursor-pointer">
+            <span class="font-mono text-neutral-500 dark:text-neutral-400">{{ locale.primary_color }}</span>
+          </label>
+          <p v-if="colorError" role="alert" class="text-xs text-red-500">{{ colorError }}</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <BaseSelect v-model="locale.default_color_mode" label="Default mode" :options="colorModeOptions" :searchable="false" />
+        </div>
+        <p class="text-xs text-neutral-500 dark:text-neutral-400">
+          Applies to every screen for everyone in the organization once saved. People can still switch light or dark for themselves from the header.
+        </p>
+      </div>
+
+      <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 space-y-4">
+        <div class="flex items-center gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
           <i class="ri-time-line text-primary text-lg" />
           <h2 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Date &amp; Time</h2>
         </div>
@@ -87,7 +127,7 @@
       <!-- Section 1: POS Billing & Cashier Controls -->
       <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 space-y-4">
         <div class="flex items-center gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
-          <i class="ri-shopping-cart-2-line text-[#766a7a] text-lg" />
+          <i class="ri-shopping-cart-2-line text-primary text-lg" />
           <h2 class="text-sm font-semibold text-neutral-900 dark:text-white">
             High-Speed POS &amp; Checkout Counter Preferences
           </h2>
@@ -104,7 +144,7 @@
                   v-model="form['pos.prevent_negative_stock'].value"
                   type="radio"
                   :value="true"
-                  class="text-[#766a7a] focus:ring-[#766a7a]"
+                  class="text-primary focus:ring-primary"
                 />
                 <span>Strict (Block checkout if stock &le; 0)</span>
               </label>
@@ -113,7 +153,7 @@
                   v-model="form['pos.prevent_negative_stock'].value"
                   type="radio"
                   :value="false"
-                  class="text-[#766a7a] focus:ring-[#766a7a]"
+                  class="text-primary focus:ring-primary"
                 />
                 <span>Permissive (Allow negative balance)</span>
               </label>
@@ -154,7 +194,7 @@
       <!-- Section 2: Invoicing & Document Sequences -->
       <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 space-y-4">
         <div class="flex items-center gap-2 pb-2 border-b border-neutral-100 dark:border-neutral-800">
-          <i class="ri-file-text-line text-[#766a7a] text-lg" />
+          <i class="ri-file-text-line text-primary text-lg" />
           <h2 class="text-sm font-semibold text-neutral-900 dark:text-white">
             Document Prefixes &amp; Billing Sequences
           </h2>
@@ -203,6 +243,7 @@ import BaseTextarea from '~/components/common/BaseTextarea.vue'
 import LogoUpload from '~/components/settings/LogoUpload.vue'
 import { useBrandingStore } from '~/stores/branding'
 import { formatDateTimeIn } from '~/utils/datetime'
+import { COLOR_SCHEMES, contrastWithWhite, MIN_CONTRAST } from '~/utils/theme'
 
 definePageMeta({
   layout: 'settings',
@@ -225,7 +266,22 @@ const locale = reactive({
   timezone: 'UTC',
   date_format: 'DD MMM YYYY',
   time_format: '12h',
+  color_scheme: 'plum',
+  primary_color: '#766a7a',
+  default_color_mode: 'system',
 })
+
+const schemeChoices = [...COLOR_SCHEMES, { id: 'custom', label: 'Custom' }]
+const colorModeOptions = [
+  { value: 'system', label: 'Follow the device' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]
+const colorError = computed(() =>
+  locale.color_scheme === 'custom' && contrastWithWhite(locale.primary_color) < MIN_CONTRAST
+    ? 'Too light for white button text. Choose a darker colour.'
+    : '',
+)
 
 const timezoneOptions = computed(() =>
   [...new Set(['UTC', locale.timezone, ...Intl.supportedValuesOf('timeZone')])].map(z => ({ value: z, label: z })),
@@ -242,7 +298,7 @@ async function fetchBranding() {
     return
   }
   for (const key of Object.keys(locale) as (keyof typeof locale)[]) {
-    locale[key] = branding.data[key]
+    locale[key] = branding.data[key] || locale[key]
   }
   isLoaded.value = true
 }
@@ -273,7 +329,7 @@ async function fetchSettings() {
 }
 
 async function saveSettings() {
-  if (!isLoaded.value) return
+  if (!isLoaded.value || colorError.value) return
   isSaving.value = true
   feedbackMsg.value = ''
   errorMsg.value = ''
