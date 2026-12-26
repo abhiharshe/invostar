@@ -500,17 +500,9 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback(ctx)
 
-		if req.VendorID == uuid.Nil {
-			_ = tx.QueryRow(ctx, `SELECT id FROM vendors WHERE organization_id = $1 LIMIT 1`, orgID).Scan(&req.VendorID)
-			if req.VendorID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM vendors LIMIT 1`).Scan(&req.VendorID)
-			}
-		}
-		if req.WarehouseID == uuid.Nil {
-			_ = tx.QueryRow(ctx, `SELECT id FROM warehouses WHERE organization_id = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`, orgID).Scan(&req.WarehouseID)
-			if req.WarehouseID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM warehouses LIMIT 1`).Scan(&req.WarehouseID)
-			}
+		if err := checkPOParties(ctx, tx, orgID, req.VendorID, req.WarehouseID); err != nil {
+			writePOError(w, err, orgID)
+			return
 		}
 
 		seq, err := accounting.NextDocumentSequenceTx(ctx, tx, orgID, "purchase_order")
@@ -526,34 +518,14 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		items := make([]PurchaseOrderItem, len(req.Items))
 
 		for i, it := range req.Items {
-			if it.VariantID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM product_variants LIMIT 1`).Scan(&it.VariantID)
+			line, err := resolvePOLine(ctx, tx, orgID, poID, it)
+			if err != nil {
+				writePOError(w, err, orgID)
+				return
 			}
-			if it.UOMID == uuid.Nil {
-				_ = tx.QueryRow(ctx, `SELECT id FROM uoms LIMIT 1`).Scan(&it.UOMID)
-			}
-			lineTotal := it.UnitCost.Mul(it.QuantityOrdered)
-			subtotal = subtotal.Add(lineTotal)
-
-			convFactor := it.UOMConversionFactor
-			if convFactor.LessThanOrEqual(decimal.Zero) {
-				convFactor = decimal.NewFromInt(1)
-			}
-
-			items[i] = PurchaseOrderItem{
-				ID:                  uuid.New(),
-				PurchaseOrderID:     poID,
-				VariantID:           it.VariantID,
-				SKU:                 it.SKU,
-				ProductName:         it.ProductName,
-				UOMID:               it.UOMID,
-				UOMCode:             it.UOMCode,
-				UOMConversionFactor: convFactor,
-				QuantityOrdered:     it.QuantityOrdered,
-				QuantityReceived:    decimal.Zero,
-				UnitCost:            it.UnitCost,
-				LineTotal:           lineTotal,
-			}
+			line.LineTotal = line.UnitCost.Mul(line.QuantityOrdered)
+			subtotal = subtotal.Add(line.LineTotal)
+			items[i] = line
 		}
 
 		tax := subtotal.Mul(decimal.NewFromFloat(0.10)) // standard 10%
