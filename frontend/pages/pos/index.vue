@@ -1281,21 +1281,8 @@ import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
 import PosCalculatorModal from '~/components/pos/PosCalculatorModal.vue'
+import { findByCode, toPosItems, type PosSourceProduct, type POSProductItem } from '~/utils/posCatalog'
 
-
-export interface POSProductItem {
-  variantId: string
-  productId: string
-  sku: string
-  name: string
-  productType?: string
-  category: string
-  barcode: string
-  basePrice: number
-  stock: number
-  packagingUnits?: PackagingUnitOption[]
-  taxRate?: number
-}
 
 definePageMeta({
   layout: false,
@@ -1381,8 +1368,34 @@ const latestOrderReceipt = ref<LatestReceipt | null>(null)
 useBarcodeScanner((scannedCode) => {
   // A scan is a sale action: get the calculator out of the way and add the item.
   showCalculator.value = false
-  posCart.addItemByBarcode(scannedCode)
+  // With the search box focused, the scanner has also typed the code into it.
+  if (searchQuery.value.includes(scannedCode)) searchQuery.value = ''
+  addScannedCode(scannedCode)
 })
+
+/** The loaded catalog first (it works offline), then the server for anything beyond it. */
+async function addScannedCode(code: string): Promise<void> {
+  let match = findByCode(catalogProducts.value, code)
+  if (!match) {
+    const found = await api.get<{ product_id: string; variant_id: string; transaction_uom: string }>(
+      `/catalog/barcode/${encodeURIComponent(code)}`,
+    )
+    const product = found.success && found.data
+      ? await api.get<PosSourceProduct>(`/catalog/products/${found.data.product_id}`)
+      : null
+    if (found.data && product?.success && product.data) {
+      const item = toPosItems([product.data]).find((i) => i.variantId === found.data!.variant_id)
+      if (item) match = { item, uomCode: found.data.transaction_uom }
+    } else if (found.error?.code !== 'BARCODE_NOT_FOUND') {
+      toast.warning(`Could not look up ${code}. Nothing was added.`)
+      return
+    }
+  }
+
+  if (match === 'ambiguous') toast.warning(`${code} is a pack barcode for several variants. Tap the right one.`)
+  else if (match) posCart.addItem(match.item, match.uomCode)
+  else toast.warning(`No product has the code ${code}. Nothing was added.`)
+}
 
 // Categories definition
 const categories = [
@@ -1393,150 +1406,8 @@ const categories = [
   { id: 'groceries', name: 'Groceries', icon: 'ri-shopping-basket-line' },
 ]
 
-// Initial / Offline Fallback Products Catalog
-const initialProducts: POSProductItem[] = [
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000001',
-    productId: 'p1000000-0000-0000-0000-000000000001',
-    sku: 'AP-TEE-BLK-XL',
-    name: 'Classic Heather Crewneck Tee - XL',
-    category: 'apparel',
-    barcode: '8901234567890',
-    basePrice: 24.99,
-    stock: 45,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000002',
-    productId: 'p1000000-0000-0000-0000-000000000001',
-    sku: 'AP-TEE-NVY-L',
-    name: 'Classic Heather Crewneck Tee - Navy L',
-    category: 'apparel',
-    barcode: '8901234567891',
-    basePrice: 24.99,
-    stock: 28,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000003',
-    productId: 'p1000000-0000-0000-0000-000000000002',
-    sku: 'BV-COL-500ML',
-    name: 'Cold-Pressed Sparkling Cola 500ml',
-    category: 'beverages',
-    barcode: '8909876543210',
-    basePrice: 3.49,
-    stock: 120,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000004',
-    productId: 'p1000000-0000-0000-0000-000000000003',
-    sku: 'SN-CHIP-TRF-150G',
-    name: 'Artisan Black Truffle Crisps 150g',
-    category: 'snacks',
-    barcode: '8905555444433',
-    basePrice: 4.75,
-    stock: 64,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000005',
-    productId: 'p1000000-0000-0000-0000-000000000004',
-    sku: 'AP-JNS-SLM-32',
-    name: 'Premium Slim Denim Jeans (32/32)',
-    category: 'apparel',
-    barcode: '8906666777788',
-    basePrice: 59.99,
-    stock: 19,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000006',
-    productId: 'p1000000-0000-0000-0000-000000000005',
-    sku: 'BV-MAT-LAT-250',
-    name: 'Organic Ceremonial Matcha Latte 250ml',
-    category: 'beverages',
-    barcode: '8907777888899',
-    basePrice: 4.95,
-    stock: 8,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000007',
-    productId: 'p1000000-0000-0000-0000-000000000006',
-    sku: 'GR-OAT-ORG-1KG',
-    name: 'Rolled Organic Oats 1kg Bag',
-    category: 'groceries',
-    barcode: '8908888999900',
-    basePrice: 6.25,
-    stock: 35,
-  },
-  {
-    variantId: 'v1000000-0000-0000-0000-000000000008',
-    productId: 'p1000000-0000-0000-0000-000000000007',
-    sku: 'SN-BAR-ALM-50G',
-    name: 'Dark Chocolate Almond Energy Bar 50g',
-    category: 'snacks',
-    barcode: '8909999000011',
-    basePrice: 2.25,
-    stock: 140,
-  },
-]
-
-// Initial / Offline Fallback Customer Directory
-const initialCustomers: CustomerInfo[] = [
-  { id: 'c1', name: 'Sarah Jenkins', phone: '+1 555-0182', loyaltyPoints: 340, creditBalance: 120.00 },
-  { id: 'c2', name: 'Marcus Chen', phone: '+1 555-0193', loyaltyPoints: 1250, creditBalance: 50.00 },
-  { id: 'c3', name: 'Elena Rostova', phone: '+1 555-0144', loyaltyPoints: 85, creditBalance: 0.00 },
-  { id: 'c4', name: 'TechCorp Office Services', phone: '+1 555-0100', loyaltyPoints: 4800, creditBalance: 1500.00 },
-]
-
-const catalogProducts = ref<POSProductItem[]>(initialProducts)
-const customersList = ref<CustomerInfo[]>(initialCustomers)
-
-function transformCatalogProducts(rawProducts: any[]): POSProductItem[] {
-  const list: POSProductItem[] = []
-  for (const p of rawProducts) {
-    const taxRate = p.tax_rate == null ? undefined : Number(p.tax_rate)
-    if (Array.isArray(p.variants) && p.variants.length > 0) {
-      for (const v of p.variants) {
-        const barcode = (v.barcodes && v.barcodes.length > 0) ? v.barcodes[0] : (v.barcode || '')
-        const packUnits: PackagingUnitOption[] = Array.isArray(v.packaging_units)
-          ? v.packaging_units.map((u: any) => ({
-              id: u.id || u.uom_id,
-              name: u.uom_name || u.name,
-              code: u.uom_code || u.code,
-              conversionFactor: Number(u.conversion_factor || 1),
-              priceOverride: u.custom_retail_price ? Number(u.custom_retail_price) : undefined,
-            }))
-          : []
-
-        list.push({
-          variantId: v.id,
-          productId: p.id,
-          sku: v.sku || p.sku || '',
-          name: v.variant_name && v.variant_name !== 'Standard' ? `${p.name} - ${v.variant_name}` : p.name,
-          productType: p.product_type || 'standard',
-          taxRate,
-          category: (p.category_name || 'general').toLowerCase(),
-          barcode,
-          basePrice: Number(v.retail_price || 0),
-          stock: Number(v.stock_on_hand || 0),
-          packagingUnits: packUnits,
-        })
-      }
-    } else {
-      list.push({
-        variantId: p.variant_id || p.id,
-        productId: p.id,
-        sku: p.sku || '',
-        name: p.name,
-        productType: p.product_type || 'standard',
-        taxRate,
-        category: (p.category_name || 'general').toLowerCase(),
-        barcode: p.barcode || '',
-        basePrice: Number(p.retail_price || p.base_price || 0),
-        stock: Number(p.stock_on_hand || 0),
-        packagingUnits: [],
-      })
-    }
-  }
-  return list
-}
+const catalogProducts = ref<POSProductItem[]>([])
+const customersList = ref<CustomerInfo[]>([])
 
 function transformCustomers(rawCustomers: any[]): CustomerInfo[] {
   return rawCustomers.map((c: any) => ({
@@ -1550,30 +1421,18 @@ function transformCustomers(rawCustomers: any[]): CustomerInfo[] {
 
 async function fetchCatalog() {
   isLoadingProducts.value = true
-  try {
-    const res = await api.get<any[]>('/catalog/products?status=active')
-    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-      catalogProducts.value = transformCatalogProducts(res.data)
-    }
-  } catch (err) {
-    console.warn('POS: using offline/fallback catalog products:', err)
-  } finally {
-    isLoadingProducts.value = false
-  }
+  const res = await api.get<PosSourceProduct[]>('/catalog/products?status=active')
+  if (res.success && Array.isArray(res.data)) catalogProducts.value = toPosItems(res.data)
+  else toast.warning('Could not load products. Check the connection and reload.')
+  isLoadingProducts.value = false
 }
 
 async function fetchCustomers() {
   isLoadingCustomers.value = true
-  try {
-    const res = await api.get<any[]>('/crm/customers')
-    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-      customersList.value = transformCustomers(res.data)
-    }
-  } catch (err) {
-    console.warn('POS: using offline/fallback customers list:', err)
-  } finally {
-    isLoadingCustomers.value = false
-  }
+  const res = await api.get<any[]>('/crm/customers')
+  if (res.success && Array.isArray(res.data)) customersList.value = transformCustomers(res.data)
+  else toast.warning('Could not load customers.')
+  isLoadingCustomers.value = false
 }
 
 // Tender Options definition
@@ -1594,7 +1453,7 @@ const filteredProducts = computed(() => {
     const matchesQuery =
       p.name.toLowerCase().includes(q) ||
       p.sku.toLowerCase().includes(q) ||
-      p.barcode.includes(q)
+      p.barcodes.some((b) => b.includes(q))
 
     return matchesCat && matchesQuery
   })
@@ -1618,19 +1477,13 @@ function handleSearchEnter() {
   const q = searchQuery.value.trim()
   if (!q) return
 
-  // Check if matches barcode exactly
-  const matched = catalogProducts.value.find((p) => p.barcode === q || p.sku.toLowerCase() === q.toLowerCase())
-  if (matched) {
-    posCart.addItem(matched)
-    searchQuery.value = ''
-    return
-  }
-
-  // If first filtered product exists, add it
-  if (filteredProducts.value.length > 0) {
-    posCart.addItem(filteredProducts.value[0])
-    searchQuery.value = ''
-  }
+  // An exact code wins; typed words pick the first tile shown. A run of digits is a code, and a
+  // partial match on one would add the wrong item.
+  const exact = findByCode(catalogProducts.value, q)
+  const first = /^\d{6,}$/.test(q) ? undefined : filteredProducts.value[0]
+  searchQuery.value = ''
+  if (!exact && first) posCart.addItem(first)
+  else addScannedCode(q)
 }
 
 function handleUomChange(index: number, e: Event) {

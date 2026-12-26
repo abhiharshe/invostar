@@ -3,6 +3,11 @@
 ## Separate Quotations and Invoices menus (2026-12-26)
 - `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
 
+## POS scans and catalog use real data (2026-12-26)
+- Scans resolve against the catalog, then `/catalog/barcode/{code}`; an unknown code adds nothing. Removed the sample products, customers, barcodes and invented Box/Carton units.
+- The barcode lookup now finds items the branch has never stocked.
+- OPEN: POS categories are still a hardcoded list.
+
 ## POS calculator (2026-12-26)
 - Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
 

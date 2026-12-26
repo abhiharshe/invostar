@@ -1870,13 +1870,15 @@ func (h *Handler) LookupBarcode(w http.ResponseWriter, r *http.Request) {
 			JOIN product_variants v ON v.id = b.variant_id AND v.organization_id = b.organization_id
 			JOIN products p ON p.id = v.product_id AND p.organization_id = b.organization_id
 			JOIN uoms u ON u.id = p.base_uom_id
-			LEFT JOIN stock_levels s ON s.variant_id = v.id AND s.organization_id = b.organization_id
-			LEFT JOIN warehouses w ON w.id = s.warehouse_id
+			LEFT JOIN (
+				stock_levels s
+				JOIN warehouses w ON w.id = s.warehouse_id
+					AND ($3::uuid IS NULL OR w.id = $3)
+					AND ($4::uuid IS NULL OR w.branch_id = $4)
+			) ON s.variant_id = v.id AND s.organization_id = b.organization_id
 			WHERE b.organization_id = $1
 			  AND b.barcode = $2
 			  AND p.is_active = TRUE
-			  AND ($3::uuid IS NULL OR w.id = $3)
-			  AND ($4::uuid IS NULL OR w.branch_id = $4)
 			GROUP BY p.id, v.id, p.name, v.variant_name, v.sku, b.barcode, u.code,
 			         v.retail_price, v.wholesale_price, v.cost_price
 			LIMIT 1
@@ -1909,13 +1911,15 @@ func (h *Handler) LookupBarcode(w http.ResponseWriter, r *http.Request) {
 			JOIN product_variants v ON v.product_id = p.id AND v.organization_id = puc.organization_id
 			JOIN uoms bu ON bu.id = p.base_uom_id
 			JOIN uoms pu ON pu.id = puc.uom_id
-			LEFT JOIN stock_levels s ON s.variant_id = v.id AND s.organization_id = puc.organization_id
-			LEFT JOIN warehouses w ON w.id = s.warehouse_id
+			LEFT JOIN (
+				stock_levels s
+				JOIN warehouses w ON w.id = s.warehouse_id
+					AND ($3::uuid IS NULL OR w.id = $3)
+					AND ($4::uuid IS NULL OR w.branch_id = $4)
+			) ON s.variant_id = v.id AND s.organization_id = puc.organization_id
 			WHERE puc.organization_id = $1
 			  AND puc.barcode = $2
 			  AND p.is_active = TRUE
-			  AND ($3::uuid IS NULL OR w.id = $3)
-			  AND ($4::uuid IS NULL OR w.branch_id = $4)
 			GROUP BY p.id, v.id, p.name, v.variant_name, v.sku, puc.barcode, bu.code, pu.code,
 			         puc.conversion_factor, puc.custom_retail_price, puc.custom_wholesale_price,
 			         v.retail_price, v.wholesale_price, v.cost_price, v.created_at

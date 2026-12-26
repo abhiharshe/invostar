@@ -257,11 +257,7 @@ export const usePosCartStore = defineStore('posCart', () => {
   }, selectedUomCode?: string, qty: number = 1) {
     const packagingUnits = product.packagingUnits && product.packagingUnits.length > 0
       ? product.packagingUnits
-      : [
-          { id: 'uom-pcs', name: 'Piece', code: 'PCS', conversionFactor: 1, priceOverride: product.basePrice },
-          { id: 'uom-box', name: 'Box (12 pcs)', code: 'BOX', conversionFactor: 12, priceOverride: product.basePrice * 11 }, // slight bundle discount
-          { id: 'uom-ctn', name: 'Carton (144 pcs)', code: 'CTN', conversionFactor: 144, priceOverride: product.basePrice * 125 },
-        ]
+      : [{ id: 'PCS', name: 'Piece', code: 'PCS', conversionFactor: 1, priceOverride: product.basePrice }]
 
     const selectedUom = packagingUnits.find(u => u.code === selectedUomCode) || packagingUnits[0]
     const unitPrice = selectedUom.priceOverride ?? (product.basePrice * selectedUom.conversionFactor)
@@ -300,68 +296,6 @@ export const usePosCartStore = defineStore('posCart', () => {
       items.value.push(newLine)
     }
     evaluatePromotions()
-  }
-
-  function addItemByBarcode(barcode: string) {
-    // Quick barcode catalog lookup or mock fallback
-    const mockCatalog: Record<string, {
-      variantId: string
-      productId: string
-      sku: string
-      name: string
-      barcode: string
-      basePrice: number
-    }> = {
-      '8901234567890': {
-        variantId: 'v1000000-0000-0000-0000-000000000001',
-        productId: 'p1000000-0000-0000-0000-000000000001',
-        sku: 'AP-TEE-BLK-XL',
-        name: 'Classic Heather Crewneck Tee - XL',
-        barcode: '8901234567890',
-        basePrice: 24.99,
-      },
-      '8901234567891': {
-        variantId: 'v1000000-0000-0000-0000-000000000002',
-        productId: 'p1000000-0000-0000-0000-000000000001',
-        sku: 'AP-TEE-NVY-L',
-        name: 'Classic Heather Crewneck Tee - Navy L',
-        barcode: '8901234567891',
-        basePrice: 24.99,
-      },
-      '8909876543210': {
-        variantId: 'v1000000-0000-0000-0000-000000000003',
-        productId: 'p1000000-0000-0000-0000-000000000002',
-        sku: 'BV-COL-500ML',
-        name: 'Cold-Pressed Sparkling Cola 500ml',
-        barcode: '8909876543210',
-        basePrice: 3.49,
-      },
-      '8905555444433': {
-        variantId: 'v1000000-0000-0000-0000-000000000004',
-        productId: 'p1000000-0000-0000-0000-000000000003',
-        sku: 'SN-CHIP-TRF-150G',
-        name: 'Artisan Black Truffle Crisps 150g',
-        barcode: '8905555444433',
-        basePrice: 4.75,
-      },
-    }
-
-    const matched = mockCatalog[barcode]
-    if (matched) {
-      addItem(matched)
-      return true
-    }
-
-    // Dynamic ad-hoc scanner registration if barcode not matched
-    addItem({
-      variantId: `var-${barcode}`,
-      productId: `prod-${barcode}`,
-      sku: `SKU-${barcode.slice(-6)}`,
-      name: `Scanned Item (${barcode})`,
-      barcode,
-      basePrice: 19.99,
-    })
-    return true
   }
 
   function updateQuantity(index: number, quantity: number) {
@@ -732,7 +666,6 @@ export const usePosCartStore = defineStore('posCart', () => {
     changeDue,
     totalItemCount,
     addItem,
-    addItemByBarcode,
     updateQuantity,
     updateUOM,
     updateLineDiscount,
