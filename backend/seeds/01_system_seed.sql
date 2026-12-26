@@ -85,10 +85,6 @@ VALUES
     ('accounting:fiscal_year:manage', 'accounting', 'fiscal_year', 'manage', 'Manage Fiscal Years', 'Create and close fiscal years'),
 
     -- Collaboration & Support Desk
-    ('chat:channel:create', 'chat', 'channel', 'create', 'Create Chat Channels', 'Open department, branch, or transaction chat rooms'),
-    ('chat:broadcast:send', 'chat', 'broadcast', 'send', 'Send Announcements', 'Broadcast high-priority alerts to store staff'),
-    ('chat:message:view', 'chat', 'message', 'view', 'View Chat Messages', 'Read team chat channels and messages'),
-    ('chat:message:send', 'chat', 'message', 'send', 'Send Chat Messages', 'Post messages to team chat channels'),
     ('tickets:ticket:view', 'tickets', 'ticket', 'view', 'View Support Tickets', 'Access internal and customer support escalations'),
     ('tickets:ticket:manage', 'tickets', 'ticket', 'manage', 'Manage Support Tickets', 'Assign, update priority, and resolve support tickets'),
 

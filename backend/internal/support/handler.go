@@ -42,15 +42,7 @@ type PostCommentRequest struct {
 	IsInternalNote bool   `json:"is_internal_note"`
 }
 
-type SendChatMessageRequest struct {
-	SenderName  string           `json:"sender_name"`
-	SenderRole  string           `json:"sender_role"`
-	MessageText string           `json:"message_text"`
-	Attachment  string           `json:"attachment,omitempty"`
-	Attachments []ChatAttachment `json:"attachments,omitempty"`
-}
-
-// Handler handles HTTP requests for Support Tickets and Internal Chat.
+// Handler handles HTTP requests for Support Tickets.
 type Handler struct {
 	db             *pgxpool.Pool
 	authMiddleware func(http.Handler) http.Handler
@@ -59,11 +51,9 @@ type Handler struct {
 	mockMu         sync.RWMutex
 	tickets        map[string]*SupportTicket
 	comments       map[string][]*TicketComment
-	channels       map[string]*ChatChannel
-	channelMsgs    map[string][]*ChatMessage
 }
 
-// NewHandler constructs a support and collaboration HTTP handler with seeded mock data.
+// NewHandler constructs a support ticket HTTP handler with seeded mock data.
 func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Handler) *Handler {
 	var mw func(http.Handler) http.Handler
 	if len(authMiddleware) > 0 {
@@ -76,8 +66,6 @@ func NewHandler(db *pgxpool.Pool, authMiddleware ...func(http.Handler) http.Hand
 		hub:            NewHub(nil),
 		tickets:        make(map[string]*SupportTicket),
 		comments:       make(map[string][]*TicketComment),
-		channels:       make(map[string]*ChatChannel),
-		channelMsgs:    make(map[string][]*ChatMessage),
 	}
 	h.seedMockSupport()
 	return h
@@ -110,7 +98,7 @@ func getUserID(r *http.Request) uuid.UUID {
 	return uuid.Nil
 }
 
-// Routes registers Support Ticket and Internal Chat endpoints.
+// Routes registers Support Ticket endpoints. /ws pushes live ticket status changes.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 
@@ -129,12 +117,7 @@ func (h *Handler) Routes() chi.Router {
 	r.With(need(rbac.TicketsTicketManage)).Patch("/tickets/{id}/assign", h.AssignTicket)
 	r.With(need(rbac.TicketsTicketView)).Post("/tickets/{id}/comments", h.PostComment)
 
-	r.With(need(rbac.ChatMessageView)).Get("/channels", h.GetChannels)
-	r.With(need(rbac.ChatChannelCreate)).Post("/channels", h.CreateChannel)
-	r.With(need(rbac.ChatMessageView)).Get("/channels/{id}/messages", h.GetChannelMessages)
-	r.With(need(rbac.ChatMessageSend)).Post("/channels/{id}/messages", h.SendChannelMessage)
-	r.With(need(rbac.ChatMessageView)).Post("/channels/{id}/read", h.MarkChannelRead)
-	r.With(need(rbac.ChatMessageView)).Get("/ws", h.HandleWS)
+	r.With(need(rbac.TicketsTicketView)).Get("/ws", h.HandleWS)
 
 	return r
 }
@@ -212,53 +195,6 @@ func (h *Handler) seedMockSupport() {
 		},
 	}
 
-	// 2. Chat Channels
-	c1ID := uuid.MustParse("91000000-0000-0000-0000-000000000001")
-	c2ID := uuid.MustParse("91000000-0000-0000-0000-000000000002")
-	c3ID := uuid.MustParse("91000000-0000-0000-0000-000000000003")
-
-	h.channels[c1ID.String()] = &ChatChannel{
-		ID:          c1ID,
-		Name:        "#downtown-flagship-staff",
-		ChannelType: ChannelBranch,
-		UnreadCount: 0,
-		CreatedAt:   now.Add(-72 * time.Hour),
-	}
-	h.channels[c2ID.String()] = &ChatChannel{
-		ID:          c2ID,
-		Name:        "#accounting-and-finance",
-		ChannelType: ChannelDepartment,
-		UnreadCount: 1,
-		CreatedAt:   now.Add(-72 * time.Hour),
-	}
-	h.channels[c3ID.String()] = &ChatChannel{
-		ID:            c3ID,
-		Name:          "Thread: Stock Transfer TR-2026-0014",
-		ChannelType:   ChannelTransaction,
-		ReferenceType: "stock_transfer",
-		UnreadCount:   0,
-		CreatedAt:     now.Add(-5 * time.Hour),
-	}
-
-	// Messages for C1 (#downtown-flagship-staff)
-	h.channelMsgs[c1ID.String()] = []*ChatMessage{
-		{
-			ID:          uuid.New(),
-			ChannelID:   c1ID,
-			SenderName:  "Marcus Vance",
-			SenderRole:  "Store Manager",
-			MessageText: "Good morning team! Remember we have a fresh delivery of artisan coffee arriving at 2 PM.",
-			CreatedAt:   now.Add(-4 * time.Hour),
-		},
-		{
-			ID:          uuid.New(),
-			ChannelID:   c1ID,
-			SenderName:  "Sarah Jenkins",
-			SenderRole:  "Cashier",
-			MessageText: "Got it! Register 01 float has been counted and locked in.",
-			CreatedAt:   now.Add(-3 * time.Hour),
-		},
-	}
 }
 
 // GetTickets lists tickets with optional filters: status, priority, category, source, assigned_to

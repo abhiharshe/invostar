@@ -2,13 +2,11 @@ package support
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/invostar/invostar/internal/testdb"
 	"github.com/invostar/invostar/pkg/authctx"
 )
@@ -74,43 +72,12 @@ func TestSupportHandlerMock(t *testing.T) {
 	if rrStatus.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from update status, got %d: %s", rrStatus.Code, rrStatus.Body.String())
 	}
-
-	// 5. Channels
-	reqChan := httptest.NewRequest(http.MethodGet, "/channels", nil)
-	rrChan := httptest.NewRecorder()
-	router.ServeHTTP(rrChan, reqChan)
-	if rrChan.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK from get channels, got %d", rrChan.Code)
-	}
-
-	// 6. Send Channel Message
-	msgReq := SendChatMessageRequest{
-		SenderName:  "Marcus Vance",
-		SenderRole:  "Manager",
-		MessageText: "Hello team",
-	}
-	mBody, _ := json.Marshal(msgReq)
-	reqMsg := httptest.NewRequest(http.MethodPost, "/channels/91000000-0000-0000-0000-000000000001/messages", bytes.NewReader(mBody))
-	rrMsg := httptest.NewRecorder()
-	router.ServeHTTP(rrMsg, reqMsg)
-	if rrMsg.Code != http.StatusCreated {
-		t.Fatalf("expected 201 Created from send message, got %d", rrMsg.Code)
-	}
 }
 
 func TestSupportPostgresIntegration(t *testing.T) {
 	pool := testdb.NewPool(t)
 	org := testdb.NewOrg(t, pool)
-	ctx := context.Background()
-	orgID, branchID, userID := org.ID, org.BranchID, org.UserID
-
-	// Ensure a chat channel exists in DB for this org
-	channelID := uuid.New()
-	_, _ = pool.Exec(ctx, `
-		INSERT INTO chat_channels (id, organization_id, branch_id, name, channel_type)
-		VALUES ($1, $2, $3, '#general-support', 'branch')
-		ON CONFLICT DO NOTHING
-	`, channelID, orgID, branchID)
+	orgID, userID := org.ID, org.UserID
 
 	h := NewHandler(pool)
 	router := h.Routes()
@@ -184,31 +151,5 @@ func TestSupportPostgresIntegration(t *testing.T) {
 
 	if rrDetails.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK from ticket details, got %d", rrDetails.Code)
-	}
-
-	// 5. Send message in chat channel
-	msgReq := SendChatMessageRequest{
-		SenderName:  "Test Staff",
-		SenderRole:  "Admin",
-		MessageText: "Postgres live channel message",
-	}
-	mBody, _ := json.Marshal(msgReq)
-	reqMsg := httptest.NewRequest(http.MethodPost, "/channels/"+channelID.String()+"/messages", bytes.NewReader(mBody))
-	reqMsg = reqMsg.WithContext(authctx.WithIdentity(reqMsg.Context(), testAuth))
-	rrMsg := httptest.NewRecorder()
-	router.ServeHTTP(rrMsg, reqMsg)
-
-	if rrMsg.Code != http.StatusCreated {
-		t.Fatalf("expected 201 Created from send message, got %d: %s", rrMsg.Code, rrMsg.Body.String())
-	}
-
-	// 6. Get channel messages
-	reqHistory := httptest.NewRequest(http.MethodGet, "/channels/"+channelID.String()+"/messages", nil)
-	reqHistory = reqHistory.WithContext(authctx.WithIdentity(reqHistory.Context(), testAuth))
-	rrHistory := httptest.NewRecorder()
-	router.ServeHTTP(rrHistory, reqHistory)
-
-	if rrHistory.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK from channel messages, got %d", rrHistory.Code)
 	}
 }

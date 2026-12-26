@@ -11,8 +11,6 @@ import (
 var (
 	ErrInvalidStatusTransition = errors.New("invalid support ticket status transition")
 	ErrTicketNotFound          = errors.New("support ticket not found")
-	ErrChannelNotFound         = errors.New("chat channel not found")
-	ErrEmptyMessage            = errors.New("message cannot be empty")
 )
 
 // TicketStatus represents the support ticket lifecycle state.
@@ -36,16 +34,6 @@ const (
 	PriorityHigh   TicketPriority = "high"   // 2 hour SLA
 	PriorityMedium TicketPriority = "medium" // 8 hour SLA
 	PriorityLow    TicketPriority = "low"    // 24 hour SLA
-)
-
-// ChannelType represents chat room scope.
-type ChannelType string
-
-const (
-	ChannelBranch      ChannelType = "branch"
-	ChannelDepartment  ChannelType = "department"
-	ChannelDirect      ChannelType = "direct"
-	ChannelTransaction ChannelType = "transaction"
 )
 
 // SupportTicket represents an operational escalation or customer inquiry.
@@ -82,43 +70,10 @@ type TicketComment struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-type ChatAttachment struct {
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	MimeType  string `json:"mime_type,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-}
-
-// ChatChannel represents a store room, department room, or transaction thread.
-type ChatChannel struct {
-	ID            uuid.UUID   `json:"id"`
-	BranchID      *uuid.UUID  `json:"branch_id,omitempty"`
-	Name          string      `json:"name"`
-	ChannelType   ChannelType `json:"channel_type"`
-	ReferenceType string      `json:"reference_type,omitempty"` // invoice, stock_transfer, pos_order
-	ReferenceID   *uuid.UUID  `json:"reference_id,omitempty"`
-	IsPrivate     bool        `json:"is_private"`
-	UnreadCount   int         `json:"unread_count"`
-	CreatedAt     time.Time   `json:"created_at"`
-}
-
-// ChatMessage represents a real-time message inside a channel.
-type ChatMessage struct {
-	ID          uuid.UUID        `json:"id"`
-	ChannelID   uuid.UUID        `json:"channel_id"`
-	SenderID    uuid.UUID        `json:"sender_id,omitempty"`
-	SenderName  string           `json:"sender_name"`
-	SenderRole  string           `json:"sender_role"`
-	MessageText string           `json:"message_text"`
-	Attachment  string           `json:"attachment,omitempty"`
-	Attachments []ChatAttachment `json:"attachments"`
-	CreatedAt   time.Time        `json:"created_at"`
-}
-
-// Service provides ticketing state machine logic and chat workflows.
+// Service provides ticketing state machine logic.
 type Service struct{}
 
-// NewService constructs a support and collaboration service.
+// NewService constructs a support ticket service.
 func NewService() *Service {
 	return &Service{}
 }

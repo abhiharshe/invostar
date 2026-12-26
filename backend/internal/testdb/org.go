@@ -177,7 +177,6 @@ var deleteOrder = []string{
 	"goods_received_notes",
 	"purchase_orders",
 	"support_tickets",
-	"chat_channels",
 	"stock_adjustments",
 	"stock_transfers",
 	"product_group_items",

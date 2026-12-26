@@ -152,7 +152,7 @@ func TestSystemRoleGrantExpectations(t *testing.T) {
 			t.Errorf("Cashier must hold every pos permission, missing %s", p.Code)
 		}
 	}
-	for _, want := range []string{rbac.CrmCustomerView, rbac.ChatMessageView, rbac.ChatMessageSend, rbac.PosOrderView} {
+	for _, want := range []string{rbac.CrmCustomerView, rbac.PosOrderView} {
 		if !cashier[want] {
 			t.Errorf("Cashier missing %s", want)
 		}

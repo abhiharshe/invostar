@@ -1,73 +1,8 @@
-# 💬 Invostar — Real-Time Internal Chat & Support Ticket System
+# 🎫 Invostar — Support Ticket System
 
-This document specifies the architecture, real-time messaging protocol, and ticketing workflows for the **Internal Team Chat** and **Support Ticket System** within Invostar.
+This document specifies the workflows for the **Support Ticket System**. Internal team chat was dropped on 2026-12-26 (migration `000028`); the file name is kept so existing links work.
 
----
-
-## 1. System Scope & Core Value
-
-Multi-store retail and warehouse operations suffer from fragmented communications (staff texting over personal apps, lost paper notes, verbal disputes over stock transfers).
-
-Invostar provides an **embedded collaboration hub**:
-1. **Real-Time Internal Team Chat:** Instant communication between cashiers, store managers, warehouse pickers, and back-office accountants.
-2. **Contextual Transaction Threads:** The ability to open a live chat thread directly attached to any specific POS order, Stock Transfer, or Vendor Invoice.
-3. **Enterprise Support Ticket Desk:** A full-featured ticketing system handling both **internal operational escalations** (e.g. POS printer failure, stock shortage dispute) and **external customer support queries** (arriving via WhatsApp or Email).
-
----
-
-## 2. Real-Time Team Chat Architecture
-
-```mermaid
-graph TD
-    subgraph Clients ["Web & POS Clients (Nuxt 3)"]
-        CashierPOS["Cashier POS Terminal"]
-        ManagerWeb["Store Manager Portal"]
-        WarehouseTab["Warehouse Tablet"]
-    end
-
-    subgraph CollabService ["Collaboration Microservice (Go)"]
-        WSHub["WebSocket Connection Broker"]
-        ChatEngine["Chat & Channel Engine"]
-        TicketEngine["Ticketing & SLA State Machine"]
-    end
-
-    subgraph BrokerAndDB ["Persistence & Pub/Sub"]
-        RedisPubSub["Redis Pub/Sub (Cross-Node WS Sync)"]
-        Postgres[(PostgreSQL 16+)]
-    end
-
-    CashierPOS <-->|WebSocket| WSHub
-    ManagerWeb <-->|WebSocket| WSHub
-    WarehouseTab <-->|WebSocket| WSHub
-
-    WSHub <--> RedisPubSub
-    WSHub --> ChatEngine
-    WSHub --> TicketEngine
-
-    ChatEngine --> Postgres
-    TicketEngine --> Postgres
-```
-
----
-
-## 3. Chat Channels & Contextual Discussions
-
-### 3.1 Channel Types
-1. **Branch / Store Channels (Auto-Provisioned):** Every branch automatically has a channel (e.g. `#downtown-branch-staff`) where all active staff are subscribed.
-2. **Departmental Channels:** Dedicated rooms such as `#accounting-team`, `#inventory-supervisors`, `#procurement`.
-3. **Direct Messages (1-on-1):** Private real-time messaging between any two authenticated staff members.
-4. **Contextual Transaction Threads (Embedded Chat):**
-   - When inspecting a Stock Transfer Order or a disputed POS Order, staff can click **"Discuss Transaction"**.
-   - Spawns a dedicated thread linked to `reference_type: 'stock_transfer'` and `reference_id: <transfer_id>`.
-   - Any warehouse staff or store manager inspecting that transfer sees the exact discussion history.
-
-### 3.2 Real-Time WebSocket Protocol
-- Connection endpoint: `ws://api.invostar.local/api/v1/collaboration/ws?token=<jwt>`
-- Events:
-  - `chat:message:send` / `chat:message:receive`
-  - `chat:typing:indicator` (shows `"Alex is typing..."`)
-  - `user:presence:update` (Online, Away, Shift Off)
-  - `ticket:status:changed` (Triggers real-time notification badge)
+Live ticket status changes are pushed over a WebSocket at `/api/v1/support/ws?token=<jwt>` (event `ticket:status:changed`, permission `tickets:ticket:view`, Redis Pub/Sub across nodes).
 
 ---
 
@@ -115,39 +50,6 @@ stateDiagram-v2
 ## 5. Database Schema Blueprint
 
 ```sql
--- Chat Channels (Store rooms, department rooms, direct chats)
-CREATE TABLE chat_channels (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    branch_id UUID REFERENCES branches(id) ON DELETE CASCADE,
-    name VARCHAR(100),                          -- e.g. 'Downtown Staff', NULL for DMs
-    channel_type VARCHAR(50) NOT NULL,          -- 'branch', 'department', 'direct', 'transaction'
-    reference_type VARCHAR(50),                 -- 'stock_transfer', 'pos_order', 'invoice'
-    reference_id UUID,
-    is_private BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Channel Members
-CREATE TABLE chat_channel_members (
-    channel_id UUID NOT NULL REFERENCES chat_channels(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY(channel_id, user_id)
-);
-
--- Chat Messages
-CREATE TABLE chat_messages (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    channel_id UUID NOT NULL REFERENCES chat_channels(id) ON DELETE CASCADE,
-    sender_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    message_text TEXT NOT NULL,
-    attachments JSONB NOT NULL DEFAULT '[]'::jsonb, -- Photos, PDF receipts
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
 -- Support Tickets
 CREATE TABLE support_tickets (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

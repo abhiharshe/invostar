@@ -41,7 +41,6 @@
     <template v-else>
       <div class="flex items-center justify-between gap-2">
         <BaseButton variant="ghost" size="sm" icon="ri-arrow-left-line" @click="order = null">All receipts</BaseButton>
-        <BaseButton variant="secondary" size="sm" icon="ri-chat-3-line" @click="discussOpen = true">Discuss Order</BaseButton>
       </div>
 
       <div
@@ -75,14 +74,6 @@
       </span>
       <BaseButton :disabled="!canSubmit" :loading="isSubmitting" icon="ri-refund-2-line" @click="submitReturn">Refund</BaseButton>
     </template>
-
-    <DiscussTransactionDrawer
-      v-if="order"
-      v-model="discussOpen"
-      reference-type="pos_order"
-      :reference-id="order.id"
-      :title="order.order_number"
-    />
   </BaseDrawer>
 </template>
 
@@ -94,7 +85,6 @@ import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
-import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 import { useApi } from '~/composables/useApi'
 import { usePermissions } from '~/composables/usePermissions'
 import { useToast } from '~/composables/useToast'
@@ -152,7 +142,6 @@ const refundOptions: SelectOption[] = [
 ]
 
 const search = ref('')
-const discussOpen = ref(false)
 const orders = ref<OrderSummary[]>([])
 const order = ref<OrderDetail | null>(null)
 const isLoading = ref(false)

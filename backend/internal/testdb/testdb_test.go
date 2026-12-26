@@ -96,9 +96,6 @@ func TestNewOrgCleanupLeavesNothing(t *testing.T) {
 			VALUES ($1,'T-1','t','d','c','internal_staff')`, org.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO chat_channels (organization_id, branch_id, name, channel_type) VALUES ($1,$2,'#x','branch')`, org.ID, org.BranchID); err != nil {
-			t.Fatal(err)
-		}
 
 		// While the org is live the leftover detector must see it (proves the check can fail).
 		left, err := leftovers(ctx, pool, org.ID)
@@ -106,7 +103,7 @@ func TestNewOrgCleanupLeavesNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		joined := strings.Join(left, ",")
-		for _, want := range []string{"organizations=1", "journal_entries=1", "support_tickets=1", "chat_channels=1"} {
+		for _, want := range []string{"organizations=1", "journal_entries=1", "support_tickets=1"} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("leftovers %q missing %q", joined, want)
 			}

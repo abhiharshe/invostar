@@ -210,15 +210,6 @@
                   >
                     Details
                   </BaseButton>
-                  <BaseButton
-                    v-can="'chat:message:view'"
-                    variant="ghost"
-                    size="sm"
-                    icon="ri-chat-3-line"
-                    @click="openDiscussTransfer(t)"
-                  >
-                    Discuss
-                  </BaseButton>
                 </div>
               </td>
             </tr>
@@ -598,13 +589,6 @@
         </div>
       </div>
     </div>
-
-    <DiscussTransactionDrawer
-      v-model="discussOpen"
-      reference-type="stock_transfer"
-      :reference-id="discussId"
-      :title="discussTitle"
-    />
   </div>
 </template>
 
@@ -622,7 +606,6 @@ import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vu
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseToggle from '~/components/common/BaseToggle.vue'
-import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 
 definePageMeta({
   layout: 'default',
@@ -639,15 +622,6 @@ const isSubmitting = ref(false)
 const activeActionId = ref('')
 const scopeToActiveBranch = ref(true)
 const activeTab = ref('all')
-const discussOpen = ref(false)
-const discussId = ref('')
-const discussTitle = ref('')
-
-function openDiscussTransfer(t: any) {
-  discussId.value = t.id
-  discussTitle.value = t.transfer_number || 'Stock Transfer'
-  discussOpen.value = true
-}
 
 const feedbackBanner = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const drawerError = ref('')
