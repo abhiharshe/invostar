@@ -33,26 +33,26 @@
     <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-4 py-3">Staff Member</th>
-              <th class="px-4 py-3">Assigned Role</th>
-              <th class="px-4 py-3">Branch Scope</th>
-              <th class="px-4 py-3">Status</th>
-              <th class="px-4 py-3">Last Active</th>
-              <th class="px-4 py-3 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Staff Member</th>
+              <th class="py-4 px-6 font-medium">Assigned Role</th>
+              <th class="py-4 px-6 font-medium">Branch Scope</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium">Last Active</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-            <tr v-if="isLoading" class="text-center py-6">
-              <td colspan="6" class="py-8 text-neutral-400">Loading staff records...</td>
+            <tr v-if="isLoading">
+              <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
             <tr
               v-for="u in users"
               :key="u.id"
               class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 <div class="flex items-center gap-3">
                   <div class="w-8 h-8 rounded-full bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft flex items-center justify-center font-medium text-xs">
                     {{ getUserInitials(u.full_name) }}
@@ -63,7 +63,7 @@
                   </div>
                 </div>
               </td>
-              <td class="px-4 py-3">
+              <td class="py-4 px-6">
                 <div class="flex flex-wrap gap-1">
                   <BaseBadge
                     v-for="r in u.roles"
@@ -76,33 +76,33 @@
                   <BaseBadge v-if="u.is_superadmin" variant="primary" size="sm">SuperAdmin</BaseBadge>
                 </div>
               </td>
-              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400">
                 <span>{{ getBranchName(u.branch_id) }}</span>
               </td>
-              <td class="px-4 py-3">
-                <BaseBadge :variant="u.is_active ? 'success' : 'danger'" size="sm">
+              <td class="py-4 px-6">
+                <BaseBadge :variant="u.is_active ? 'success' : 'danger'" size="sm" dot>
                   {{ u.is_active ? 'Active' : 'Suspended' }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-neutral-400 text-[11px]">
+              <td class="py-4 px-6 text-neutral-400 text-xs">
                 {{ u.last_login_at ? new Date(u.last_login_at).toLocaleDateString() : 'Never' }}
               </td>
-              <td class="px-4 py-3 text-right space-x-2">
+              <td class="py-4 px-6 text-right space-x-2">
                 <button
                   type="button"
-                  class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                   title="Edit User"
                   @click="openEditUserModal(u)"
                 >
-                  <i class="ri-edit-line text-sm" />
+                  <i class="ri-edit-line text-base" />
                 </button>
                 <button
                   type="button"
-                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                   title="Deactivate Staff Account"
                   @click="confirmDelete(u)"
                 >
-                  <i class="ri-delete-bin-line text-sm" />
+                  <i class="ri-delete-bin-line text-base" />
                 </button>
               </td>
             </tr>

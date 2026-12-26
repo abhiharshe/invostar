@@ -33,62 +33,65 @@
     <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-4 py-3">Branch Name</th>
-              <th class="px-4 py-3">Code</th>
-              <th class="px-4 py-3">Contact</th>
-              <th class="px-4 py-3">Status</th>
-              <th class="px-4 py-3 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Branch Name</th>
+              <th class="py-4 px-6 font-medium">Code</th>
+              <th class="py-4 px-6 font-medium">Contact</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-            <tr v-if="isLoading" class="text-center py-6">
-              <td colspan="5" class="py-8 text-neutral-400">Loading branch records...</td>
+            <tr v-if="isLoading">
+              <td colspan="5" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
-            <tr v-else-if="branches.length === 0" class="text-center py-6">
-              <td colspan="5" class="py-8 text-neutral-400">No branches configured yet.</td>
+            <tr v-else-if="branches.length === 0">
+              <td colspan="5" class="py-8 text-center text-neutral-400">
+                <i class="ri-store-2-line text-3xl mb-2 block" />
+                <span>No branches configured yet.</span>
+              </td>
             </tr>
             <tr
               v-for="branch in branches"
               :key="branch.id"
               class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 <div class="flex items-center gap-2">
                   <i class="ri-store-2-line text-primary" />
                   <span>{{ branch.name }}</span>
                   <BaseBadge v-if="branch.is_primary" variant="neutral" size="sm">Main</BaseBadge>
                 </div>
               </td>
-              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono text-[11px]">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400 font-mono text-xs">
                 {{ branch.code }}
               </td>
-              <td class="px-4 py-3 text-neutral-500">
+              <td class="py-4 px-6 text-neutral-500">
                 <span>{{ branch.phone || branch.email || '—' }}</span>
               </td>
-              <td class="px-4 py-3">
-                <BaseBadge :variant="branch.is_active ? 'success' : 'neutral'" size="sm">
+              <td class="py-4 px-6">
+                <BaseBadge :variant="branch.is_active ? 'success' : 'neutral'" size="sm" dot>
                   {{ branch.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-right space-x-2">
+              <td class="py-4 px-6 text-right space-x-2">
                 <button
                   type="button"
-                  class="p-1 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                   title="Edit Branch"
                   @click="openEditModal(branch)"
                 >
-                  <i class="ri-edit-line text-sm" />
+                  <i class="ri-edit-line text-base" />
                 </button>
                 <button
                   v-if="!branch.is_primary"
                   type="button"
-                  class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                   title="Deactivate Branch"
                   @click="confirmDelete(branch)"
                 >
-                  <i class="ri-delete-bin-line text-sm" />
+                  <i class="ri-delete-bin-line text-base" />
                 </button>
               </td>
             </tr>

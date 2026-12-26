@@ -1,47 +1,48 @@
 <template>
   <div class="overflow-x-auto" data-testid="credit-notes-ledger">
-    <p v-if="error" role="alert" class="text-xs text-status-danger mb-4">{{ error }}</p>
-    <table class="w-full text-left border-collapse">
-      <thead>
-        <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-          <th class="py-2 px-4">Credit Note #</th>
-          <th class="py-2 px-4">Invoice</th>
-          <th class="py-2 px-4">Customer</th>
-          <th class="py-2 px-4">Date</th>
-          <th class="py-2 px-4 text-right">Total</th>
-          <th class="py-2 px-4">Settlement</th>
-          <th class="py-2 px-4 text-center">Status</th>
+    <p v-if="error" role="alert" class="p-4 text-xs text-status-danger">{{ error }}</p>
+    <table class="w-full text-left text-xs">
+      <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+        <tr>
+          <th class="py-4 px-6 font-medium">Credit Note #</th>
+          <th class="py-4 px-6 font-medium">Invoice</th>
+          <th class="py-4 px-6 font-medium">Customer</th>
+          <th class="py-4 px-6 font-medium">Date</th>
+          <th class="py-4 px-6 font-medium text-right">Total</th>
+          <th class="py-4 px-6 font-medium">Settlement</th>
+          <th class="py-4 px-6 font-medium">Status</th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+      <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
         <template v-if="loading">
-          <tr v-for="n in 3" :key="n">
-            <td colspan="7" class="py-2 px-4"><BaseSkeleton class="h-4 w-full" /></td>
-          </tr>
+          <tr>
+                <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
         </template>
         <tr v-else-if="filtered.length === 0">
           <td colspan="7" class="py-8 text-center text-neutral-400">
-            No credit notes yet. Issue one from an invoice with the return arrow.
-          </td>
+                <i class="ri-refund-2-line text-3xl mb-2 block" />
+                <span>No credit notes yet. Issue one from an invoice with the return arrow.</span>
+              </td>
         </tr>
         <template v-for="cn in filtered" :key="cn.id">
           <tr
-            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer"
+            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 cursor-pointer"
             data-testid="credit-note-row"
             @click="toggle(cn)"
           >
-            <td class="py-2 px-4 font-mono font-medium text-neutral-900 dark:text-neutral-100">{{ cn.credit_note_number }}</td>
-            <td class="py-2 px-4 font-mono text-neutral-700 dark:text-neutral-300">{{ cn.invoice_number || '-' }}</td>
-            <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300">{{ cn.customer_name }}</td>
-            <td class="py-2 px-4 text-neutral-500">{{ cn.created_at.slice(0, 10) }}</td>
-            <td class="py-2 px-4 text-right font-mono text-neutral-900 dark:text-neutral-100">{{ money(cn.total_amount, cn.currency_code) }}</td>
-            <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300">{{ settlementText(cn) }}</td>
-            <td class="py-2 px-4 text-center">
-              <BaseBadge :variant="cn.status === 'issued' ? 'warning' : 'success'" size="sm">{{ cn.status }}</BaseBadge>
+            <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">{{ cn.credit_note_number }}</td>
+            <td class="py-4 px-6 font-mono text-neutral-700 dark:text-neutral-300">{{ cn.invoice_number || '-' }}</td>
+            <td class="py-4 px-6 text-neutral-700 dark:text-neutral-300">{{ cn.customer_name }}</td>
+            <td class="py-4 px-6 text-neutral-500">{{ cn.created_at.slice(0, 10) }}</td>
+            <td class="py-4 px-6 text-right font-mono text-neutral-900 dark:text-neutral-100">{{ money(cn.total_amount, cn.currency_code) }}</td>
+            <td class="py-4 px-6 text-neutral-700 dark:text-neutral-300">{{ settlementText(cn) }}</td>
+            <td class="py-4 px-6">
+              <BaseBadge :variant="cn.status === 'issued' ? 'warning' : 'success'" size="sm" dot>{{ cn.status }}</BaseBadge>
             </td>
           </tr>
           <tr v-if="openId === cn.id">
-            <td colspan="7" class="py-4 px-4 bg-neutral-50 dark:bg-neutral-800/40">
+            <td colspan="7" class="py-4 px-6 bg-neutral-50 dark:bg-neutral-800/40">
               <p v-if="detailLoading" class="text-xs text-neutral-500">Loading lines...</p>
               <p v-else-if="detailError" role="alert" class="text-xs text-status-danger">{{ detailError }}</p>
               <div v-else class="space-y-2">

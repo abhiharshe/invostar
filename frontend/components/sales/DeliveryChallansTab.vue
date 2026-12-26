@@ -1,6 +1,6 @@
 <template>
-  <div class="space-y-4">
-    <div class="flex items-center justify-between">
+  <div>
+    <div class="p-4 flex items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
       <p class="text-xs text-neutral-500">
         Track physical goods dispatch, driver/vehicle details, and recipient delivery acknowledgements.
       </p>
@@ -11,47 +11,50 @@
     </div>
 
     <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse">
-        <thead>
-          <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-            <th class="py-2 px-4">Challan #</th>
-            <th class="py-2 px-4">Customer</th>
-            <th class="py-2 px-4">Invoice #</th>
-            <th class="py-2 px-4">Driver / Vehicle</th>
-            <th class="py-2 px-4">Dispatch Date</th>
-            <th class="py-2 px-4 text-center">Status</th>
-            <th class="py-2 px-4 text-right">Actions</th>
+      <table class="w-full text-left text-xs">
+        <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+          <tr>
+            <th class="py-4 px-6 font-medium">Challan #</th>
+            <th class="py-4 px-6 font-medium">Customer</th>
+            <th class="py-4 px-6 font-medium">Invoice #</th>
+            <th class="py-4 px-6 font-medium">Driver / Vehicle</th>
+            <th class="py-4 px-6 font-medium">Dispatch Date</th>
+            <th class="py-4 px-6 font-medium">Status</th>
+            <th class="py-4 px-6 font-medium text-right">Actions</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+        <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
           <tr v-if="loading">
-            <td colspan="7" class="py-6 text-center text-neutral-400">Loading delivery challans...</td>
+            <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
           </tr>
           <tr v-else-if="filtered.length === 0">
-            <td colspan="7" class="py-8 text-center text-neutral-400">No delivery challans found.</td>
+            <td colspan="7" class="py-8 text-center text-neutral-400">
+                <i class="ri-truck-line text-3xl mb-2 block" />
+                <span>No delivery challans found.</span>
+              </td>
           </tr>
           <tr
             v-for="dc in filtered"
             :key="dc.id"
-            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
           >
-            <td class="py-4 px-4 font-mono font-medium text-primary">{{ dc.challan_number }}</td>
-            <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ dc.customer_name }}</td>
-            <td class="py-4 px-4 font-mono text-neutral-500">{{ dc.invoice_number || '-' }}</td>
-            <td class="py-4 px-4 text-neutral-600 dark:text-neutral-400">
+            <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">{{ dc.challan_number }}</td>
+            <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ dc.customer_name }}</td>
+            <td class="py-4 px-6 font-mono text-neutral-500">{{ dc.invoice_number || '-' }}</td>
+            <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400">
               <span v-if="dc.driver_name || dc.vehicle_number">
                 {{ dc.driver_name || '-' }} <span v-if="dc.vehicle_number" class="font-mono">({{ dc.vehicle_number }})</span>
               </span>
               <span v-else class="text-neutral-400">-</span>
             </td>
-            <td class="py-4 px-4 text-neutral-500">{{ formatDate(dc.dispatch_date) }}</td>
-            <td class="py-4 px-4 text-center">
-              <BaseBadge :variant="badgeVariant(dc.status)" size="sm">{{ dc.status }}</BaseBadge>
+            <td class="py-4 px-6 text-neutral-500">{{ formatDate(dc.dispatch_date) }}</td>
+            <td class="py-4 px-6">
+              <BaseBadge :variant="badgeVariant(dc.status)" size="sm" dot>{{ dc.status }}</BaseBadge>
               <span v-if="dc.recipient_name" class="block text-xs text-neutral-400 mt-1">
                 Rcvd: {{ dc.recipient_name }}
               </span>
             </td>
-            <td class="py-4 px-4 text-right">
+            <td class="py-4 px-6 text-right">
               <div class="flex items-center justify-end gap-2">
                 <button
                   v-if="dc.status === 'draft'"

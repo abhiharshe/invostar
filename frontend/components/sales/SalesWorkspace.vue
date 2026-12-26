@@ -117,8 +117,8 @@
     </div>
 
     <!-- Filter Tabs & Search Controls -->
-    <BaseCard class="p-4 space-y-4">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+    <BaseCard :padded="false">
+      <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
         <!-- Tab Navigation -->
         <div v-if="tabs.length" class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
           <button
@@ -138,15 +138,9 @@
         </div>
 
         <!-- Search Input -->
-        <div class="relative w-full sm:w-72 sm:ml-auto">
-          <i class="ri-search-line absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="Search by doc # or customer..."
-            class="w-full pl-8 pr-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
-          />
-        </div>
+        <div class="w-full sm:w-72">
+            <BaseInput v-model="searchQuery" placeholder="Search by doc # or customer..." prefix-icon="ri-search-line" />
+          </div>
       </div>
 
       <CreditNotesLedger v-if="activeTab === 'credit_notes'" :search="searchQuery" :refresh-key="creditNoteRefresh" />
@@ -161,60 +155,61 @@
 
       <!-- Invoices / Quotations Table -->
       <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Document #</th>
-              <th class="py-2 px-4">Customer Name</th>
-              <th class="py-2 px-4">{{ activeTab === 'quotations' ? 'Valid Until' : activeTab === 'proformas' ? 'Quotation #' : 'Due Date' }}</th>
-              <th class="py-2 px-4 text-right">Total Amount</th>
-              <th v-if="activeTab !== 'quotations'" class="py-2 px-4 text-right">Balance Due</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Document #</th>
+              <th class="py-4 px-6 font-medium">Customer Name</th>
+              <th class="py-4 px-6 font-medium">{{ activeTab === 'quotations' ? 'Valid Until' : activeTab === 'proformas' ? 'Quotation #' : 'Due Date' }}</th>
+              <th class="py-4 px-6 font-medium text-right">Total Amount</th>
+              <th v-if="activeTab !== 'quotations'" class="py-4 px-6 font-medium text-right">Balance Due</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Proforma Invoices View -->
             <template v-if="activeTab === 'proformas'">
               <tr v-if="filteredProformas.length === 0">
                 <td colspan="7" class="py-8 text-center text-neutral-400">
-                  No proforma invoices found. Convert a quotation to create a proforma invoice.
-                </td>
+                <i class="ri-file-list-3-line text-3xl mb-2 block" />
+                <span>No proforma invoices found. Convert a quotation to create a proforma invoice.</span>
+              </td>
               </tr>
               <tr
                 v-for="p in filteredProformas"
                 :key="p.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   {{ p.proforma_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ p.customer_name || '-' }}
                 </td>
-                <td class="py-4 px-4 font-mono text-neutral-500">
+                <td class="py-4 px-6 font-mono text-neutral-500">
                   {{ p.quotation_number || '-' }}
                 </td>
-                <td class="py-4 px-4 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">
                   {{ money(p.total_amount, p.currency_code) }}
                 </td>
-                <td class="py-4 px-4 text-right font-mono">
+                <td class="py-4 px-6 text-right font-mono">
                   <span class="font-medium text-neutral-900 dark:text-neutral-100">{{ money(p.balance_due, p.currency_code) }}</span>
                   <span v-if="parseFloat(p.advance_paid_amount) > 0" class="block text-xs text-emerald-600 dark:text-emerald-400">
                     Adv: {{ money(p.advance_paid_amount, p.currency_code) }}
                   </span>
                 </td>
-                <td class="py-4 px-4 text-center">
-                  <BaseBadge :variant="statusBadgeVariant(p.status)">
+                <td class="py-4 px-6">
+                  <BaseBadge :variant="statusBadgeVariant(p.status)" size="sm" dot>
                     {{ p.status.replace('_', ' ') }}
                   </BaseBadge>
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       data-testid="print-proforma"
-                      class="px-2 py-1 rounded-md text-neutral-500 hover:text-primary transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="View & Print Proforma"
                       @click="openProformaPreview(p)"
                     >
@@ -249,36 +244,37 @@
             <template v-else-if="activeTab === 'quotations'">
               <tr v-if="filteredQuotations.length === 0">
                 <td colspan="6" class="py-8 text-center text-neutral-400">
-                  No sales quotations found. Click "New Quotation" to create one.
-                </td>
+                <i class="ri-file-list-3-line text-3xl mb-2 block" />
+                <span>No sales quotations found. Click "New Quotation" to create one.</span>
+              </td>
               </tr>
               <tr
                 v-for="q in filteredQuotations"
                 :key="q.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   {{ q.quotation_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ q.customer_name }}
                 </td>
-                <td class="py-4 px-4 text-neutral-500">
+                <td class="py-4 px-6 text-neutral-500">
                   {{ formatDate(q.valid_until) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   {{ money(q.total_amount, q.currency_code) }}
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="q.status === 'converted' ? 'primary' : q.status === 'accepted' ? 'success' : q.status === 'sent' ? 'warning' : q.status === 'rejected' ? 'danger' : 'neutral'"
                     size="sm"
-                  >
+                   dot>
                     {{ q.status }}
                   </BaseBadge>
                   <span v-if="isLapsed(q)" class="block text-xs text-status-danger mt-2">Past valid date</span>
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-1.5 flex-wrap">
                     <button
                       v-can="'invoicing:quote:update'"
@@ -347,7 +343,7 @@
                     <button
                       type="button"
                       data-testid="print-quotation"
-                      class="px-2 py-1 rounded-md text-neutral-500 hover:text-primary transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="View & Print Quotation"
                       @click="openQuotationPreview(q)"
                     >
@@ -381,44 +377,40 @@
             <!-- Invoices View -->
             <template v-else>
               <tr v-if="isLoadingInvoices">
-                <td colspan="7" class="py-8 text-center text-neutral-400">
-                  <div class="flex items-center justify-center gap-2">
-                    <i class="ri-loader-4-line animate-spin text-base text-primary" />
-                    <span>Loading B2B commercial invoices...</span>
-                  </div>
-                </td>
+                <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
               </tr>
               <tr v-else-if="filteredInvoices.length === 0">
                 <td colspan="7" class="py-8 text-center text-neutral-400">
-                  No invoices found matching criteria.
-                </td>
+                <i class="ri-file-list-3-line text-3xl mb-2 block" />
+                <span>No invoices found matching criteria.</span>
+              </td>
               </tr>
               <tr
                 v-for="inv in filteredInvoices"
                 :key="inv.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   {{ inv.invoice_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   <div>{{ inv.customer_name }}</div>
                   <div v-if="inv.customer_tax_id" class="text-2xs text-neutral-400 font-mono">
                     {{ inv.customer_tax_id }}
                   </div>
                 </td>
-                <td class="py-4 px-4 text-neutral-500">
+                <td class="py-4 px-6 text-neutral-500">
                   {{ formatDate(inv.due_date) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   {{ money(inv.total_amount, inv.currency_code) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium">
+                <td class="py-4 px-6 font-mono text-right font-medium">
                   <span :class="parseFloat(inv.balance_due) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-neutral-400'">
                     {{ money(inv.balance_due, inv.currency_code) }}
                   </span>
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="
                       inv.status === 'paid'
@@ -432,11 +424,11 @@
                         : 'primary'
                     "
                     size="sm"
-                  >
-                    {{ inv.status === 'cancelled' ? 'void' : inv.status.replace('_', ' ') }}
+                   dot>
+                    <span class="whitespace-nowrap">{{ inv.status === 'cancelled' ? 'void' : inv.status.replace('_', ' ') }}</span>
                   </BaseBadge>
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <!-- Record Payment -->
                     <button
@@ -452,7 +444,7 @@
                     <!-- Print / View Branded PDF Preview -->
                     <button
                       type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="View & Print Branded Tax Invoice"
                       @click="openPdfModal(inv)"
                     >
@@ -463,7 +455,7 @@
                     <button
                       v-if="inv.status !== 'cancelled'"
                       type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-amber-600 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="Issue Credit Note"
                       @click="openCreditNoteModal(inv)"
                     >
@@ -475,7 +467,7 @@
                       v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
                       v-can="'invoicing:invoice:create'"
                       type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="Edit Invoice"
                       data-testid="edit-invoice"
                       @click="openEditInvoiceDrawer(inv)"
@@ -488,7 +480,7 @@
                       v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
                       v-can="'invoicing:invoice:cancel'"
                       type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-status-danger hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                       title="Void Invoice"
                       @click="voidTarget = inv"
                     >

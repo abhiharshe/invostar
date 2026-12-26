@@ -81,8 +81,8 @@
     </div>
 
     <!-- Filter & Search Controls -->
-    <BaseCard class="p-4 space-y-4">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+    <BaseCard :padded="false">
+      <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
         <!-- Quick Filter Buttons -->
         <div class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
           <button
@@ -102,50 +102,42 @@
         </div>
 
         <!-- Search Bar -->
-        <div class="relative w-full sm:w-72">
-          <i class="ri-search-line absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="Search by customer name, phone, email..."
-            class="w-full pl-8 pr-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
-          />
-        </div>
+        <div class="w-full sm:w-72">
+            <BaseInput v-model="searchQuery" placeholder="Search by customer name, phone, email..." prefix-icon="ri-search-line" />
+          </div>
       </div>
 
       <!-- Customer Directory Table -->
       <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Customer</th>
-              <th class="py-2 px-4">Account Type</th>
-              <th class="py-2 px-4">Contact</th>
-              <th class="py-2 px-4">Credit Utilization</th>
-              <th class="py-2 px-4">Terms</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Customer</th>
+              <th class="py-4 px-6 font-medium">Account Type</th>
+              <th class="py-4 px-6 font-medium">Contact</th>
+              <th class="py-4 px-6 font-medium">Credit Utilization</th>
+              <th class="py-4 px-6 font-medium">Terms</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <tr v-if="loading">
-              <td colspan="7" class="py-8 text-center text-neutral-400">
-                <i class="ri-loader-4-line animate-spin text-xl mr-2 text-primary" />
-                Loading customer directory...
-              </td>
+              <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
             <tr v-else-if="filteredCustomers.length === 0">
               <td colspan="7" class="py-8 text-center text-neutral-400">
-                No customer accounts found. Click "New Customer" to register one.
+                <i class="ri-group-line text-3xl mb-2 block" />
+                <span>No customer accounts found. Click "New Customer" to register one.</span>
               </td>
             </tr>
             <tr
               v-for="cust in filteredCustomers"
               :key="cust.id"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
               <!-- Customer Identity -->
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+              <td class="py-4 px-6 min-w-40 font-medium text-neutral-900 dark:text-neutral-100">
                 <div class="flex items-center gap-2">
                   <div
                     :class="[
@@ -167,7 +159,7 @@
               </td>
 
               <!-- Type Badge -->
-              <td class="py-4 px-4">
+              <td class="py-4 px-6">
                 <BaseBadge
                   :variant="cust.customer_type === 'business' ? 'primary' : 'neutral'"
                   size="sm"
@@ -177,7 +169,7 @@
               </td>
 
               <!-- Contact -->
-              <td class="py-4 px-4 text-neutral-600 dark:text-neutral-300">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-300">
                 <div class="flex flex-col">
                   <span v-if="cust.email" class="truncate">{{ cust.email }}</span>
                   <span v-if="cust.phone" class="text-2xs text-neutral-400 font-mono">{{ cust.phone }}</span>
@@ -186,7 +178,7 @@
               </td>
 
               <!-- Credit Utilization Progress Bar -->
-              <td class="py-4 px-4 min-w-48">
+              <td class="py-4 px-6 min-w-40">
                 <div class="space-y-1">
                   <div class="flex items-center justify-between text-2xs">
                     <span class="font-mono text-neutral-700 dark:text-neutral-300">
@@ -214,47 +206,47 @@
               </td>
 
               <!-- Terms -->
-              <td class="py-4 px-4 font-mono text-neutral-600 dark:text-neutral-300">
+              <td class="py-4 px-6 font-mono text-neutral-600 dark:text-neutral-300">
                 <span v-if="cust.payment_terms_days === 0" class="text-neutral-400">Immediate (Net 0)</span>
                 <span v-else>Net {{ cust.payment_terms_days }} Days</span>
               </td>
 
               <!-- Status -->
-              <td class="py-4 px-4 text-center">
+              <td class="py-4 px-6">
                 <BaseBadge
                   :variant="cust.is_active ? 'success' : 'neutral'"
                   size="sm"
-                >
+                 dot>
                   {{ cust.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
 
               <!-- Actions -->
-              <td class="py-4 px-4 text-right">
+              <td class="py-4 px-6 text-right">
                 <div class="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    class="p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="View Customer Profile"
                     @click="openDetailDrawer(cust)"
                   >
-                    <i class="ri-eye-line text-sm" />
+                    <i class="ri-eye-line text-base" />
                   </button>
                   <button
                     type="button"
-                    class="p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="Edit Customer"
                     @click="openEditDrawer(cust)"
                   >
-                    <i class="ri-edit-line text-sm" />
+                    <i class="ri-edit-line text-base" />
                   </button>
                   <button
                     type="button"
-                    class="p-2 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                     title="Deactivate Customer Account"
                     @click="confirmDelete(cust)"
                   >
-                    <i class="ri-delete-bin-line text-sm" />
+                    <i class="ri-delete-bin-line text-base" />
                   </button>
                 </div>
               </td>

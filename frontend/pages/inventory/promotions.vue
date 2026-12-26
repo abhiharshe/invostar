@@ -175,51 +175,29 @@
         <!-- Table -->
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
               <tr>
-                <th class="px-6 py-3">Campaign & Type</th>
-                <th class="px-6 py-3">Rule / Reward</th>
-                <th class="px-6 py-3">Priority</th>
-                <th class="px-6 py-3">Campaign Window</th>
-                <th class="px-6 py-3">Exclusivity</th>
-                <th class="px-6 py-3">Status</th>
-                <th class="px-6 py-3 text-right">Actions</th>
+                <th class="py-4 px-6 font-medium">Campaign & Type</th>
+                <th class="py-4 px-6 font-medium">Rule / Reward</th>
+                <th class="py-4 px-6 font-medium">Priority</th>
+                <th class="py-4 px-6 font-medium">Campaign Window</th>
+                <th class="py-4 px-6 font-medium">Exclusivity</th>
+                <th class="py-4 px-6 font-medium">Status</th>
+                <th class="py-4 px-6 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <!-- Skeleton -->
-              <tr v-if="isLoading" v-for="i in 5" :key="`skel-${i}`">
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-40" /></td>
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-28" /></td>
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-12" /></td>
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-32" /></td>
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-16" /></td>
-                <td class="px-6 py-4"><BaseSkeleton class="h-4 w-16" /></td>
-                <td class="px-6 py-4 text-right"><BaseSkeleton class="h-4 w-16 ml-auto" /></td>
-              </tr>
+              <tr v-if="isLoading">
+                  <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+                </tr>
 
               <!-- Empty State -->
               <tr v-else-if="filteredPromotions.length === 0">
-                <td colspan="7" class="px-6 py-12 text-center">
-                  <div class="flex flex-col items-center justify-center">
-                    <div class="w-12 h-12 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-400 mb-2">
-                      <i class="ri-percent-line text-2xl" />
-                    </div>
-                    <h3 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">No promotions found</h3>
-                    <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm">
-                      Create promotional campaigns to drive checkout volume with percentage discounts, instant flat rebates, or Buy-X-Get-Y deals.
-                    </p>
-                    <BaseButton
-                      variant="primary"
-                      size="sm"
-                      icon="ri-add-line"
-                      class="mt-4"
-                      @click="openCreatePromoModal"
-                    >
-                      Add Promotion
-                    </BaseButton>
-                  </div>
-                </td>
+                <td colspan="7" class="py-8 text-center text-neutral-400">
+                <i class="ri-percent-line text-3xl mb-2 block" />
+                <span>Create promotional campaigns to drive checkout volume with percentage discounts, instant flat rebates, or Buy-X-Get-Y deals.</span>
+              </td>
               </tr>
 
               <!-- Data Rows -->
@@ -227,9 +205,9 @@
                 v-else
                 v-for="promo in filteredPromotions"
                 :key="promo.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="px-6 py-4">
+                <td class="py-4 px-6">
                   <div class="flex items-center gap-3">
                     <div class="w-8 h-8 rounded-lg bg-primary/10 dark:bg-primary/20 flex items-center justify-center text-primary dark:text-primary-soft shrink-0">
                       <i :class="[getPromoIcon(promo.promotion_type), 'text-base']" />
@@ -238,29 +216,29 @@
                       <div class="font-medium text-neutral-900 dark:text-neutral-100">
                         {{ promo.name }}
                       </div>
-                      <BaseBadge :variant="getPromoBadgeVariant(promo.promotion_type)" class="mt-1">
+                      <BaseBadge :variant="getPromoBadgeVariant(promo.promotion_type)" class="mt-1" size="sm">
                         {{ formatPromoType(promo.promotion_type) }}
                       </BaseBadge>
                     </div>
                   </div>
                 </td>
 
-                <td class="px-6 py-4">
+                <td class="py-4 px-6">
                   <div class="text-neutral-700 dark:text-neutral-300 font-medium">
                     {{ formatRuleSummary(promo) }}
                   </div>
                 </td>
 
-                <td class="px-6 py-4 font-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+                <td class="py-4 px-6 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                   Tier {{ promo.priority }}
                 </td>
 
-                <td class="px-6 py-4 text-neutral-500 text-[11px]">
+                <td class="py-4 px-6 text-neutral-500 text-xs">
                   <div>{{ formatDate(promo.start_at) }}</div>
                   <div>to {{ formatDate(promo.end_at) }}</div>
                 </td>
 
-                <td class="px-6 py-4">
+                <td class="py-4 px-6">
                   <span
                     v-if="promo.is_exclusive"
                     class="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
@@ -273,29 +251,29 @@
                   </span>
                 </td>
 
-                <td class="px-6 py-4">
-                  <BaseBadge :variant="promo.is_active ? 'success' : 'neutral'">
+                <td class="py-4 px-6">
+                  <BaseBadge :variant="promo.is_active ? 'success' : 'neutral'" size="sm" dot>
                     {{ promo.is_active ? 'Active' : 'Inactive' }}
                   </BaseBadge>
                 </td>
 
-                <td class="px-6 py-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-1">
                     <button
                       type="button"
-                      class="p-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="Edit Campaign"
                       @click="editPromotion(promo)"
                     >
-                      <i class="ri-edit-line text-sm" />
+                      <i class="ri-edit-line text-base" />
                     </button>
                     <button
                       type="button"
-                      class="p-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition-colors"
+                      class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                       title="Delete Campaign"
                       @click="promptDeletePromotion(promo)"
                     >
-                      <i class="ri-delete-bin-line text-sm" />
+                      <i class="ri-delete-bin-line text-base" />
                     </button>
                   </div>
                 </td>
@@ -330,40 +308,41 @@
 
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
               <tr>
-                <th class="px-6 py-3">Coupon Code</th>
-                <th class="px-6 py-3">Linked Campaign</th>
-                <th class="px-6 py-3">Usage Metrics</th>
-                <th class="px-6 py-3">Per Customer Limit</th>
-                <th class="px-6 py-3">Status</th>
-                <th class="px-6 py-3 text-right">Actions</th>
+                <th class="py-4 px-6 font-medium">Coupon Code</th>
+                <th class="py-4 px-6 font-medium">Linked Campaign</th>
+                <th class="py-4 px-6 font-medium">Usage Metrics</th>
+                <th class="py-4 px-6 font-medium">Per Customer Limit</th>
+                <th class="py-4 px-6 font-medium">Status</th>
+                <th class="py-4 px-6 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <tr v-if="coupons.length === 0">
-                <td colspan="6" class="px-6 py-12 text-center text-neutral-500">
-                  No coupon codes registered yet. Click 'Create Coupon' to generate codes like WELCOME10 or FLASH20.
-                </td>
+                <td colspan="6" class="py-8 text-center text-neutral-400">
+                <i class="ri-percent-line text-3xl mb-2 block" />
+                <span>No coupon codes registered yet. Click 'Create Coupon' to generate codes like WELCOME10 or FLASH20.</span>
+              </td>
               </tr>
               <tr
                 v-else
                 v-for="coupon in coupons"
                 :key="coupon.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="px-6 py-4">
+                <td class="py-4 px-6">
                   <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-mono font-semibold text-xs bg-neutral-100 dark:bg-neutral-800 text-primary dark:text-primary-soft border border-neutral-200 dark:border-neutral-700">
                     <i class="ri-ticket-2-line text-sm" />
                     {{ coupon.code }}
                   </span>
                 </td>
 
-                <td class="px-6 py-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ coupon.promotion_name || 'Standard Campaign' }}
                 </td>
 
-                <td class="px-6 py-4">
+                <td class="py-4 px-6">
                   <span class="font-medium text-neutral-700 dark:text-neutral-300">
                     {{ coupon.current_usage_count || 0 }}
                   </span>
@@ -372,24 +351,24 @@
                   </span>
                 </td>
 
-                <td class="px-6 py-4 text-neutral-600 dark:text-neutral-400">
+                <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400">
                   {{ coupon.max_uses_per_customer || 1 }} per customer
                 </td>
 
-                <td class="px-6 py-4">
-                  <BaseBadge :variant="coupon.is_active ? 'success' : 'neutral'">
+                <td class="py-4 px-6">
+                  <BaseBadge :variant="coupon.is_active ? 'success' : 'neutral'" size="sm" dot>
                     {{ coupon.is_active ? 'Active' : 'Inactive' }}
                   </BaseBadge>
                 </td>
 
-                <td class="px-6 py-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <button
                     type="button"
-                    class="p-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                     title="Delete Coupon"
                     @click="promptDeleteCoupon(coupon)"
                   >
-                    <i class="ri-delete-bin-line text-sm" />
+                    <i class="ri-delete-bin-line text-base" />
                   </button>
                 </td>
               </tr>

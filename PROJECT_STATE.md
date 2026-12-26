@@ -1,5 +1,9 @@
 # Project State & Implementation Specification
 
+## List tables match the Products page (2026-12-26)
+- List tables (sales, procurement, accounting, CRM, support, categories, groups, promotions, variants, settings) use the Products table layout: flush card, toolbar on top, `py-4 px-6` cells, table-row skeleton, icon empty state. Reference: `pages/inventory/index.vue`.
+- OPEN: reports tables and drawer/print line-item tables are unchanged; settings pages keep their own page headers; no shared table component. Checked in a browser at 1440px in light mode.
+
 ## Year-end close guards (2026-12-26)
 - A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
 - The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).

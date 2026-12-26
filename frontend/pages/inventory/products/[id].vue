@@ -19,8 +19,8 @@
       {{ error }}
     </p>
 
-    <BaseCard class="p-4 space-y-4">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+    <BaseCard :padded="false">
+      <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
         <BaseSelect
           :model-value="productId"
           label="Product"
@@ -40,48 +40,48 @@
         />
       </div>
 
-      <div class="flex justify-end">
+      <div class="flex justify-end px-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
         <BaseButton variant="outline" size="sm" icon="ri-barcode-line" :disabled="!selected.length" @click="printLabels(selected)">
           Print Labels ({{ selected.length }})
         </BaseButton>
       </div>
 
-      <div v-if="isLoading" class="py-4">
+      <div v-if="isLoading" class="p-6">
         <BaseSkeleton variant="table-row" :count="4" />
       </div>
 
       <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 font-semibold text-neutral-600 dark:text-neutral-400">
-              <th class="py-2 px-4">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">
                 <BaseCheckbox :model-value="allSelected" aria-label="Select all shown variants" @update:model-value="selectAll" />
               </th>
-              <th class="py-2 px-4">Variant</th>
-              <th class="py-2 px-4">SKU</th>
-              <th class="py-2 px-4">Barcodes</th>
-              <th class="py-2 px-4 text-right">Retail</th>
-              <th class="py-2 px-4 text-right">Cost</th>
-              <th class="py-2 px-4 text-right">Stock</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Variant</th>
+              <th class="py-4 px-6 font-medium">SKU</th>
+              <th class="py-4 px-6 font-medium">Barcodes</th>
+              <th class="py-4 px-6 font-medium text-right">Retail</th>
+              <th class="py-4 px-6 font-medium text-right">Cost</th>
+              <th class="py-4 px-6 font-medium text-right">Stock</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-neutral-700 dark:text-neutral-300">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <tr v-for="v in filtered" :key="v.id" data-testid="variant-table-row">
-              <td class="py-4 px-4">
+              <td class="py-4 px-6">
                 <BaseCheckbox :model-value="selectedIds.has(v.id)" :aria-label="`Select ${v.variant_name}`" @update:model-value="select(v.id, $event)" />
               </td>
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ v.variant_name }}</td>
-              <td class="py-4 px-4 font-mono">{{ v.sku }}</td>
-              <td class="py-4 px-4 font-mono">{{ v.barcodes?.join(', ') || '-' }}</td>
-              <td class="py-4 px-4 text-right font-mono">{{ money(v.retail_price) }}</td>
-              <td class="py-4 px-4 text-right font-mono">{{ money(v.cost_price) }}</td>
-              <td class="py-4 px-4 text-right font-mono">{{ Number(v.stock_on_hand) }} {{ product?.base_uom }}</td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge :variant="v.inactive ? 'neutral' : 'success'" size="sm">{{ v.inactive ? 'Inactive' : 'Active' }}</BaseBadge>
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ v.variant_name }}</td>
+              <td class="py-4 px-6 font-mono">{{ v.sku }}</td>
+              <td class="py-4 px-6 font-mono">{{ v.barcodes?.join(', ') || '-' }}</td>
+              <td class="py-4 px-6 text-right font-mono">{{ money(v.retail_price) }}</td>
+              <td class="py-4 px-6 text-right font-mono">{{ money(v.cost_price) }}</td>
+              <td class="py-4 px-6 text-right font-mono">{{ Number(v.stock_on_hand) }} {{ product?.base_uom }}</td>
+              <td class="py-4 px-6">
+                <BaseBadge :variant="v.inactive ? 'neutral' : 'success'" size="sm" dot>{{ v.inactive ? 'Inactive' : 'Active' }}</BaseBadge>
               </td>
-              <td class="py-4 px-4 text-right">
+              <td class="py-4 px-6 text-right">
                 <div class="flex items-center justify-end gap-2">
                   <BaseButton variant="ghost" size="sm" icon="ri-barcode-line" @click="printLabels([v])">Print Barcode</BaseButton>
                   <BaseButton variant="ghost" size="sm" icon="ri-history-line" @click="router.push(`/inventory/ledger?variant_id=${v.id}`)">Ledger</BaseButton>
@@ -89,7 +89,10 @@
               </td>
             </tr>
             <tr v-if="filtered.length === 0">
-              <td colspan="9" class="py-8 text-center text-neutral-500">No variants match these filters.</td>
+              <td colspan="9" class="py-8 text-center text-neutral-400">
+                <i class="ri-box-3-line text-3xl mb-2 block" />
+                <span>No variants match these filters.</span>
+              </td>
             </tr>
           </tbody>
         </table>

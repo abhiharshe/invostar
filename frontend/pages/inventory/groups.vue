@@ -134,53 +134,29 @@
       <!-- Groups Table -->
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-6 py-3">Group Name & Type</th>
-              <th class="px-6 py-3">SKU</th>
-              <th class="px-6 py-3">Components</th>
-              <th class="px-6 py-3">Pricing & Cost</th>
-              <th class="px-6 py-3">Assemblable Stock</th>
-              <th class="px-6 py-3">POS Deduction</th>
-              <th class="px-6 py-3">Status</th>
-              <th class="px-6 py-3 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Group Name & Type</th>
+              <th class="py-4 px-6 font-medium">SKU</th>
+              <th class="py-4 px-6 font-medium">Components</th>
+              <th class="py-4 px-6 font-medium">Pricing & Cost</th>
+              <th class="py-4 px-6 font-medium">Assemblable Stock</th>
+              <th class="py-4 px-6 font-medium">POS Deduction</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
-            <tr v-if="isLoading" v-for="i in 5" :key="`skel-${i}`">
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-44" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-24" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-20" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-28" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-16" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-20" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-16" /></td>
-              <td class="px-6 py-4 text-right"><BaseSkeleton class="h-4 w-16 ml-auto" /></td>
-            </tr>
+            <tr v-if="isLoading">
+                <td colspan="8" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
 
             <!-- Empty State -->
             <tr v-else-if="filteredGroups.length === 0">
-              <td colspan="8" class="px-6 py-12 text-center">
-                <div class="flex flex-col items-center justify-center">
-                  <div class="w-12 h-12 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-400 mb-2">
-                    <i class="ri-shapes-line text-2xl" />
-                  </div>
-                  <h3 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">No product groups found</h3>
-                  <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm">
-                    {{ searchQuery ? 'Try adjusting your search terms or filters.' : 'Combine individual products into sellable bundles, combos, or bill of materials recipes.' }}
-                  </p>
-                  <BaseButton
-                    v-if="!searchQuery"
-                    variant="primary"
-                    size="sm"
-                    icon="ri-add-line"
-                    class="mt-4"
-                    @click="openCreateDrawer"
-                  >
-                    Add Product Group
-                  </BaseButton>
-                </div>
+              <td colspan="8" class="py-8 text-center text-neutral-400">
+                <i class="ri-shapes-line text-3xl mb-2 block" />
+                <span>{{ searchQuery ? 'Try adjusting your search terms or filters.' : 'Combine individual products into sellable bundles, combos, or bill of materials recipes.' }}</span>
               </td>
             </tr>
 
@@ -189,9 +165,9 @@
               v-else
               v-for="grp in filteredGroups"
               :key="grp.id"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <div class="flex items-start gap-3">
                   <div class="w-8 h-8 rounded-lg bg-primary/10 dark:bg-primary/20 flex items-center justify-center text-primary dark:text-primary-soft shrink-0 mt-0.5">
                     <i :class="[groupTypeIcon(grp.group_type), 'text-base']" />
@@ -199,7 +175,7 @@
                   <div>
                     <div class="font-medium text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
                       {{ grp.name }}
-                      <BaseBadge :variant="groupTypeBadgeVariant(grp.group_type)">
+                      <BaseBadge :variant="groupTypeBadgeVariant(grp.group_type)" size="sm">
                         {{ formatGroupType(grp.group_type) }}
                       </BaseBadge>
                     </div>
@@ -210,18 +186,18 @@
                 </div>
               </td>
 
-              <td class="px-6 py-4 font-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+              <td class="py-4 px-6 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                 {{ grp.product_sku || '-' }}
               </td>
 
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
                   <i class="ri-list-check-2 text-xs text-primary" />
                   {{ grp.total_components || 0 }} items
                 </span>
               </td>
 
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <div>
                   <div class="font-semibold text-neutral-900 dark:text-neutral-100">
                     {{ money(grp.calculated_price) }}
@@ -232,7 +208,7 @@
                 </div>
               </td>
 
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <span
                   :class="[
                     'inline-flex items-center gap-1 font-medium text-xs',
@@ -248,43 +224,43 @@
                 </span>
               </td>
 
-              <td class="px-6 py-4">
-                <BaseBadge :variant="grp.auto_explode_in_pos ? 'success' : 'neutral'">
+              <td class="py-4 px-6">
+                <BaseBadge :variant="grp.auto_explode_in_pos ? 'success' : 'neutral'" size="sm">
                   {{ grp.auto_explode_in_pos ? 'Auto Explodes' : 'Single Item' }}
                 </BaseBadge>
               </td>
 
-              <td class="px-6 py-4">
-                <BaseBadge :variant="grp.is_active ? 'success' : 'neutral'">
+              <td class="py-4 px-6">
+                <BaseBadge :variant="grp.is_active ? 'success' : 'neutral'" size="sm" dot>
                   {{ grp.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
 
-              <td class="px-6 py-4 text-right">
+              <td class="py-4 px-6 text-right">
                 <div class="flex items-center justify-end gap-1">
                   <button
                     type="button"
-                    class="p-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="View BOM Details"
                     @click="viewDetails(grp)"
                   >
-                    <i class="ri-eye-line text-sm" />
+                    <i class="ri-eye-line text-base" />
                   </button>
                   <button
                     type="button"
-                    class="p-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="Edit Group"
                     @click="editGroup(grp)"
                   >
-                    <i class="ri-edit-line text-sm" />
+                    <i class="ri-edit-line text-base" />
                   </button>
                   <button
                     type="button"
-                    class="p-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition-colors"
+                    class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                     title="Delete Group"
                     @click="promptDeleteGroup(grp)"
                   >
-                    <i class="ri-delete-bin-line text-sm" />
+                    <i class="ri-delete-bin-line text-base" />
                   </button>
                 </div>
               </td>

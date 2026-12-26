@@ -102,52 +102,39 @@
     </p>
 
     <!-- List & Controls -->
-    <BaseCard class="p-4 space-y-4">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+    <BaseCard :padded="false">
+      <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
         <!-- Search Bar & Refresh -->
-        <div class="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
-          <div class="relative w-full sm:w-72">
-            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="Search vendor or document #..."
-              class="w-full pl-8 pr-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
-            />
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <div class="w-full sm:w-72">
+            <BaseInput v-model="searchQuery" placeholder="Search vendor or document #..." prefix-icon="ri-search-line" />
           </div>
-          <button
-            type="button"
-            class="p-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-            title="Refresh procurement data"
-            @click="refreshActiveTabData"
-          >
-            <i class="ri-refresh-line text-sm" :class="{ 'animate-spin': isRefreshing }" />
-          </button>
+          <BaseButton variant="outline" size="sm" icon="ri-refresh-line" title="Refresh procurement data" :loading="isRefreshing" @click="refreshActiveTabData">
+            Refresh
+          </BaseButton>
         </div>
       </div>
 
       <!-- Main Data Table -->
       <div v-if="activeTab !== 'vendors' && activeTab !== 'debit'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Document #</th>
-              <th class="py-2 px-4">Supplier / Vendor</th>
-              <th class="py-2 px-4">{{ activeTab === 'grn' ? 'Received Date' : 'Expected / Due Date' }}</th>
-              <th class="py-2 px-4 text-right">Order / Billed Total</th>
-              <th v-if="activeTab === 'bills'" class="py-2 px-4 text-right">Balance Due</th>
-              <th v-if="activeTab === 'bills'" class="py-2 px-4 text-center">3-Way Match</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th v-if="activeTab !== 'grn'" class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Document #</th>
+              <th class="py-4 px-6 font-medium">Supplier / Vendor</th>
+              <th class="py-4 px-6 font-medium">{{ activeTab === 'grn' ? 'Received Date' : 'Expected / Due Date' }}</th>
+              <th class="py-4 px-6 font-medium text-right">Order / Billed Total</th>
+              <th v-if="activeTab === 'bills'" class="py-4 px-6 font-medium text-right">Balance Due</th>
+              <th v-if="activeTab === 'bills'" class="py-4 px-6 font-medium">3-Way Match</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th v-if="activeTab !== 'grn'" class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
             <template v-if="isTableLoading">
-              <tr v-for="n in 3" :key="'skeleton-' + n" class="animate-pulse">
-                <td colspan="8" class="py-4 px-4">
-                  <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                </td>
+              <tr>
+                <td colspan="8" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
               </tr>
             </template>
 
@@ -155,45 +142,46 @@
             <template v-else-if="activeTab === 'po'">
               <tr v-if="filteredPOs.length === 0">
                 <td colspan="6" class="py-8 text-center text-neutral-400">
-                  No purchase orders found. Click "Create Purchase Order" to issue one.
-                </td>
+                <i class="ri-shopping-bag-3-line text-3xl mb-2 block" />
+                <span>No purchase orders found. Click "Create Purchase Order" to issue one.</span>
+              </td>
               </tr>
               <tr
                 v-for="po in filteredPOs"
                 :key="po.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   <button type="button" class="hover:underline text-left" @click="openPoDetail(po)">
                     {{ po.po_number }}
                   </button>
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ po.vendor_name || 'Vendor' }}
                 </td>
-                <td class="py-4 px-4 text-neutral-500">
+                <td class="py-4 px-6 text-neutral-500">
                   {{ formatDate(po.expected_delivery_date) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   {{ money(po.total_amount) }}
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="po.status === 'received' ? 'success' : (po.status === 'approved' || po.status === 'partially_received') ? 'primary' : po.status === 'cancelled' ? 'danger' : 'neutral'"
                     size="sm"
-                  >
+                   dot>
                     {{ po.status.replace('_', ' ') }}
                   </BaseBadge>
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      class="p-2 rounded-md text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                       title="View Purchase Order Details"
                       @click="openPoDetail(po)"
                     >
-                      <i class="ri-eye-line text-sm" />
+                      <i class="ri-eye-line text-base" />
                     </button>
                     <button
                       v-if="po.status === 'approved' || po.status === 'partially_received'"
@@ -213,30 +201,31 @@
             <template v-else-if="activeTab === 'grn'">
               <tr v-if="filteredGRNs.length === 0">
                 <td colspan="6" class="py-8 text-center text-neutral-400">
-                  No Goods Received Notes recorded yet.
-                </td>
+                <i class="ri-shopping-bag-3-line text-3xl mb-2 block" />
+                <span>No Goods Received Notes recorded yet.</span>
+              </td>
               </tr>
               <tr
                 v-for="grn in filteredGRNs"
                 :key="grn.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   {{ grn.grn_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ grn.vendor_name || 'Supplier' }}
                 </td>
-                <td class="py-4 px-4 text-neutral-500">
+                <td class="py-4 px-6 text-neutral-500">
                   {{ formatDate(grn.received_at) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   <div class="flex flex-col items-end">
                     <span>Landed: {{ money((parseFloat(grn.landed_cost_freight || '0') + parseFloat(grn.landed_cost_customs || '0')), grn.currency_code) }}</span>
                     <span class="text-2xs text-neutral-400">Freight: {{ money(grn.landed_cost_freight || '0', grn.currency_code) }} • Customs: {{ money(grn.landed_cost_customs || '0', grn.currency_code) }}</span>
                   </div>
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge variant="success" size="sm">
                     {{ grn.status || 'Verified' }}
                   </BaseBadge>
@@ -248,32 +237,33 @@
             <template v-else-if="activeTab === 'bills'">
               <tr v-if="filteredBills.length === 0">
                 <td colspan="8" class="py-8 text-center text-neutral-400">
-                  No vendor bills found.
-                </td>
+                <i class="ri-shopping-bag-3-line text-3xl mb-2 block" />
+                <span>No vendor bills found.</span>
+              </td>
               </tr>
               <tr
                 v-for="bill in filteredBills"
                 :key="bill.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
                   {{ bill.bill_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ bill.vendor_name }}
                 </td>
-                <td class="py-4 px-4 text-neutral-500">
+                <td class="py-4 px-6 text-neutral-500">
                   {{ formatDate(bill.due_date) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   {{ money(bill.total_amount, bill.currency_code) }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-medium">
+                <td class="py-4 px-6 font-mono text-right font-medium">
                   <span :class="parseFloat(bill.balance_due) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-neutral-400'">
                     {{ money(bill.balance_due, bill.currency_code) }}
                   </span>
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <button
                     type="button"
                     class="cursor-pointer"
@@ -288,15 +278,15 @@
                     </BaseBadge>
                   </button>
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="bill.status === 'paid' ? 'success' : bill.status === 'partially_paid' ? 'warning' : 'danger'"
                     size="sm"
-                  >
+                   dot>
                     {{ bill.status.replace('_', ' ') }}
                   </BaseBadge>
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <button
                       v-if="bill.status !== 'paid'"
@@ -326,59 +316,62 @@
 
       <!-- Vendors Tab -->
       <div v-if="activeTab === 'vendors'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Vendor</th>
-              <th class="py-2 px-4">Contact</th>
-              <th class="py-2 px-4">Tax ID</th>
-              <th class="py-2 px-4 text-right">Terms</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Vendor</th>
+              <th class="py-4 px-6 font-medium">Contact</th>
+              <th class="py-4 px-6 font-medium">Tax ID</th>
+              <th class="py-4 px-6 font-medium text-right">Terms</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
-            <tr v-if="isLoadingVendors" class="animate-pulse">
-              <td colspan="6" class="py-4 px-4"><div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" /></td>
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+            <tr v-if="isLoadingVendors">
+              <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
             <tr v-else-if="filteredVendors.length === 0">
-              <td colspan="6" class="py-8 text-center text-neutral-400">No vendors found. Click "Add Vendor" to register a supplier.</td>
+              <td colspan="6" class="py-8 text-center text-neutral-400">
+                <i class="ri-shopping-bag-3-line text-3xl mb-2 block" />
+                <span>No vendors found. Click "Add Vendor" to register a supplier.</span>
+              </td>
             </tr>
             <tr
               v-for="v in filteredVendors"
               :key="v.id"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ v.name }}</td>
-              <td class="py-4 px-4 text-neutral-500">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ v.name }}</td>
+              <td class="py-4 px-6 text-neutral-500">
                 <div>{{ v.contact_person || '-' }}</div>
                 <div class="text-2xs text-neutral-400">{{ [v.email, v.phone].filter(Boolean).join(' / ') }}</div>
               </td>
-              <td class="py-4 px-4 font-mono text-neutral-500">{{ v.tax_id || '-' }}</td>
-              <td class="py-4 px-4 font-mono text-right text-neutral-500">{{ v.payment_terms_days }} days</td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge :variant="v.is_active ? 'success' : 'neutral'" size="sm">
+              <td class="py-4 px-6 font-mono text-neutral-500">{{ v.tax_id || '-' }}</td>
+              <td class="py-4 px-6 font-mono text-right text-neutral-500">{{ v.payment_terms_days }} days</td>
+              <td class="py-4 px-6">
+                <BaseBadge :variant="v.is_active ? 'success' : 'neutral'" size="sm" dot>
                   {{ v.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
-              <td class="py-4 px-4 text-right">
+              <td class="py-4 px-6 text-right">
                 <div v-can="'procurement:vendor:manage'" class="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    class="p-2 rounded-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="Edit vendor"
                     @click="openVendorDrawer(v)"
                   >
-                    <i class="ri-edit-line text-sm" />
+                    <i class="ri-edit-line text-base" />
                   </button>
                   <button
                     v-if="v.is_active"
                     type="button"
-                    class="p-2 rounded-sm text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                    class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                     title="Deactivate vendor"
                     @click="confirmDeactivate(v)"
                   >
-                    <i class="ri-delete-bin-line text-sm" />
+                    <i class="ri-delete-bin-line text-base" />
                   </button>
                 </div>
               </td>
@@ -389,36 +382,39 @@
 
       <!-- Debit Notes Tab -->
       <div v-if="activeTab === 'debit'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Debit Note #</th>
-              <th class="py-2 px-4">Vendor</th>
-              <th class="py-2 px-4">Reason</th>
-              <th class="py-2 px-4">Issued</th>
-              <th class="py-2 px-4 text-right">Amount</th>
-              <th class="py-2 px-4 text-center">Status</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Debit Note #</th>
+              <th class="py-4 px-6 font-medium">Vendor</th>
+              <th class="py-4 px-6 font-medium">Reason</th>
+              <th class="py-4 px-6 font-medium">Issued</th>
+              <th class="py-4 px-6 font-medium text-right">Amount</th>
+              <th class="py-4 px-6 font-medium">Status</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
-            <tr v-if="isLoadingDebitNotes" class="animate-pulse">
-              <td colspan="6" class="py-4 px-4"><div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" /></td>
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+            <tr v-if="isLoadingDebitNotes">
+              <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
             <tr v-else-if="filteredDebitNotes.length === 0">
-              <td colspan="6" class="py-8 text-center text-neutral-400">No debit notes issued yet. Use "Debit Note" on a vendor bill.</td>
+              <td colspan="6" class="py-8 text-center text-neutral-400">
+                <i class="ri-shopping-bag-3-line text-3xl mb-2 block" />
+                <span>No debit notes issued yet. Use "Debit Note" on a vendor bill.</span>
+              </td>
             </tr>
             <tr
               v-for="dn in filteredDebitNotes"
               :key="dn.id"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="py-4 px-4 font-mono font-medium text-primary">{{ dn.debit_note_number }}</td>
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ dn.vendor_name }}</td>
-              <td class="py-4 px-4 text-neutral-500">{{ dn.reason || '-' }}</td>
-              <td class="py-4 px-4 text-neutral-500">{{ formatDate(dn.created_at) }}</td>
-              <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">{{ money(dn.total_amount, dn.currency_code) }}</td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge :variant="dn.status === 'applied_to_bill' ? 'success' : 'warning'" size="sm">
+              <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">{{ dn.debit_note_number }}</td>
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ dn.vendor_name }}</td>
+              <td class="py-4 px-6 text-neutral-500">{{ dn.reason || '-' }}</td>
+              <td class="py-4 px-6 text-neutral-500">{{ formatDate(dn.created_at) }}</td>
+              <td class="py-4 px-6 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">{{ money(dn.total_amount, dn.currency_code) }}</td>
+              <td class="py-4 px-6">
+                <BaseBadge :variant="dn.status === 'applied_to_bill' ? 'success' : 'warning'" size="sm" dot>
                   {{ dn.status.replace(/_/g, ' ') }}
                 </BaseBadge>
               </td>

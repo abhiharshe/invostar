@@ -10,63 +10,63 @@
           Immutable event log of administrative actions, permission overrides, security logins, and policy adjustments
         </p>
       </div>
-
-      <div class="w-full sm:w-64">
-        <BaseInput
-          v-model="searchQuery"
-          placeholder="Filter audit events..."
-          prefix-icon="ri-search-line"
-        />
-      </div>
     </div>
 
     <!-- Audit Logs Table -->
     <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
+      <div class="p-4 border-b border-neutral-200 dark:border-neutral-800">
+        <div class="w-full sm:w-80">
+          <BaseInput v-model="searchQuery" placeholder="Filter audit events..." prefix-icon="ri-search-line" />
+        </div>
+      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-4 py-3">Timestamp</th>
-              <th class="px-4 py-3">Actor / Staff</th>
-              <th class="px-4 py-3">Action Event</th>
-              <th class="px-4 py-3">Entity Domain</th>
-              <th class="px-4 py-3">Target ID</th>
-              <th class="px-4 py-3 text-right">Client IP</th>
+              <th class="py-4 px-6 font-medium">Timestamp</th>
+              <th class="py-4 px-6 font-medium">Actor / Staff</th>
+              <th class="py-4 px-6 font-medium">Action Event</th>
+              <th class="py-4 px-6 font-medium">Entity Domain</th>
+              <th class="py-4 px-6 font-medium">Target ID</th>
+              <th class="py-4 px-6 font-medium text-right">Client IP</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-            <tr v-if="isLoading" class="text-center py-6">
-              <td colspan="6" class="py-8 text-neutral-400">Loading audit trail records...</td>
+            <tr v-if="isLoading">
+              <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
-            <tr v-else-if="filteredLogs.length === 0" class="text-center py-6">
-              <td colspan="6" class="py-8 text-neutral-400">No audit events found.</td>
+            <tr v-else-if="filteredLogs.length === 0">
+              <td colspan="6" class="py-8 text-center text-neutral-400">
+                <i class="ri-history-line text-3xl mb-2 block" />
+                <span>No audit events found.</span>
+              </td>
             </tr>
             <tr
               v-for="log in filteredLogs"
               :key="log.id"
               class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-4 py-3 text-neutral-500 font-mono text-[11px] whitespace-nowrap">
+              <td class="py-4 px-6 text-neutral-500 font-mono text-xs whitespace-nowrap">
                 {{ new Date(log.created_at).toLocaleString() }}
               </td>
-              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 <div class="flex items-center gap-2">
                   <i class="ri-user-follow-line text-primary" />
                   <span>{{ log.user_name }}</span>
                 </div>
               </td>
-              <td class="px-4 py-3">
+              <td class="py-4 px-6">
                 <span class="inline-flex items-center gap-1 font-mono text-[11px] bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded text-neutral-800 dark:text-neutral-200">
                   {{ log.action }}
                 </span>
               </td>
-              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400">
                 {{ log.entity_type }}
               </td>
-              <td class="px-4 py-3 text-neutral-400 font-mono text-[11px] truncate max-w-[150px]">
+              <td class="py-4 px-6 text-neutral-400 font-mono text-xs truncate max-w-[150px]">
                 {{ log.entity_id || '—' }}
               </td>
-              <td class="px-4 py-3 text-right font-mono text-neutral-400 text-[11px]">
+              <td class="py-4 px-6 text-right font-mono text-neutral-400 text-xs">
                 {{ log.ip_address || '127.0.0.1' }}
               </td>
             </tr>
