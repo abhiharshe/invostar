@@ -228,10 +228,16 @@ const navSections: NavSection[] = [
         ],
       },
       {
-        label: 'B2B Sales & Orders',
+        label: 'Quotations',
+        to: '/quotations',
+        icon: 'ri-draft-line',
+        permissionsAny: ['invoicing:quote:view', 'invoicing:quote:create'],
+      },
+      {
+        label: 'Invoices',
         to: '/sales',
         icon: 'ri-file-list-3-line',
-        permissionsAny: ['invoicing:invoice:view', 'invoicing:invoice:create', 'invoicing:quote:view', 'invoicing:quote:create', 'invoicing:invoice:approve'],
+        permissionsAny: ['invoicing:invoice:view', 'invoicing:invoice:create', 'invoicing:invoice:approve'],
       },
       {
         label: 'Procurement & GRN',

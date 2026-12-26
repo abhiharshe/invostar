@@ -54,7 +54,7 @@ test.describe('Accounting ledger: quotation to cash', () => {
     expect(before.balanced).toBe(true)
 
     // 1. Quotation with one catalog product
-    await page.goto('/sales')
+    await page.goto('/quotations')
     await page.waitForSelector('button:has-text("New Quotation")', { timeout: 10000 })
     await page.click('button:has-text("New Quotation")')
     await page.waitForSelector('h3:has-text("Create Sales Quotation")', { timeout: 10000 })

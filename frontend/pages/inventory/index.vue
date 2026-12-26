@@ -159,6 +159,9 @@
                     <BaseBadge v-if="product.product_type === 'service'" variant="primary" size="sm">
                       Service
                     </BaseBadge>
+                    <BaseBadge v-if="activeVariantCount(product) > 1" variant="neutral" size="sm">
+                      {{ activeVariantCount(product) }} variants
+                    </BaseBadge>
                   </div>
                   <span class="text-neutral-400 font-mono text-xs mt-0 block">
                     {{ product.variants?.[0]?.sku || 'SKU-PENDING' }}
@@ -429,6 +432,12 @@
               <span>Services do not hold physical stock levels or require warehouse storage tracking.</span>
             </div>
 
+            <BaseCheckbox
+              v-model="createForm.has_variants"
+              label="This product has variants"
+              hint="Add sizes, colours and so on after saving"
+            />
+
             <BaseInput
               v-model="createForm.description"
               label="Description"
@@ -531,7 +540,17 @@
               required
             />
 
-            <div class="grid grid-cols-2 gap-4">
+            <div
+              v-if="editForm.multi_variant"
+              class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center justify-between gap-4 text-xs text-neutral-600 dark:text-neutral-400"
+            >
+              <span>SKUs, prices and barcodes are set per variant.</span>
+              <BaseButton variant="outline" size="sm" icon="ri-shape-line" @click="manageVariants(editForm.id)">
+                Manage Variants
+              </BaseButton>
+            </div>
+
+            <div v-if="!editForm.multi_variant" class="grid grid-cols-2 gap-4">
               <BaseInput
                 v-model="editForm.sku"
                 label="SKU Identifier"
@@ -563,6 +582,7 @@
                 :options="uomSelectOptions"
               />
               <BaseInput
+                v-if="!editForm.multi_variant"
                 v-model="editForm.barcodesText"
                 label="Barcodes (comma separated)"
                 prefix-icon="ri-barcode-line"
@@ -570,7 +590,7 @@
               />
             </div>
 
-            <div class="grid grid-cols-3 gap-4">
+            <div v-if="!editForm.multi_variant" class="grid grid-cols-3 gap-4">
               <BaseInput
                 v-model="editForm.retail_price"
                 type="number"
@@ -674,9 +694,20 @@
 
               <!-- Pricing & Variants -->
               <div class="space-y-2">
-                <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                  SKU &amp; Pricing Matrix
-                </h4>
+                <div class="flex items-center justify-between">
+                  <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                    SKU &amp; Pricing Matrix
+                  </h4>
+                  <BaseButton
+                    v-if="can('catalog:product:create') || can('catalog:product:edit')"
+                    variant="outline"
+                    size="sm"
+                    icon="ri-shape-line"
+                    @click="manageVariants(detailProduct.id)"
+                  >
+                    Manage Variants
+                  </BaseButton>
+                </div>
                 <div
                   v-for="v in detailProduct.variants"
                   :key="v.id"
@@ -686,6 +717,7 @@
                     <div>
                       <span class="font-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100">{{ v.sku }}</span>
                       <span class="text-xs text-neutral-500 ml-2">{{ v.variant_name }}</span>
+                      <BaseBadge v-if="v.inactive" variant="neutral" size="sm">Inactive</BaseBadge>
                     </div>
                     <BaseButton
                       variant="ghost"
@@ -960,6 +992,12 @@
       </div>
     </div>
 
+    <VariantsDrawer
+      v-model="isVariantsOpen"
+      :product-id="variantsProductId"
+      @changed="fetchProducts"
+    />
+
     <!-- Barcode Print Preview Modal -->
     <BaseModal
       v-model="isBarcodeModalOpen"
@@ -1026,8 +1064,10 @@ import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import BaseToggle from '~/components/common/BaseToggle.vue'
+import BaseCheckbox from '~/components/common/BaseCheckbox.vue'
 import BaseModal from '~/components/common/BaseModal.vue'
 import BulkImportModal from '~/components/inventory/BulkImportModal.vue'
+import VariantsDrawer from '~/components/inventory/VariantsDrawer.vue'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
 
 const money = useBrandingStore().formatMoney
@@ -1059,6 +1099,8 @@ const isDetailDrawerOpen = ref(false)
 const isUomDrawerOpen = ref(false)
 const isBarcodeModalOpen = ref(false)
 const isImportModalOpen = ref(false)
+const isVariantsOpen = ref(false)
+const variantsProductId = ref('')
 
 const products = ref<any[]>([])
 const categories = ref<any[]>([])
@@ -1085,6 +1127,7 @@ const createForm = reactive({
   initial_stock: '0',
   warehouse_id: '' as string | number,
   description: '',
+  has_variants: false,
 })
 
 const editForm = reactive({
@@ -1103,6 +1146,7 @@ const editForm = reactive({
   cost_price: '0.00',
   description: '',
   is_active: true,
+  multi_variant: false,
 })
 
 const uomForm = reactive({
@@ -1227,8 +1271,26 @@ function formatMoney(val: any): string {
   return num.toFixed(2)
 }
 
+function manageVariants(productId: string) {
+  isDetailDrawerOpen.value = false
+  isEditDrawerOpen.value = false
+  variantsProductId.value = productId
+  isVariantsOpen.value = true
+}
+
+function activeVariantCount(product: any): number {
+  return (product?.variants ?? []).filter((v: any) => !v.inactive).length
+}
+
 function buildExtraActions(product: any): DropdownItem[] {
   const actions: DropdownItem[] = []
+  if (can('catalog:product:create') || can('catalog:product:edit')) {
+    actions.push({
+      label: 'Manage Variants',
+      icon: 'ri-shape-line',
+      action: () => manageVariants(product.id),
+    })
+  }
   if (can('catalog:product:edit')) {
     actions.push({
       label: 'Manage UOM Conversions',
@@ -1330,6 +1392,7 @@ function openCreateDrawer() {
   createForm.initial_stock = '0'
   createForm.warehouse_id = defaultBranchWarehouseId()
   createForm.description = ''
+  createForm.has_variants = false
   isCreateDrawerOpen.value = true
 }
 
@@ -1365,6 +1428,7 @@ async function handleCreateProduct() {
     }
     isCreateDrawerOpen.value = false
     showBanner('success', `Product "${payload.name}" added to catalog.`)
+    if (createForm.has_variants && res.data?.id) manageVariants(res.data.id)
     await fetchProducts()
   } catch (err: any) {
     drawerError.value = err?.message || 'Failed to create product'
@@ -1410,6 +1474,7 @@ function editProduct(product: any) {
   editForm.cost_price = String(v.cost_price ?? '0.00')
   editForm.description = product.description || ''
   editForm.is_active = product.is_active !== false
+  editForm.multi_variant = (product.variants?.length ?? 0) > 1
   isEditDrawerOpen.value = true
 }
 
@@ -1441,7 +1506,9 @@ async function handleUpdateProduct() {
       clear_category: !editForm.category_id,
       clear_brand: !editForm.brand_id,
     }
-    if (editForm.variant_id) payload.variant_id = editForm.variant_id
+    if (editForm.multi_variant) {
+      for (const field of ['sku', 'variant_name', 'retail_price', 'wholesale_price', 'cost_price', 'barcodes']) delete payload[field]
+    } else if (editForm.variant_id) payload.variant_id = editForm.variant_id
     if (editForm.category_id) payload.category_id = String(editForm.category_id)
     if (editForm.brand_id) payload.brand_id = String(editForm.brand_id)
 
