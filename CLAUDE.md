@@ -22,7 +22,7 @@ Load the matching skill **before** writing code in that area:
 - `karpathy-guidelines`: general behavior (state assumptions, simplicity, surgical diffs, verifiable goals). Applies to all work. Where it conflicts with an Invostar invariant, the invariant wins: e.g. "no error handling for impossible scenarios" never excuses an unchecked error in a money, stock, journal or tenant-isolation path.
 
 ## Working agreements
-- Do not commit, merge, or push unless asked. Do not work on `main`.
+- Do not commit, merge, or push unless asked. Do not work directly on `invostar-v2` (the default branch; there is no `main`).
 - Do not expand scope (e.g. fix unrelated gaps) without saying so; list what you noticed instead.
 - Skills describe the code as verified at write time. If a skill and the code disagree, trust the code, tell the user, and propose the skill fix.
 - Report test results faithfully, including skipped Postgres integration tests.

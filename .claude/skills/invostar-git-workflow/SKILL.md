@@ -32,10 +32,10 @@ All branches must adhere strictly to the prefix standards:
 When developing any feature or module:
 
 ### Step 1: Branch Creation
-Check out a clean branch from the latest `main`:
+Check out a clean branch from the latest `invostar-v2` (the default branch; there is no `main`):
 ```bash
-git checkout main
-git pull origin main
+git checkout invostar-v2
+git pull origin invostar-v2
 git checkout -b feat/<module-name>
 ```
 
@@ -75,15 +75,15 @@ Never close or merge a branch without updating:
 ### Step 5: Clean Merge Protocol
 Once manual UAT and automated tests succeed, the **user** decides to merge:
 ```bash
-git checkout main
+git checkout invostar-v2
 git merge --no-ff feat/<module-name>
-git push origin main
+git push origin invostar-v2
 ```
 
 ## 3. Agent safety rules (override anything above)
 
 - **Never commit, merge, push, rebase or delete branches unless the user asks for that action in this conversation.** Approval for one commit is not approval for the next.
-- Never push to or commit directly on `main`; branch first.
+- Never push to or commit directly on `invostar-v2`; branch first.
 - Stage specific files by name; never `git add -A` (avoid `.env`, `frontend/test-results/`, `backend/bin/`, `node_modules`).
 - Commit messages follow Conventional Commits above; include scope (`feat(billing): …`).
 - Do not use `--no-verify`, force-push, or `reset --hard` without explicit instruction.
