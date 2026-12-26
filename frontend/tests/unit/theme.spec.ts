@@ -12,6 +12,13 @@ describe('colour schemes', () => {
     expect(contrastWithWhite(hex!)).toBeGreaterThanOrEqual(MIN_CONTRAST)
   })
 
+  it('offers exactly the presets the backend accepts', () => {
+    const go = readFileSync(path.resolve(import.meta.dirname, '../../../backend/internal/settings/branding.go'), 'utf8')
+    const block = go.match(/colorSchemes = map\[string\]bool\{([^}]*)\}/)![1]
+    const accepted = [...block.matchAll(/"([a-z]+)": true/g)].map((m) => m[1])
+    expect(accepted.sort()).toEqual([...COLOR_SCHEMES.map((s) => s.id), 'custom'].sort())
+  })
+
   it('renders presets, custom colours and junk cookie values', () => {
     expect(themeAttrs('teal')).toEqual({ 'data-theme': 'teal' })
     expect(themeAttrs(themeValue('custom', '#1d4ed8'))).toEqual({ 'data-theme': 'custom', style: '--color-primary: #1d4ed8' })

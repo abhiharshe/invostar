@@ -49,6 +49,12 @@ select {
 [data-theme='teal']   { --color-primary: #0f766e; }
 [data-theme='indigo'] { --color-primary: #5b5fc7; }
 [data-theme='slate']  { --color-primary: #5e6e85; }
+[data-theme='navy'] { --color-primary: #1e3a8a; }
+[data-theme='violet'] { --color-primary: #7c3aed; }
+[data-theme='berry'] { --color-primary: #a3286f; }
+[data-theme='cyan'] { --color-primary: #0e7490; }
+[data-theme='bronze'] { --color-primary: #8a5a2b; }
+[data-theme='graphite'] { --color-primary: #4b5563; }
 
 :root[data-theme]:not([data-theme='plum']) {
   --color-primary-hover: color-mix(in srgb, var(--color-primary), black 18%);

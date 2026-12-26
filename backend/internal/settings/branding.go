@@ -32,9 +32,10 @@ var (
 	dateFormats = map[string]bool{"DD/MM/YYYY": true, "MM/DD/YYYY": true, "YYYY-MM-DD": true, "DD MMM YYYY": true}
 	timeFormats = map[string]bool{"12h": true, "24h": true}
 	// Preset colours are in frontend/assets/css/main.css.
-	colorSchemes = map[string]bool{"plum": true, "blue": true, "teal": true, "indigo": true, "slate": true, "custom": true}
-	colorModes   = map[string]bool{"light": true, "dark": true, "system": true}
-	hexColor     = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	colorSchemes = map[string]bool{"plum": true, "blue": true, "teal": true, "indigo": true, "slate": true,
+		"navy": true, "violet": true, "berry": true, "cyan": true, "bronze": true, "graphite": true, "custom": true}
+	colorModes = map[string]bool{"light": true, "dark": true, "system": true}
+	hexColor   = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
 type brandingFields struct {

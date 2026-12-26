@@ -7,6 +7,12 @@ export const COLOR_SCHEMES = [
   { id: 'teal', label: 'Teal' },
   { id: 'indigo', label: 'Indigo' },
   { id: 'slate', label: 'Slate' },
+  { id: 'navy', label: 'Navy' },
+  { id: 'violet', label: 'Violet' },
+  { id: 'berry', label: 'Berry' },
+  { id: 'cyan', label: 'Cyan' },
+  { id: 'bronze', label: 'Bronze' },
+  { id: 'graphite', label: 'Graphite' },
 ] as const
 
 export const DEFAULT_SCHEME = 'plum'
