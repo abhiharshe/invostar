@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,6 +25,7 @@ import (
 type Handler struct {
 	db             *pgxpool.Pool
 	authMiddleware func(http.Handler) http.Handler
+	backupLock     sync.Mutex // one database dump at a time
 }
 
 func NewHandler(db *pgxpool.Pool, authMiddleware func(http.Handler) http.Handler) *Handler {
@@ -104,6 +106,10 @@ func (h *Handler) Routes() chi.Router {
 	// System Preferences & 4-tier Settings
 	r.With(need(rbac.SettingsGeneralManage)).Get("/system", h.GetSystemSettings)
 	r.With(need(rbac.SettingsGeneralManage)).Put("/system", h.UpdateSystemSettings)
+
+	// Database backup (every row of the database, so superadmin only; see backup.go)
+	r.With(h.requireSuperadmin).Get("/database/backup", h.GetBackupStatus)
+	r.With(h.requireSuperadmin).Post("/database/backup", h.DownloadBackup)
 
 	// Security Audit Logs
 	r.With(need(rbac.AuditLogView)).Get("/audit-logs", h.ListAuditLogs)

@@ -29,6 +29,9 @@ type Routes struct {
 	// Public lists routes that are deliberately reachable without any identity (for example an
 	// inbound provider webhook). Their handlers must not depend on the request identity.
 	Public []string
+	// Superadmin lists routes that no permission unlocks. They are expected to refuse everyone
+	// who is not a superadmin.
+	Superadmin []string
 }
 
 // Check fails the test unless, for the given router (built without auth middleware, so identities
@@ -49,6 +52,11 @@ func (r Routes) Check(t *testing.T, router http.Handler) {
 		public[k] = true
 	}
 
+	super := map[string]bool{}
+	for _, k := range r.Superadmin {
+		super[k] = true
+	}
+
 	seen := map[string]bool{}
 	var walked []string
 	err := chi.Walk(router.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -65,7 +73,7 @@ func (r Routes) Check(t *testing.T, router http.Handler) {
 	for _, key := range walked {
 		_, gated := r.Gated[key]
 		classes := 0
-		for _, in := range []bool{gated, open[key], public[key]} {
+		for _, in := range []bool{gated, open[key], public[key], super[key]} {
 			if in {
 				classes++
 			}
@@ -87,6 +95,11 @@ func (r Routes) Check(t *testing.T, router http.Handler) {
 			t.Errorf("open route %q does not exist (stale or mistyped)", key)
 		}
 	}
+	for key := range super {
+		if !seen[key] {
+			t.Errorf("superadmin route %q does not exist (stale or mistyped)", key)
+		}
+	}
 	for key := range public {
 		if !seen[key] {
 			t.Errorf("public route %q does not exist (stale or mistyped)", key)
@@ -100,6 +113,9 @@ func (r Routes) Check(t *testing.T, router http.Handler) {
 			for _, p := range perms {
 				callNot(t, router, key, identity(p), "with "+p, http.StatusUnauthorized, http.StatusForbidden)
 			}
+		} else if super[key] {
+			call(t, router, key, identity(), http.StatusForbidden, "without any permission")
+			call(t, router, key, identity("*:*:*"), http.StatusForbidden, "with every permission but not superadmin")
 		} else if public[key] {
 			callNot(t, router, key, nil, "without an identity", http.StatusUnauthorized)
 		} else {
