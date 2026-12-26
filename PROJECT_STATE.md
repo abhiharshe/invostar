@@ -1,5 +1,8 @@
 # Project State & Implementation Specification
 
+## Fiscal year creation fixed (2026-12-26)
+- `POST` and `GET /settings/fiscal-years` used a nonexistent `is_closed` column and omitted the required `code`, so both always failed; the page hid the error. Now uses `status`, refuses overlapping or non-12-month years, and shows errors.
+
 ## Organization colour scheme and default mode (2026-12-26)
 - System Preferences → Appearance: five preset schemes or a custom primary colour, and a default light/dark/system mode (`color_scheme`, `primary_color`, `default_color_mode` on `/settings/branding`; no migration).
 - Hardcoded plum hex in the frontend now uses `primary*` tokens; the undefined `bg-primary-tint` is now `bg-primary-surface`; `text-primary` uses a lighter shade in dark mode.
