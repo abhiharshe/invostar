@@ -1045,6 +1045,11 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.IsSuperadmin && !id.IsSuperadmin {
+		response.Error(w, http.StatusForbidden, "FORBIDDEN", "Only a superadmin can create a superadmin")
+		return
+	}
+
 	pwdHash, err := password.Hash(req.Password, nil)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "HASH_ERROR", "Failed to hash password")
