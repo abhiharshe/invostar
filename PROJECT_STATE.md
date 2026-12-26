@@ -1,5 +1,11 @@
 # Project State & Implementation Specification
 
+## Year-end close guards (2026-12-26)
+- A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
+- The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).
+- The accounting page no longer shows a refused reversal as done.
+- OPEN: P&L still includes closing entries, so a closed year nets to zero; balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
+
 ## POS calculator (2026-12-26)
 - Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
 
@@ -381,14 +387,14 @@ Verified by running the code (Go tests with `-race` against a scratch Postgres, 
    - Currently, `rbac.RequirePermission(...)` is only attached to `catalog`, `promotions`, and `inventory`. All other 10 modules (`billing`, `procurement`, `accounting`, `tax`, `reports`, `settings`, `pos`, `crm`, `whatsapp`, `support`) rely solely on `AuthMiddleware` + frontend `v-can` hiding. Any authenticated user (e.g., a Cashier) can invoke admin/accounting APIs directly.
 2. **Double-Entry Accounting Gaps on Adjustments, Returns & Reversals:**
    - *Update 2026-11-28:* POS checkout, B2B invoices and customer payments now post atomically (`PostSaleTx`/`PostSettlementTx`), but credit notes, GRNs, vendor bills/payments and POS COGS/inventory lines are still not posted, and `CloseFiscalYear` only flips a status flag (no closing entry to `3020`).
+   - *Update 2026-12-26:* superseded. Credit notes, GRNs, vendor payments, debit notes and POS COGS now post journals, and `CloseFiscalYear` posts the closing entry to `3020`.
    - POS checkout and B2B invoices post journal entries, but `inventory.CreateAdjustment` (write-offs/shrinkage), POS returns (`pos_returns`), and invoice cancellations do not yet post balanced reversing/adjustment entries to `journal_entries`.
 3. **Missing `GET /pos/orders` & POS Return Flow:**
    - *Update 2026-11-28:* `POST /pos/orders`, `GET /pos/orders/{id}`, shifts and sync now persist to Postgres; the list endpoint and returns/refunds are still missing.
    - `frontend/pages/index.vue` calls `GET /pos/orders` for recent transactions, and `reports/handler.go` aggregates `pos_returns`, yet `backend/internal/pos/handler.go` neither lists POS orders nor exposes a return/refund endpoint.
 4. **Silent `catch` / Mock Fallbacks Masking Real API Failures:**
    - Several frontend pages (`sales/index.vue`, `procurement/index.vue`, `whatsapp/index.vue`, `support/index.vue`) retain fallback mock data or silent `console.error` catches when API calls fail, which can hide real backend/validation errors from users in production instead of surfacing toast alerts.
-5. **No Automated Period-Lock Enforcement in Operational Handlers:**
-   - `settings/fiscal-years.vue` and `accounting` manage fiscal period locks (`soft_close` / `hard_close`), but `pos/handler.go`, `billing/handler.go`, `procurement/handler.go`, and `inventory/handler.go` do not verify whether the transaction date falls inside a locked fiscal period before posting.
+5. **Period locks:** enforced inside the shared posting path (`CheckPeriodOpenTx`), so every journal is checked. Documents that post no journal are not.
 6. **Password Reset & Notification Delivery Gap:**
    - `auth/handler.go` (`ForgotPassword`) generates reset tokens in `password_resets` without an SMTP/email sender, and `reports` async export generates synchronous CSV streams without background job queuing for large multi-year datasets.
 7. **Multi-Branch Stock & Register Scoping on B2B/POS:**

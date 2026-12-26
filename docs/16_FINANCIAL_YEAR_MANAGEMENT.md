@@ -50,6 +50,8 @@ stateDiagram-v2
 
 At the end of a financial year, organizations must "close their books" to start the new year with fresh revenue and expense figures:
 
+**Enforced today:** the year's end date must have passed (in UTC and in the organization's time zone), every earlier year must already be closed, and the closing entry cannot be reversed or created by hand. The pre-flight checks in the diagram below are not implemented.
+
 ```mermaid
 graph TD
     subgraph PreClosing ["1. Pre-Flight Validation Checks"]

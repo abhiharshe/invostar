@@ -11,11 +11,18 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// refTypeYearEndClose marks the entry CloseFiscalYearTx posts; users cannot post or reverse it.
+const refTypeYearEndClose = "year_end_close"
+
 var (
 	// ErrFiscalYearNotFound: no such fiscal year for the organization.
 	ErrFiscalYearNotFound = errors.New("fiscal year not found")
 	// ErrFiscalYearAlreadyClosed: the year is already closed (close is not repeatable).
 	ErrFiscalYearAlreadyClosed = errors.New("fiscal year already closed")
+	// ErrFiscalYearNotEnded: the year's end date has not passed yet.
+	ErrFiscalYearNotEnded = errors.New("fiscal year has not ended")
+	// ErrEarlierFiscalYearOpen: years must be closed oldest first.
+	ErrEarlierFiscalYearOpen = errors.New("an earlier fiscal year is still open")
 )
 
 // BuildClosingLines zeroes nominal accounts and moves the net result to retained earnings.
@@ -52,6 +59,8 @@ func BuildClosingLines(accountIDs []uuid.UUID, nets []decimal.Decimal, retainedI
 // account for entries dated within the year and posts the net to retained earnings (3020), then sets
 // the year closed with closing_journal_entry_id and hard-closes all its periods. With nothing to close
 // the year is still closed, without an entry. A second close returns ErrFiscalYearAlreadyClosed.
+// A year that has not ended returns ErrFiscalYearNotEnded, and one with an earlier year still open
+// returns ErrEarlierFiscalYearOpen; both leave everything unchanged.
 // Locks of other closed years still apply to the closing entry.
 func (s *Service) CloseFiscalYearTx(ctx context.Context, tx pgx.Tx, orgID, fyID, userID uuid.UUID) (*FiscalYear, error) {
 	var fy FiscalYear
@@ -68,6 +77,9 @@ func (s *Service) CloseFiscalYearTx(ctx context.Context, tx pgx.Tx, orgID, fyID,
 	}
 	if fy.Status == "closed" {
 		return nil, ErrFiscalYearAlreadyClosed
+	}
+	if err := checkYearClosableTx(ctx, tx, orgID, fy); err != nil {
+		return nil, err
 	}
 
 	rows, err := tx.Query(ctx, `
@@ -108,7 +120,7 @@ func (s *Service) CloseFiscalYearTx(ctx context.Context, tx pgx.Tx, orgID, fyID,
 			return nil, err
 		}
 		lines := BuildClosingLines(ids, nets, retainedID)
-		entry, err := s.PostJournalEntryAtTx(ctx, tx, orgID, "year_end_close", fy.ID,
+		entry, err := s.PostJournalEntryAtTx(ctx, tx, orgID, refTypeYearEndClose, fy.ID,
 			fmt.Sprintf("Year-end closing entry for %s", fy.Name), nil, lines, fy.EndDate,
 			PostOptions{bypassYearID: fy.ID})
 		if err != nil {
@@ -134,4 +146,38 @@ func (s *Service) CloseFiscalYearTx(ctx context.Context, tx pgx.Tx, orgID, fyID,
 
 	fy.Status, fy.ClosedAt, fy.ClosingJournalEntryID = "closed", &now, closingID
 	return &fy, nil
+}
+
+// checkYearClosableTx refuses a close that would lock dates still in use or skip an older year.
+// The end date must be past both in UTC, which is the date postings carry, and in the
+// organization's time zone. An unset zone means UTC; an unrecognised one is treated as UTC-12,
+// the last to finish a day, so a bad setting can delay a close but never bring it forward.
+func checkYearClosableTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, fy FiscalYear) error {
+	var ended bool
+	if err := tx.QueryRow(ctx, `
+		SELECT $2::date < LEAST(
+			(NOW() AT TIME ZONE 'UTC')::date,
+			(NOW() AT TIME ZONE COALESCE(
+				(SELECT z.name FROM pg_timezone_names z
+				 WHERE z.name = COALESCE(NULLIF(o.settings->>'timezone', ''), 'UTC')),
+				'Etc/GMT+12'))::date)
+		FROM organizations o WHERE o.id = $1`, orgID, fy.EndDate).Scan(&ended); err != nil {
+		return fmt.Errorf("checking fiscal year end date: %w", err)
+	}
+	if !ended {
+		return fmt.Errorf("%w: %q ends on %s", ErrFiscalYearNotEnded, fy.Name, fy.EndDate.Format("2006-01-02"))
+	}
+
+	var earlier string
+	err := tx.QueryRow(ctx, `
+		SELECT name FROM fiscal_years
+		WHERE organization_id = $1 AND end_date < $2 AND status <> 'closed'
+		ORDER BY start_date LIMIT 1`, orgID, fy.StartDate).Scan(&earlier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("checking earlier fiscal years: %w", err)
+	}
+	return fmt.Errorf("%w: close %q first", ErrEarlierFiscalYearOpen, earlier)
 }

@@ -346,24 +346,24 @@ func TestCloseFiscalYearTx_NothingToCloseAndBypassOwnLocks(t *testing.T) {
 	tx, ctx, orgID := testTx(t)
 	svc := NewService()
 
-	empty := insertYear(t, ctx, tx, orgID, "FY2024", "2024-01-01", "2024-12-31", "open")
+	empty := insertYear(t, ctx, tx, orgID, "FY2022", "2022-01-01", "2022-12-31", "open")
 	closed, err := svc.CloseFiscalYearTx(ctx, tx, orgID, empty, uuid.New())
 	if err != nil || closed.Status != "closed" || closed.ClosingJournalEntryID != nil {
 		t.Fatalf("empty year should close without an entry: %v %+v", err, closed)
 	}
 
 	// Own year: a hard_closed period containing year-end must not block the closing entry.
-	fy := insertYear(t, ctx, tx, orgID, "FY2025", "2025-01-01", "2025-12-31", "open")
-	insertPeriod(t, ctx, tx, orgID, fy, 12, "Dec 2025", "2025-12-01", "2025-12-31", "hard_closed")
-	postPair(t, svc, ctx, tx, orgID, "2025-06-01", AcctCash, AcctPOSRevenue, "20")
+	fy := insertYear(t, ctx, tx, orgID, "FY2023", "2023-01-01", "2023-12-31", "open")
+	insertPeriod(t, ctx, tx, orgID, fy, 12, "Dec 2023", "2023-12-01", "2023-12-31", "hard_closed")
+	postPair(t, svc, ctx, tx, orgID, "2023-06-01", AcctCash, AcctPOSRevenue, "20")
 	if c, err := svc.CloseFiscalYearTx(ctx, tx, orgID, fy, uuid.New()); err != nil || c.ClosingJournalEntryID == nil {
 		t.Fatalf("closing entry must bypass the year's own locks: %v", err)
 	}
 
 	// Another closed year overlapping the end date still blocks the closing entry.
-	fy2 := insertYear(t, ctx, tx, orgID, "FY2026", "2026-01-01", "2026-12-31", "open")
-	postPair(t, svc, ctx, tx, orgID, "2026-06-01", AcctCash, AcctPOSRevenue, "20")
-	insertYear(t, ctx, tx, orgID, "FYOVERLAP", "2026-12-01", "2027-02-28", "closed")
+	fy2 := insertYear(t, ctx, tx, orgID, "FY2024", "2024-01-01", "2024-12-31", "open")
+	postPair(t, svc, ctx, tx, orgID, "2024-06-01", AcctCash, AcctPOSRevenue, "20")
+	insertYear(t, ctx, tx, orgID, "FYOVERLAP", "2024-12-01", "2025-02-28", "closed")
 	if _, err := svc.CloseFiscalYearTx(ctx, tx, orgID, fy2, uuid.New()); !errors.Is(err, ErrPeriodClosed) {
 		t.Fatalf("closing entry must obey other closed years' locks, got %v", err)
 	}
@@ -568,7 +568,7 @@ func TestCloseFiscalYearHandler_HTTP(t *testing.T) {
 	// Concurrent closes: exactly one wins.
 	var fy3 uuid.UUID
 	if err := pool.QueryRow(ctx, `INSERT INTO fiscal_years (organization_id, name, code, start_date, end_date, status)
-		VALUES ($1,'FY2027','FY2027','2027-01-01','2027-12-31','open') RETURNING id`, orgID).Scan(&fy3); err != nil {
+		VALUES ($1,'FY2023','FY2023','2023-01-01','2023-12-31','open') RETURNING id`, orgID).Scan(&fy3); err != nil {
 		t.Fatal(err)
 	}
 	codes := make(chan int, 4)

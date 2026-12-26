@@ -1325,55 +1325,19 @@ async function submitReversal() {
   isSubmittingReversal.value = true
 
   const orig = selectedEntry.value
-  try {
-    const res = await api.post<JournalEntry>(`/accounting/journal-entries/${orig.id}/reverse`, {
-      reason: reversalReason.value,
-    })
-    if (res?.success && res.data) {
-      journalEntries.value.unshift(res.data)
-      await fetchAccounts()
-      await fetchTrialBalance()
-    } else {
-      const revEntry: JournalEntry = {
-        id: `j-rev-${Date.now()}`,
-        entry_number: `REV-${orig.entry_number}`,
-        entry_date: new Date().toISOString(),
-        reference_type: 'reversal',
-        narration: `Reversal of ${orig.entry_number}: ${reversalReason.value}`,
-        total_debit: orig.total_credit,
-        total_credit: orig.total_debit,
-        lines: orig.lines.map((l) => ({
-          account_number: l.account_number,
-          account_name: l.account_name,
-          debit: l.credit,
-          credit: l.debit,
-        })),
-      }
-      journalEntries.value.unshift(revEntry)
-    }
+  // A refused reversal (closed period, year-end closing entry) must never look like it happened.
+  const res = await api.post<JournalEntry>(`/accounting/journal-entries/${orig.id}/reverse`, {
+    reason: reversalReason.value,
+  })
+  if (res.success && res.data) {
+    journalEntries.value.unshift(res.data)
     showReversalModal.value = false
-  } catch (err) {
-    console.warn('Reversal API call failed, creating local reversing record:', err)
-    const revEntry: JournalEntry = {
-      id: `j-rev-${Date.now()}`,
-      entry_number: `REV-${orig.entry_number}`,
-      entry_date: new Date().toISOString(),
-      reference_type: 'reversal',
-      narration: `Reversal of ${orig.entry_number}: ${reversalReason.value}`,
-      total_debit: orig.total_credit,
-      total_credit: orig.total_debit,
-      lines: orig.lines.map((l) => ({
-        account_number: l.account_number,
-        account_name: l.account_name,
-        debit: l.credit,
-        credit: l.debit,
-      })),
-    }
-    journalEntries.value.unshift(revEntry)
-    showReversalModal.value = false
-  } finally {
-    isSubmittingReversal.value = false
+    await fetchAccounts()
+    await fetchTrialBalance()
+  } else {
+    useToast().warning(res.error?.message || 'The entry was not reversed')
   }
+  isSubmittingReversal.value = false
 }
 
 function openNewAccountDrawer() {
