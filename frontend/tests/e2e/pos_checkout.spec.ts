@@ -33,6 +33,10 @@ async function openPos(page: any) {
   }
 }
 
+// Tiles that go straight to the ticket: a product with several variants opens a picker instead (test 7).
+const singleVariantTiles = (page: any) =>
+  page.locator('div.grid button[type="button"]').filter({ hasNotText: /\d+ variants/ })
+
 test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)', () => {
   test.beforeEach(async ({ page }) => {
     await login(page)
@@ -66,7 +70,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
     await openPos(page)
 
     // Wait for catalog grid items to appear
-    const productTiles = page.locator('div.grid button[type="button"]')
+    const productTiles = singleVariantTiles(page)
     await expect(productTiles.first()).toBeVisible({ timeout: 10000 })
 
     // Click first product to add to cart
@@ -93,7 +97,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
     await openPos(page)
 
     // Add item to cart
-    const productTiles = page.locator('div.grid button[type="button"]')
+    const productTiles = singleVariantTiles(page)
     await expect(productTiles.first()).toBeVisible({ timeout: 10000 })
     await productTiles.first().click()
 
@@ -120,7 +124,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
     await openPos(page)
 
     // Add item to cart
-    const productTiles = page.locator('div.grid button[type="button"]')
+    const productTiles = singleVariantTiles(page)
     await expect(productTiles.first()).toBeVisible({ timeout: 10000 })
     await productTiles.first().click()
 
@@ -150,7 +154,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
     await openPos(page)
 
     // Add item to cart
-    const productTiles = page.locator('div.grid button[type="button"]')
+    const productTiles = singleVariantTiles(page)
     await expect(productTiles.first()).toBeVisible({ timeout: 10000 })
     await productTiles.first().click()
 
@@ -202,7 +206,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
       }),
     )
 
-    const productTiles = page.locator('div.grid button[type="button"]')
+    const productTiles = singleVariantTiles(page)
     await expect(productTiles.first()).toBeVisible({ timeout: 10000 })
     await productTiles.first().click()
     await page.locator('button:has-text("PAY [F9]")').click()

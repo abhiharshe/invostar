@@ -21,6 +21,8 @@ async function newQuotation(page: Page): Promise<string> {
   await picker.getByRole('button', { name: 'Search products...' }).click()
   await picker.locator('input[placeholder="Search..."]').waitFor()
   await picker.locator('button:has(span)').nth(1).click()
+  // Saving is refused until the product's price has loaded.
+  await expect(page.getByLabel(/^Unit Price/).first()).not.toHaveValue(/^0?$/)
   await page.click('button:has-text("Create Quotation")')
   await expect(page.locator('h3:has-text("Create Sales Quotation")')).not.toBeVisible({ timeout: 8000 })
   const row = page.locator('tbody tr', { hasText: 'QT-' }).first()
