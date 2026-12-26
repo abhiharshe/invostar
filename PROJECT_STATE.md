@@ -1,5 +1,8 @@
 # Project State & Implementation Specification
 
+## Separate Quotations and Invoices menus (2026-12-26)
+- `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+
 ## POS calculator (2026-12-26)
 - Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
 
