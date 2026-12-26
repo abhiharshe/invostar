@@ -16,11 +16,11 @@
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <label class="block">
-          <span :class="labelClass">Ocean / Freight Cost ($)</span>
+          <span :class="labelClass">{{ withCurrency('Ocean / Freight Cost', po?.currency_code) }}</span>
           <input v-model.number="freightCost" type="number" step="0.01" min="0" :class="inputClass">
         </label>
         <label class="block">
-          <span :class="labelClass">Customs & Duties ($)</span>
+          <span :class="labelClass">{{ withCurrency('Customs & Duties', po?.currency_code) }}</span>
           <input v-model.number="customsCost" type="number" step="0.01" min="0" :class="inputClass">
         </label>
       </div>
@@ -99,7 +99,7 @@
         </div>
         <div class="flex justify-between">
           <span class="text-neutral-500">Allocated Landed Freight/Duties:</span>
-          <span class="font-medium">${{ ((freightCost || 0) + (customsCost || 0)).toFixed(2) }}</span>
+          <span class="font-medium">{{ money(((freightCost || 0) + (customsCost || 0)), po?.currency_code) }}</span>
         </div>
       </div>
     </form>
@@ -125,10 +125,14 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import type { PODetail } from './PoDetailDrawer.vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 interface GrnLineState {
   variant_id: string

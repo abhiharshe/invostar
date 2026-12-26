@@ -53,6 +53,12 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/organization", h.GetOrganization)
 	r.With(need(rbac.SettingsGeneralManage)).Put("/organization", h.UpdateOrganization)
 
+	// Branding and locale, read by the app shell and every print view
+	r.Get("/branding", h.GetBranding)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/branding", h.UpdateBranding)
+	r.With(need(rbac.SettingsGeneralManage)).Put("/branding/logos/{kind}", h.PutLogo)
+	r.With(need(rbac.SettingsGeneralManage)).Delete("/branding/logos/{kind}", h.DeleteLogo)
+
 	// Branches
 	r.Get("/branches", h.ListBranches)
 	r.With(need(rbac.SettingsBranchManage)).Post("/branches", h.CreateBranch)
@@ -175,16 +181,12 @@ func (h *Handler) UpdateOrganization(w http.ResponseWriter, r *http.Request) {
 	if req.FiscalYearStartMonth < 1 || req.FiscalYearStartMonth > 12 {
 		req.FiscalYearStartMonth = 1
 	}
-	if req.Timezone == "" {
-		req.Timezone = "UTC"
-	}
-
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE organizations
 		SET name = COALESCE(NULLIF($1, ''), name),
 		    currency_code = COALESCE(NULLIF($2, ''), currency_code),
 		    fiscal_year_start_month = $3,
-		    settings = jsonb_set(jsonb_set(COALESCE(settings, '{}'::jsonb), '{tax_id}', to_jsonb($4::text)), '{timezone}', to_jsonb($5::text)),
+		    settings = COALESCE(settings, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object('tax_id', $4::text, 'timezone', NULLIF($5::text, ''))),
 		    updated_at = NOW()
 		WHERE id = $6
 	`, req.Name, req.CurrencyCode, req.FiscalYearStartMonth, req.TaxID, req.Timezone, id.OrganizationID)
@@ -196,6 +198,28 @@ func (h *Handler) UpdateOrganization(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusOK, map[string]string{"message": "Organization updated successfully"})
+}
+
+// rejectPrimary writes a response and returns true when the row is the organization's
+// main branch or warehouse, or when that cannot be determined. table is a literal from
+// this file, never user input. is_primary is set only at organization creation.
+func (h *Handler) rejectPrimary(w http.ResponseWriter, r *http.Request, table, rowID string, orgID uuid.UUID, message string) bool {
+	var isPrimary bool
+	err := h.db.QueryRow(r.Context(),
+		`SELECT is_primary FROM `+table+` WHERE id = $1 AND organization_id = $2`,
+		rowID, orgID).Scan(&isPrimary)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Record not found")
+	case err != nil:
+		slog.Error("Failed to check main record", slog.String("table", table), slog.String("error", err.Error()))
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Could not verify the record")
+	case isPrimary:
+		response.Error(w, http.StatusConflict, "PRIMARY_PROTECTED", message)
+	default:
+		return false
+	}
+	return true
 }
 
 // -----------------------------------------------------------------------------
@@ -210,7 +234,7 @@ func (h *Handler) ListBranches(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT id, name, code, COALESCE(phone, ''), COALESCE(email, ''), address, is_active, created_at
+		SELECT id, name, code, COALESCE(phone, ''), COALESCE(email, ''), address, is_active, is_primary, created_at
 		FROM branches
 		WHERE organization_id = $1
 		ORDER BY created_at ASC
@@ -229,13 +253,14 @@ func (h *Handler) ListBranches(w http.ResponseWriter, r *http.Request) {
 		Email     string          `json:"email"`
 		Address   json.RawMessage `json:"address"`
 		IsActive  bool            `json:"is_active"`
+		IsPrimary bool            `json:"is_primary"`
 		CreatedAt time.Time       `json:"created_at"`
 	}
 
 	branches := []Branch{}
 	for rows.Next() {
 		var b Branch
-		if err := rows.Scan(&b.ID, &b.Name, &b.Code, &b.Phone, &b.Email, &b.Address, &b.IsActive, &b.CreatedAt); err == nil {
+		if err := rows.Scan(&b.ID, &b.Name, &b.Code, &b.Phone, &b.Email, &b.Address, &b.IsActive, &b.IsPrimary, &b.CreatedAt); err == nil {
 			branches = append(branches, b)
 		}
 	}
@@ -308,6 +333,10 @@ func (h *Handler) UpdateBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !req.IsActive && h.rejectPrimary(w, r, "branches", branchID, id.OrganizationID, "The main branch cannot be deactivated") {
+		return
+	}
+
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE branches
 		SET name = COALESCE(NULLIF($1, ''), name),
@@ -335,6 +364,10 @@ func (h *Handler) DeleteBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	branchID := chi.URLParam(r, "id")
 
+	if h.rejectPrimary(w, r, "branches", branchID, id.OrganizationID, "The main branch cannot be deleted or deactivated") {
+		return
+	}
+
 	// Soft delete / deactivate
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE branches SET is_active = FALSE, updated_at = NOW()
@@ -361,7 +394,7 @@ func (h *Handler) ListWarehouses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT w.id, w.name, w.code, COALESCE(w.branch_id::text, ''), COALESCE(b.name, 'Unassigned'), w.is_active, w.created_at
+		SELECT w.id, w.name, w.code, COALESCE(w.branch_id::text, ''), COALESCE(b.name, 'Unassigned'), w.is_active, w.is_primary, w.created_at
 		FROM warehouses w
 		LEFT JOIN branches b ON b.id = w.branch_id
 		WHERE w.organization_id = $1
@@ -380,13 +413,14 @@ func (h *Handler) ListWarehouses(w http.ResponseWriter, r *http.Request) {
 		BranchID   string    `json:"branch_id"`
 		BranchName string    `json:"branch_name"`
 		IsActive   bool      `json:"is_active"`
+		IsPrimary  bool      `json:"is_primary"`
 		CreatedAt  time.Time `json:"created_at"`
 	}
 
 	list := []Warehouse{}
 	for rows.Next() {
 		var item Warehouse
-		if err := rows.Scan(&item.ID, &item.Name, &item.Code, &item.BranchID, &item.BranchName, &item.IsActive, &item.CreatedAt); err == nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Code, &item.BranchID, &item.BranchName, &item.IsActive, &item.IsPrimary, &item.CreatedAt); err == nil {
 			list = append(list, item)
 		}
 	}
@@ -446,6 +480,10 @@ func (h *Handler) UpdateWarehouse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !req.IsActive && h.rejectPrimary(w, r, "warehouses", whID, id.OrganizationID, "The main warehouse cannot be deactivated") {
+		return
+	}
+
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE warehouses
 		SET name = COALESCE(NULLIF($1, ''), name),
@@ -470,6 +508,10 @@ func (h *Handler) DeleteWarehouse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	whID := chi.URLParam(r, "id")
+
+	if h.rejectPrimary(w, r, "warehouses", whID, id.OrganizationID, "The main warehouse cannot be deleted or deactivated") {
+		return
+	}
 
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE warehouses SET is_active = FALSE, updated_at = NOW()

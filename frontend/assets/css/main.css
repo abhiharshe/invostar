@@ -71,3 +71,47 @@ b, strong, .font-bold, .font-extrabold, .font-black {
   background: rgba(118, 106, 122, 0.45);
 }
 
+
+/* Printing a document: add data-print-area to the element that is the document. Everything else
+   is removed from the page, and its wrappers (modal, overlay, layout) are flattened so a long
+   document can run over several pages. */
+@media print {
+  body:has([data-print-area]) :not(:has([data-print-area]), [data-print-area], [data-print-area] *) {
+    display: none !important;
+  }
+
+  body :has([data-print-area]) {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    transform: none !important;
+    backdrop-filter: none !important;
+  }
+
+  [data-print-area] {
+    overflow: visible !important;
+    max-height: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  [data-print-area='receipt'] {
+    width: 80mm;
+    background: #fff !important;
+  }
+
+  [data-print-area='receipt'],
+  [data-print-area='receipt'] * {
+    color: #000 !important;
+  }
+}

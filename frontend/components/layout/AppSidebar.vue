@@ -19,7 +19,8 @@
         to="/"
         class="flex items-center gap-2 overflow-hidden"
       >
-        <div class="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white shrink-0 shadow-xs">
+        <img v-if="branding.data.logos.app" :src="branding.data.logos.app" alt="Logo" data-testid="app-logo" class="w-8 h-8 rounded-lg object-contain shrink-0">
+        <div v-else class="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white shrink-0 shadow-xs">
           <i class="ri-store-3-line text-lg" />
         </div>
         <div class="flex flex-col">
@@ -146,7 +147,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { useBrandingStore } from '~/stores/branding'
 import { useRoute } from '#imports'
 import { usePermissions } from '~/composables/usePermissions'
 import { useSidebar } from '~/composables/useSidebar'
@@ -353,4 +355,7 @@ function toggleGroup(to: string) {
     : $route.path === to || $route.path.startsWith(`${to}/`)
   expandedGroups.value[to] = !currentlyOpen
 }
+
+const branding = useBrandingStore()
+onMounted(() => branding.load())
 </script>

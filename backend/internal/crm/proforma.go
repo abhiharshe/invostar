@@ -28,6 +28,7 @@ type ProformaInvoice struct {
 	QuotationNumber   *string         `json:"quotation_number,omitempty"`
 	CustomerID        uuid.UUID       `json:"customer_id"`
 	CustomerName      string          `json:"customer_name,omitempty"`
+	CurrencyCode      string          `json:"currency_code,omitempty"`
 	SubtotalAmount    decimal.Decimal `json:"subtotal_amount"`
 	TaxAmount         decimal.Decimal `json:"tax_amount"`
 	TotalAmount       decimal.Decimal `json:"total_amount"`
@@ -144,7 +145,8 @@ func (h *Handler) ListProformas(w http.ResponseWriter, r *http.Request) {
 		       pi.quotation_id, q.quotation_number,
 		       pi.customer_id, c.name,
 		       pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount,
-		       pi.status, pi.created_at
+		       pi.status, pi.created_at,
+		       COALESCE(q.currency_code, (SELECT o.currency_code FROM organizations o WHERE o.id = pi.organization_id))
 		FROM proforma_invoices pi
 		JOIN customers c ON pi.customer_id = c.id AND c.organization_id = pi.organization_id
 		JOIN branches b ON pi.branch_id = b.id AND b.organization_id = pi.organization_id
@@ -167,7 +169,7 @@ func (h *Handler) ListProformas(w http.ResponseWriter, r *http.Request) {
 			&pi.QuotationID, &pi.QuotationNumber,
 			&pi.CustomerID, &pi.CustomerName,
 			&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount,
-			&pi.Status, &pi.CreatedAt,
+			&pi.Status, &pi.CreatedAt, &pi.CurrencyCode,
 		); err != nil {
 			slog.Error("scanning proforma invoice row", "error", err)
 			continue
@@ -328,7 +330,8 @@ func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
 		       pi.quotation_id, q.quotation_number,
 		       pi.customer_id, c.name,
 		       pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount,
-		       pi.status, pi.created_at
+		       pi.status, pi.created_at,
+		       COALESCE(q.currency_code, (SELECT o.currency_code FROM organizations o WHERE o.id = pi.organization_id))
 		FROM proforma_invoices pi
 		JOIN customers c ON pi.customer_id = c.id AND c.organization_id = pi.organization_id
 		JOIN branches b ON pi.branch_id = b.id AND b.organization_id = pi.organization_id
@@ -339,7 +342,7 @@ func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
 		&pi.QuotationID, &pi.QuotationNumber,
 		&pi.CustomerID, &pi.CustomerName,
 		&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount,
-		&pi.Status, &pi.CreatedAt,
+		&pi.Status, &pi.CreatedAt, &pi.CurrencyCode,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Proforma invoice not found")

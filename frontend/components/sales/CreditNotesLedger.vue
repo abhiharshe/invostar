@@ -34,7 +34,7 @@
             <td class="py-2 px-4 font-mono text-neutral-700 dark:text-neutral-300">{{ cn.invoice_number || '-' }}</td>
             <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300">{{ cn.customer_name }}</td>
             <td class="py-2 px-4 text-neutral-500">{{ cn.created_at.slice(0, 10) }}</td>
-            <td class="py-2 px-4 text-right font-mono text-neutral-900 dark:text-neutral-100">${{ money(cn.total_amount) }}</td>
+            <td class="py-2 px-4 text-right font-mono text-neutral-900 dark:text-neutral-100">{{ money(cn.total_amount, cn.currency_code) }}</td>
             <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300">{{ settlementText(cn) }}</td>
             <td class="py-2 px-4 text-center">
               <BaseBadge :variant="cn.status === 'issued' ? 'warning' : 'success'" size="sm">{{ cn.status }}</BaseBadge>
@@ -65,9 +65,9 @@
                         <span class="font-mono text-neutral-500"> {{ it.sku }}</span>
                       </td>
                       <td class="py-2 pr-4 text-right font-mono">{{ Number(it.quantity) }}</td>
-                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.unit_price) }}</td>
-                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.tax_amount) }}</td>
-                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.line_total) }}</td>
+                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.unit_price, cn.currency_code) }}</td>
+                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.tax_amount, cn.currency_code) }}</td>
+                      <td class="py-2 pr-4 text-right font-mono">{{ money(it.line_total, cn.currency_code) }}</td>
                       <td class="py-2">{{ actionLabels[it.inventory_action] || it.inventory_action }}</td>
                     </tr>
                   </tbody>
@@ -82,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
 
@@ -97,6 +98,7 @@ interface CreditNoteLine {
   inventory_action: string
 }
 interface CreditNote {
+  currency_code?: string
   id: string
   credit_note_number: string
   invoice_number?: string
@@ -139,15 +141,13 @@ const filtered = computed(() => {
     || n.customer_name.toLowerCase().includes(q))
 })
 
-function money(v: string | number): string {
-  return Number(v).toFixed(2)
-}
+const money = useBrandingStore().formatMoney
 
 function settlementText(cn: CreditNote): string {
   const parts: string[] = []
-  if (Number(cn.allocated_to_invoice) > 0) parts.push(`$${money(cn.allocated_to_invoice)} to invoice`)
-  if (Number(cn.refunded_amount) > 0) parts.push(`$${money(cn.refunded_amount)} refunded${cn.refund_method ? ` (${cn.refund_method.replace('_', ' ')})` : ''}`)
-  if (Number(cn.store_credit_amount) > 0) parts.push(`$${money(cn.store_credit_amount)} store credit`)
+  if (Number(cn.allocated_to_invoice) > 0) parts.push(`${money(cn.allocated_to_invoice, cn.currency_code)} to invoice`)
+  if (Number(cn.refunded_amount) > 0) parts.push(`${money(cn.refunded_amount, cn.currency_code)} refunded${cn.refund_method ? ` (${cn.refund_method.replace('_', ' ')})` : ''}`)
+  if (Number(cn.store_credit_amount) > 0) parts.push(`${money(cn.store_credit_amount, cn.currency_code)} store credit`)
   return parts.join(', ') || '-'
 }
 

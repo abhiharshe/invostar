@@ -55,7 +55,7 @@
           <i class="ri-safe-2-line text-lg text-primary" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          ${{ totalAssets.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          {{ money(totalAssets) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Cash, AR, inventory & fixed assets</span>
       </BaseCard>
@@ -66,7 +66,7 @@
           <i class="ri-hand-coin-line text-lg text-amber-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-amber-600 dark:text-amber-400">
-          ${{ totalLiabilities.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          {{ money(totalLiabilities) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">AP, tax payables & deposits</span>
       </BaseCard>
@@ -77,7 +77,7 @@
           <i class="ri-funds-box-line text-lg text-emerald-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-emerald-600 dark:text-emerald-400">
-          ${{ totalEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          {{ money(totalEquity) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Capital stock & retained earnings</span>
       </BaseCard>
@@ -151,8 +151,8 @@
                 <th class="py-2 px-4">Date</th>
                 <th class="py-2 px-4">Origin / Type</th>
                 <th class="py-2 px-4">Narration</th>
-                <th class="py-2 px-4 text-right">Debit ($)</th>
-                <th class="py-2 px-4 text-right">Credit ($)</th>
+                <th class="py-2 px-4 text-right">{{ withCurrency('Debit') }}</th>
+                <th class="py-2 px-4 text-right">{{ withCurrency('Credit') }}</th>
                 <th class="py-2 px-4 text-right">Action</th>
               </tr>
             </thead>
@@ -191,10 +191,10 @@
                     {{ entry.narration }}
                   </td>
                   <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
-                    ${{ parseFloat(entry.total_debit || '0').toFixed(2) }}
+                    {{ money(entry.total_debit || '0') }}
                   </td>
                   <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
-                    ${{ parseFloat(entry.total_credit || '0').toFixed(2) }}
+                    {{ money(entry.total_credit || '0') }}
                   </td>
                   <td class="py-4 px-4 text-right">
                     <button
@@ -221,10 +221,10 @@
                     <strong>{{ l.account_number }}</strong> - {{ l.account_name || getAccountName(l.account_number) }}
                   </td>
                   <td class="py-1 px-4 text-right">
-                    {{ parseFloat(l.debit || '0') > 0 ? `$${parseFloat(l.debit).toFixed(2)}` : '-' }}
+                    {{ parseFloat(l.debit || '0') > 0 ? `${money(l.debit)}` : '-' }}
                   </td>
                   <td class="py-1 px-4 text-right">
-                    {{ parseFloat(l.credit || '0') > 0 ? `$${parseFloat(l.credit).toFixed(2)}` : '-' }}
+                    {{ parseFloat(l.credit || '0') > 0 ? `${money(l.credit)}` : '-' }}
                   </td>
                   <td class="py-1 px-4" />
                 </tr>
@@ -293,7 +293,7 @@
                   </BaseBadge>
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(acc.current_balance || '0').toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+                  {{ money(acc.current_balance || '0') }}
                 </td>
                 <td class="py-4 px-4 text-center">
                   <BaseBadge variant="success" size="sm">Active</BaseBadge>
@@ -313,8 +313,8 @@
                 <th class="py-3 px-4">Account Code</th>
                 <th class="py-3 px-4">Account Title</th>
                 <th class="py-3 px-4 text-center">Classification</th>
-                <th class="py-3 px-4 text-right">Debit Balance ($)</th>
-                <th class="py-3 px-4 text-right">Credit Balance ($)</th>
+                <th class="py-3 px-4 text-right">{{ withCurrency('Debit Balance') }}</th>
+                <th class="py-3 px-4 text-right">{{ withCurrency('Credit Balance') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800 font-mono">
@@ -335,10 +335,10 @@
                   <span class="capitalize text-neutral-500">{{ item.account_type }}</span>
                 </td>
                 <td class="py-2 px-4 text-right font-medium">
-                  {{ item.debit > 0 ? `$${item.debit.toFixed(2)}` : '-' }}
+                  {{ item.debit > 0 ? `${money(item.debit)}` : '-' }}
                 </td>
                 <td class="py-2 px-4 text-right font-medium">
-                  {{ item.credit > 0 ? `$${item.credit.toFixed(2)}` : '-' }}
+                  {{ item.credit > 0 ? `${money(item.credit)}` : '-' }}
                 </td>
               </tr>
 
@@ -346,10 +346,10 @@
               <tr class="bg-primary-tint dark:bg-neutral-900 font-semibold text-sm border-t-2 border-primary">
                 <td class="py-3 px-4 font-sans" colspan="3">Grand Trial Balance Totals:</td>
                 <td class="py-3 px-4 text-right text-neutral-900 dark:text-neutral-100 font-mono">
-                  ${{ totalTrialDebit.toFixed(2) }}
+                  {{ money(totalTrialDebit) }}
                 </td>
                 <td class="py-3 px-4 text-right text-neutral-900 dark:text-neutral-100 font-mono">
-                  ${{ totalTrialCredit.toFixed(2) }}
+                  {{ money(totalTrialCredit) }}
                 </td>
               </tr>
             </tbody>
@@ -399,12 +399,12 @@
                 <td class="py-4 px-4 font-mono font-medium text-primary">{{ a.asset_code }}</td>
                 <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ a.name }}</td>
                 <td class="py-4 px-4 text-neutral-500">{{ formatDate(a.purchase_date) }}</td>
-                <td class="py-4 px-4 font-mono text-right">${{ parseFloat(a.purchase_cost || '0').toFixed(2) }}</td>
+                <td class="py-4 px-4 font-mono text-right">{{ money(a.purchase_cost || '0') }}</td>
                 <td class="py-4 px-4 font-mono text-right text-amber-600 dark:text-amber-400">
-                  -${{ parseFloat(a.accumulated_depreciation || '0').toFixed(2) }}
+                  -{{ money(a.accumulated_depreciation || '0') }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(a.current_book_value || '0').toFixed(2) }}
+                  {{ money(a.current_book_value || '0') }}
                 </td>
                 <td class="py-4 px-4 text-right">
                   <button
@@ -492,7 +492,7 @@
               </select>
 
               <div class="relative w-32">
-                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">$</span>
+                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">{{ currencySymbol() }}</span>
                 <input
                   v-model.number="line.debit"
                   type="number"
@@ -505,7 +505,7 @@
               </div>
 
               <div class="relative w-32">
-                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">$</span>
+                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">{{ currencySymbol() }}</span>
                 <input
                   v-model.number="line.credit"
                   type="number"
@@ -532,14 +532,14 @@
         <!-- Invariant Balance Indicator -->
         <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 flex items-center justify-between">
           <div class="text-xs font-mono space-x-4">
-            <span>Debits: <strong>${{ totalNewDebits.toFixed(2) }}</strong></span>
-            <span>Credits: <strong>${{ totalNewCredits.toFixed(2) }}</strong></span>
+            <span>Debits: <strong>{{ money(totalNewDebits) }}</strong></span>
+            <span>Credits: <strong>{{ money(totalNewCredits) }}</strong></span>
           </div>
           <BaseBadge
             :variant="isNewEntryBalanced ? 'success' : 'danger'"
             size="sm"
           >
-            {{ isNewEntryBalanced ? 'Balanced' : `Variance: $${Math.abs(totalNewDebits - totalNewCredits).toFixed(2)}` }}
+            {{ isNewEntryBalanced ? 'Balanced' : `Variance: ${money(Math.abs(totalNewDebits - totalNewCredits))}` }}
           </BaseBadge>
         </div>
       </form>
@@ -778,7 +778,12 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, reactive, onMounted } from 'vue'
+
+const money = useBrandingStore().formatMoney
+const currencySymbol = useBrandingStore().currencySymbol
+const withCurrency = useBrandingStore().withCurrency
 
 const api = useApi()
 

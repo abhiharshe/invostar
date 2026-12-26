@@ -107,7 +107,7 @@
             <select v-model="form.invoice_id" :class="inputClass">
               <option value="">None (manual items)</option>
               <option v-for="inv in customerInvoices" :key="inv.id" :value="inv.id">
-                {{ inv.invoice_number }} (${{ Number(inv.total_amount).toFixed(2) }})
+                {{ inv.invoice_number }} ({{ money(inv.total_amount, inv.currency_code) }})
               </option>
             </select>
           </label>
@@ -190,9 +190,12 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
+
+const money = useBrandingStore().formatMoney
 
 interface ChallanRow {
   id: string

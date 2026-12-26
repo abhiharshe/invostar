@@ -28,13 +28,13 @@
         <div>
           <div class="text-neutral-500 mb-1">Subtotal / Tax</div>
           <div class="font-mono text-neutral-900 dark:text-neutral-100">
-            ${{ money(po.subtotal_amount) }} / ${{ money(po.tax_amount) }}
+            {{ money(po.subtotal_amount, po.currency_code) }} / {{ money(po.tax_amount, po.currency_code) }}
           </div>
         </div>
         <div>
           <div class="text-neutral-500 mb-1">Grand Total</div>
           <div class="font-mono font-semibold text-primary text-sm">
-            ${{ money(po.total_amount) }}
+            {{ money(po.total_amount, po.currency_code) }}
           </div>
         </div>
       </div>
@@ -67,8 +67,8 @@
                   {{ Number(it.quantity_received || 0).toFixed(2) }}
                 </span>
               </td>
-              <td class="py-2 px-4 text-right font-mono">${{ money(it.unit_cost) }}</td>
-              <td class="py-2 px-4 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">${{ money(it.line_total) }}</td>
+              <td class="py-2 px-4 text-right font-mono">{{ money(it.unit_cost, po.currency_code) }}</td>
+              <td class="py-2 px-4 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">{{ money(it.line_total, po.currency_code) }}</td>
             </tr>
           </tbody>
         </table>
@@ -146,6 +146,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed } from 'vue'
 
 export interface PODetailItem {
@@ -168,6 +169,7 @@ export interface PODetail {
   vendor_name?: string
   warehouse_id?: string
   po_number: string
+  currency_code?: string
   expected_delivery_date?: string
   subtotal_amount?: string
   tax_amount?: string
@@ -194,9 +196,7 @@ const hasReceipts = computed(() =>
   (props.po?.items || []).some(it => Number(it.quantity_received || 0) > 0),
 )
 
-function money(val?: string | number) {
-  return (Number(val || 0)).toFixed(2)
-}
+const money = useBrandingStore().formatMoney
 
 function formatDate(d?: string) {
   if (!d) return '-'

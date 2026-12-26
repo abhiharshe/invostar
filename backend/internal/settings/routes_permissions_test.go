@@ -12,10 +12,14 @@ func TestRoutePermissions(t *testing.T) {
 	any := func(p ...string) []string { return p }
 	rbactest.Routes{
 		Open: []string{
-			"GET /organization", "GET /branches", "GET /warehouses", "GET /registers", "GET /uoms",
+			"GET /organization", "GET /branding", "GET /branches", "GET /warehouses", "GET /registers", "GET /uoms",
 		},
 		Gated: map[string][]string{
 			"PUT /organization": any(rbac.SettingsGeneralManage),
+
+			"PUT /branding":                 any(rbac.SettingsGeneralManage),
+			"PUT /branding/logos/{kind}":    any(rbac.SettingsGeneralManage),
+			"DELETE /branding/logos/{kind}": any(rbac.SettingsGeneralManage),
 
 			"POST /branches":        any(rbac.SettingsBranchManage),
 			"PUT /branches/{id}":    any(rbac.SettingsBranchManage),

@@ -142,7 +142,7 @@
               label="Currency Symbol"
               placeholder="$"
               required
-              prefix-icon="ri-money-dollar-circle-line"
+              prefix-icon="ri-wallet-3-line"
               hint="Glyph used for display in checkout"
             />
 

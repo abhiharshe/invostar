@@ -73,10 +73,10 @@
       <BaseCard class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Accounts Payable (AP)</span>
-          <i class="ri-money-dollar-circle-line text-lg text-rose-500" />
+          <i class="ri-wallet-3-line text-lg text-rose-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-rose-600 dark:text-rose-400">
-          ${{ totalApBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          {{ money(totalApBalance) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Unsettled vendor bills</span>
       </BaseCard>
@@ -87,7 +87,7 @@
           <i class="ri-ship-line text-lg text-primary" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          ${{ totalLandedCostAllocated.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          {{ money(totalLandedCostAllocated) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Freight & customs in asset base</span>
       </BaseCard>
@@ -185,7 +185,7 @@
                   {{ formatDate(po.expected_delivery_date) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(po.total_amount).toFixed(2) }}
+                  {{ money(po.total_amount) }}
                 </td>
                 <td class="py-4 px-4 text-center">
                   <BaseBadge
@@ -242,8 +242,8 @@
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
                   <div class="flex flex-col items-end">
-                    <span>Landed: ${{ (parseFloat(grn.landed_cost_freight || '0') + parseFloat(grn.landed_cost_customs || '0')).toFixed(2) }}</span>
-                    <span class="text-2xs text-neutral-400">Freight: ${{ parseFloat(grn.landed_cost_freight || '0').toFixed(2) }} • Customs: ${{ parseFloat(grn.landed_cost_customs || '0').toFixed(2) }}</span>
+                    <span>Landed: {{ money((parseFloat(grn.landed_cost_freight || '0') + parseFloat(grn.landed_cost_customs || '0')), grn.currency_code) }}</span>
+                    <span class="text-2xs text-neutral-400">Freight: {{ money(grn.landed_cost_freight || '0', grn.currency_code) }} • Customs: {{ money(grn.landed_cost_customs || '0', grn.currency_code) }}</span>
                   </div>
                 </td>
                 <td class="py-4 px-4 text-center">
@@ -279,11 +279,11 @@
                   {{ formatDate(bill.due_date) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(bill.total_amount).toFixed(2) }}
+                  {{ money(bill.total_amount, bill.currency_code) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium">
                   <span :class="parseFloat(bill.balance_due) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-neutral-400'">
-                    ${{ parseFloat(bill.balance_due).toFixed(2) }}
+                    {{ money(bill.balance_due, bill.currency_code) }}
                   </span>
                 </td>
                 <td class="py-4 px-4 text-center">
@@ -429,7 +429,7 @@
               <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ dn.vendor_name }}</td>
               <td class="py-4 px-4 text-neutral-500">{{ dn.reason || '-' }}</td>
               <td class="py-4 px-4 text-neutral-500">{{ formatDate(dn.created_at) }}</td>
-              <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">${{ dn.total_amount }}</td>
+              <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">{{ money(dn.total_amount, dn.currency_code) }}</td>
               <td class="py-4 px-4 text-center">
                 <BaseBadge :variant="dn.status === 'applied_to_bill' ? 'success' : 'warning'" size="sm">
                   {{ dn.status.replace(/_/g, ' ') }}
@@ -541,7 +541,7 @@
                   <th class="py-2 px-3">Catalog Item / SKU</th>
                   <th class="py-2 px-3 w-28">UOM</th>
                   <th class="py-2 px-3 w-28 text-right">Quantity</th>
-                  <th class="py-2 px-3 w-32 text-right">Unit Cost ($)</th>
+                  <th class="py-2 px-3 w-32 text-right">{{ withCurrency('Unit Cost') }}</th>
                   <th class="py-2 px-3 w-28 text-right">Line Total</th>
                   <th class="py-2 px-2 w-10 text-center" />
                 </tr>
@@ -587,7 +587,7 @@
                     />
                   </td>
                   <td class="py-2 px-3 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">
-                    ${{ ((item.quantity_ordered || 0) * (item.unit_cost || 0)).toFixed(2) }}
+                    {{ money(((item.quantity_ordered || 0) * (item.unit_cost || 0)), poForm.currency_code) }}
                   </td>
                   <td class="py-2 px-2 text-center">
                     <button
@@ -610,15 +610,15 @@
           <div class="w-72 p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 space-y-2 text-xs">
             <div class="flex justify-between text-neutral-500">
               <span>Subtotal:</span>
-              <span class="font-mono font-medium text-neutral-900 dark:text-neutral-100">${{ poSubtotal.toFixed(2) }}</span>
+              <span class="font-mono font-medium text-neutral-900 dark:text-neutral-100">{{ money(poSubtotal, poForm.currency_code) }}</span>
             </div>
             <div class="flex justify-between text-neutral-500">
               <span>Estimated Tax (10%):</span>
-              <span class="font-mono font-medium text-neutral-900 dark:text-neutral-100">${{ poTaxTotal.toFixed(2) }}</span>
+              <span class="font-mono font-medium text-neutral-900 dark:text-neutral-100">{{ money(poTaxTotal, poForm.currency_code) }}</span>
             </div>
             <div class="border-t border-neutral-200 dark:border-neutral-700 pt-2 flex justify-between font-semibold text-sm">
               <span class="text-neutral-900 dark:text-neutral-100">Order Grand Total:</span>
-              <span class="font-mono text-primary">${{ poGrandTotal.toFixed(2) }}</span>
+              <span class="font-mono text-primary">{{ money(poGrandTotal, poForm.currency_code) }}</span>
             </div>
           </div>
         </div>
@@ -714,16 +714,16 @@
               <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800 font-mono">
                 <tr>
                   <td class="py-2 px-4 font-sans font-medium">Billed Amount</td>
-                  <td class="py-2 px-4">${{ parseFloat(selectedBill.total_amount).toFixed(2) }}</td>
-                  <td class="py-2 px-4">${{ parseFloat(selectedBill.total_amount).toFixed(2) }}</td>
-                  <td class="py-2 px-4 text-right font-semibold">${{ parseFloat(selectedBill.total_amount).toFixed(2) }}</td>
+                  <td class="py-2 px-4">{{ money(selectedBill.total_amount) }}</td>
+                  <td class="py-2 px-4">{{ money(selectedBill.total_amount) }}</td>
+                  <td class="py-2 px-4 text-right font-semibold">{{ money(selectedBill.total_amount) }}</td>
                 </tr>
                 <tr>
                   <td class="py-2 px-4 font-sans font-medium">Disbursed to Date</td>
                   <td class="py-2 px-4">-</td>
                   <td class="py-2 px-4">-</td>
                   <td class="py-2 px-4 text-right font-semibold text-emerald-600">
-                    ${{ parseFloat(selectedBill.paid_amount || '0').toFixed(2) }}
+                    {{ money(selectedBill.paid_amount || '0') }}
                   </td>
                 </tr>
               </tbody>
@@ -768,13 +768,13 @@
             <div class="mt-2 flex justify-between text-xs font-mono">
               <span class="text-neutral-500">Balance Due:</span>
               <span class="font-semibold text-rose-600 dark:text-rose-400">
-                ${{ parseFloat(selectedBill.balance_due).toFixed(2) }}
+                {{ money(selectedBill.balance_due) }}
               </span>
             </div>
           </div>
 
           <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Disbursement Amount ($) *</label>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Disbursement Amount') }} *</label>
             <input
               v-model.number="disbursementAmount"
               type="number"
@@ -807,7 +807,7 @@
               class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
             />
             <p v-if="estimatedDisbursementFxDiff !== 0" class="mt-2 text-xs font-mono" :class="estimatedDisbursementFxDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-status-danger'">
-              Realized FX {{ estimatedDisbursementFxDiff > 0 ? 'Gain' : 'Loss' }}: ${{ Math.abs(estimatedDisbursementFxDiff).toFixed(2) }}
+              Realized FX {{ estimatedDisbursementFxDiff > 0 ? 'Gain' : 'Loss' }}: {{ money(Math.abs(estimatedDisbursementFxDiff)) }}
             </p>
           </div>
 
@@ -858,6 +858,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, reactive, onMounted } from 'vue'
 import VendorDrawer, { type Vendor } from '~/components/procurement/VendorDrawer.vue'
 import VendorBillDrawer from '~/components/procurement/VendorBillDrawer.vue'
@@ -867,6 +868,9 @@ import PoPrintModal from '~/components/procurement/PoPrintModal.vue'
 import GrnReceiveDrawer from '~/components/procurement/GrnReceiveDrawer.vue'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
 import { useToast } from '~/composables/useToast'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 const api = useApi()
 
@@ -885,6 +889,8 @@ interface PurchaseOrder {
 }
 
 interface GRN {
+  currency_code?: string
+  exchange_rate?: string | number
   id: string
   grn_number: string
   vendor_name?: string
@@ -979,7 +985,7 @@ const poForm = reactive({
   vendor_name: '',
   warehouse_id: '',
   expected_delivery_days: 7,
-  currency_code: 'USD',
+  currency_code: '',
   exchange_rate: 1,
   items: [
     {
@@ -1015,6 +1021,7 @@ const disbursementMethod = ref('bank_transfer')
 const disbursementReference = ref('')
 
 interface DebitNote {
+  currency_code?: string
   id: string
   debit_note_number: string
   vendor_name: string
@@ -1108,7 +1115,7 @@ const totalApBalance = computed(() => {
 
 const totalLandedCostAllocated = computed(() => {
   return grns.value.reduce(
-    (acc, g) => acc + (parseFloat(g.landed_cost_freight) || 0) + (parseFloat(g.landed_cost_customs) || 0),
+    (acc, g) => acc + ((parseFloat(g.landed_cost_freight) || 0) + (parseFloat(g.landed_cost_customs) || 0)) * Number(g.exchange_rate || 1),
     0
   )
 })
@@ -1531,7 +1538,7 @@ async function submitCreatePO(status: 'draft' | 'approved' = 'approved') {
     vendor_name: poForm.vendor_name,
     warehouse_id: poForm.warehouse_id,
     expected_delivery_days: poForm.expected_delivery_days || 7,
-    currency_code: poForm.currency_code || 'USD',
+    currency_code: poForm.currency_code || undefined,
     exchange_rate: Number(poForm.exchange_rate || 1),
     status,
     items: poForm.items.map((it) => ({

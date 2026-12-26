@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +152,25 @@ func TestReportsAreEmptyForAnOrganizationWithNoData(t *testing.T) {
 
 	tax := f.get(org, "/tax/net-liability")
 	wantDec(t, "net tax liability", dec(t, tax, "net_tax_payable"), "0")
+
+	// Every other report used to answer with built-in sample figures when it had nothing.
+	for _, path := range []string{"/sales/returns", "/sales/hourly-heatmap", "/ar/funnel", "/ap/aging", "/ap/3-way-match",
+		"/inventory/valuation", "/inventory/low-stock", "/inventory/abc", "/inventory/batch-expiry", "/audit/overrides", "/audit/cash-drawer"} {
+		if got := string(f.get(org, path)); got != "[]" {
+			t.Errorf("%s should be empty, got %s", path, got)
+		}
+	}
+	if got := string(f.get(org, "/sales/tender")); got != "{}" {
+		t.Errorf("tenders should be empty, got %s", got)
+	}
+	if got := f.raw(org, "/sales/cashier-z"); strings.Contains(got, "cashier_name") {
+		t.Errorf("there is no shift to report, got %s", got)
+	}
+	for _, path := range []string{"/sales/daily", "/dashboard"} {
+		if got := string(f.get(org, path)); strings.Contains(got, "148500") {
+			t.Errorf("%s shows sample figures: %s", path, got)
+		}
+	}
 }
 
 func TestARAgingAndStatementUseTheOrganizationsInvoices(t *testing.T) {
@@ -259,4 +279,105 @@ func TestFinancialStatementsFollowTheJournal(t *testing.T) {
 	// Another tenant's statements show none of it.
 	wantDec(t, "other tenant net profit", dec(t, f.get(other, "/financial/pnl"), "net_profit"), "0")
 	wantDec(t, "other tenant assets", dec(t, f.get(other, "/financial/balance-sheet"), "total_assets"), "0")
+}
+
+// sale records a completed POS order of two units at 100 each, paid in cash, on a new shift with a
+// 50 float and a 30 safe drop.
+func (f *reportFixture) sale(org testdb.Org) {
+	f.t.Helper()
+	ctx := context.Background()
+	id := func(sql string, args ...any) uuid.UUID {
+		f.t.Helper()
+		var v uuid.UUID
+		if err := f.pool.QueryRow(ctx, sql, args...).Scan(&v); err != nil {
+			f.t.Fatal(err)
+		}
+		return v
+	}
+	category := id(`INSERT INTO uom_categories (organization_id, name) VALUES ($1,'Count') RETURNING id`, org.ID)
+	uom := id(`INSERT INTO uoms (organization_id, category_id, name, code, symbol) VALUES ($1,$2,'Piece','PC','pc') RETURNING id`, org.ID, category)
+	product := id(`INSERT INTO products (organization_id, name, base_uom_id) VALUES ($1,'Real Widget',$2) RETURNING id`, org.ID, uom)
+	variant := id(`INSERT INTO product_variants (organization_id, product_id, sku, variant_name, cost_price, retail_price) VALUES ($1,$2,'WID-1','Default',60,100) RETURNING id`, org.ID, product)
+	session := id(`INSERT INTO pos_sessions (organization_id, register_id, cashier_user_id, opening_float, status) VALUES ($1,$2,$3,50,'open') RETURNING id`,
+		org.ID, org.RegisterID, org.UserID)
+	order := id(`INSERT INTO pos_orders (organization_id, branch_id, warehouse_id, session_id, order_number, subtotal_amount, total_amount, paid_amount)
+		VALUES ($1,$2,$3,$4,'POS-1',200,200,200) RETURNING id`, org.ID, org.BranchID, org.WarehouseID, session)
+	id(`INSERT INTO pos_order_items (pos_order_id, variant_id, uom_id, quantity, base_quantity, unit_price, line_total) VALUES ($1,$2,$3,2,2,100,200) RETURNING id`, order, variant, uom)
+	id(`INSERT INTO pos_order_payments (pos_order_id, payment_method, amount, tendered_amount) VALUES ($1,'cash',200,200) RETURNING id`, order)
+	id(`INSERT INTO pos_safe_drops (organization_id, session_id, amount) VALUES ($1,$2,30) RETURNING id`, org.ID, session)
+}
+
+func (f *reportFixture) raw(org testdb.Org, path string) string {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: org.ID, UserID: org.UserID}))
+	rr := httptest.NewRecorder()
+	f.router.ServeHTTP(rr, req)
+	return rr.Body.String()
+}
+
+func TestSalesReportsAndExportsUseTheOrganizationsOwnRecords(t *testing.T) {
+	f := newReportFixture(t)
+	org := testdb.NewOrg(t, f.pool)
+	other := testdb.NewOrg(t, f.pool)
+	f.sale(org)
+
+	z := f.get(org, "/sales/cashier-z")
+	wantDec(t, "cash sales", dec(t, z, "cash_sales"), "200")
+	wantDec(t, "expected cash", dec(t, z, "expected_cash"), "220") // 50 float + 200 sales - 30 drop
+	if !strings.Contains(string(z), `"Test Cashier"`) || !strings.Contains(string(z), `"variance":null`) {
+		t.Errorf("an open shift names its cashier and has no variance: %s", z)
+	}
+
+	// No cost has been posted to the journal, so none is estimated.
+	daily := f.get(org, "/sales/daily")
+	wantDec(t, "daily gross", dec(t, daily, "gross_sales"), "200")
+	wantDec(t, "daily COGS", dec(t, daily, "cogs_amount"), "0")
+	wantDec(t, "daily units", dec(t, daily, "total_units_sold"), "2")
+
+	// The only product sold is grade A, not C for reaching 100% of the value.
+	if abc := string(f.get(org, "/inventory/abc")); !strings.Contains(abc, `"abc_grade":"A"`) {
+		t.Errorf("abc = %s", abc)
+	}
+
+	slip := f.raw(org, "/export?type=cashier-z&format=thermal")
+	for _, want := range []string{"TEST ORG", "Test Cashier", "USD 220.00", "SHIFT STILL OPEN"} {
+		if !strings.Contains(slip, want) {
+			t.Errorf("slip is missing %q:\n%s", want, slip)
+		}
+	}
+	if csv := f.raw(org, "/export?type=sales-summary&format=csv"); !strings.Contains(csv, "Gross Sales,200.00") {
+		t.Errorf("sales CSV = %s", csv)
+	}
+
+	if csv := f.raw(other, "/export?type=sales-summary&format=csv"); !strings.Contains(csv, "Gross Sales,0.00") {
+		t.Errorf("another organization's CSV = %s", csv)
+	}
+	if body := f.raw(other, "/export?type=cashier-z&format=thermal"); !strings.Contains(body, "NO_SHIFT") {
+		t.Errorf("another organization's slip = %s", body)
+	}
+}
+
+func TestThreeWayMatchListsBillsWithTheirOrderAndReceipt(t *testing.T) {
+	f := newReportFixture(t)
+	org := testdb.NewOrg(t, f.pool)
+	ctx := context.Background()
+	var vendor, po uuid.UUID
+	if err := f.pool.QueryRow(ctx, `INSERT INTO vendors (organization_id, name) VALUES ($1,'Real Supplier') RETURNING id`, org.ID).Scan(&vendor); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pool.QueryRow(ctx, `INSERT INTO purchase_orders (organization_id, warehouse_id, vendor_id, po_number, total_amount)
+		VALUES ($1,$2,$3,'PO-1',500) RETURNING id`, org.ID, org.WarehouseID, vendor).Scan(&po); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO vendor_bills (organization_id, vendor_id, purchase_order_id, bill_number, due_date, total_amount)
+		VALUES ($1,$2,$3,'BILL-1',CURRENT_DATE,500)`, org.ID, vendor, po); err != nil {
+		t.Fatal(err)
+	}
+	got := string(f.get(org, "/ap/3-way-match"))
+	for _, want := range []string{`"PO-1"`, `"BILL-1"`, `"Real Supplier"`, `"NOT_RECEIVED"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("3-way match is missing %s: %s", want, got)
+		}
+	}
 }

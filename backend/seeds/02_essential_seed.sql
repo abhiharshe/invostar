@@ -33,16 +33,16 @@ BEGIN
     ON CONFLICT (organization_id, code) DO NOTHING;
 
     -- 3. Create Primary Branch
-    INSERT INTO branches (organization_id, name, code, phone, email, address)
+    INSERT INTO branches (organization_id, name, code, phone, email, address, is_primary)
     VALUES (v_org_id, 'Downtown Flagship Store', 'BR-DT01', '+1-555-0199', 'store01@invostar.local', 
-            '{"street": "100 Market St", "city": "Metropolis", "country": "USA"}'::jsonb)
+            '{"street": "100 Market St", "city": "Metropolis", "country": "USA"}'::jsonb, TRUE)
     ON CONFLICT (organization_id, code) DO UPDATE SET name = EXCLUDED.name
     RETURNING id INTO v_branch_id;
 
     -- 4. Create Main Central Warehouse
-    INSERT INTO warehouses (organization_id, branch_id, name, code, address)
+    INSERT INTO warehouses (organization_id, branch_id, name, code, address, is_primary)
     VALUES (v_org_id, v_branch_id, 'Main Central Warehouse', 'WH-MAIN01', 
-            '{"street": "500 Logistics Blvd", "city": "Metropolis", "country": "USA"}'::jsonb)
+            '{"street": "500 Logistics Blvd", "city": "Metropolis", "country": "USA"}'::jsonb, TRUE)
     ON CONFLICT (organization_id, code) DO UPDATE SET name = EXCLUDED.name
     RETURNING id INTO v_wh_id;
 

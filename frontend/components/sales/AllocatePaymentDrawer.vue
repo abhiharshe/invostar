@@ -27,7 +27,7 @@
             <option value="store_credit">Store Credit</option>
           </select>
           <span v-if="selectedCustomerStoreCredit > 0" class="block mt-1 text-xs text-emerald-600 dark:text-emerald-400 font-mono">
-            Available Store Credit: ${{ selectedCustomerStoreCredit.toFixed(2) }}
+            Available Store Credit: {{ money(selectedCustomerStoreCredit) }}
           </span>
         </label>
         <label class="block">
@@ -35,7 +35,7 @@
           <input v-model="reference" type="text" placeholder="e.g. UTR-98214A" :class="inputClass">
         </label>
         <label class="block">
-          <span :class="labelClass">Amount Received ($)</span>
+          <span :class="labelClass">{{ withCurrency('Amount Received', sharedCurrency) }}</span>
           <div class="flex gap-2">
             <input v-model.number="receipt" type="number" step="0.01" min="0" :class="inputClass" data-testid="alloc-receipt">
             <BaseButton type="button" variant="secondary" size="sm" :disabled="!receipt || open.length === 0" @click="fill">
@@ -55,14 +55,14 @@
               <th class="py-2 pr-4 font-medium">Invoice</th>
               <th class="py-2 pr-4 font-medium">Due</th>
               <th class="py-2 pr-4 font-medium text-right">Balance Due</th>
-              <th class="py-2 font-medium text-right">Pay ($)</th>
+              <th class="py-2 font-medium text-right">{{ withCurrency('Pay', sharedCurrency) }}</th>
             </tr>
           </thead>
           <tbody class="text-neutral-700 dark:text-neutral-300">
             <tr v-for="i in open" :key="i.id" class="border-b border-neutral-100 dark:border-neutral-800/60">
               <td class="py-2 pr-4 font-mono">{{ i.invoice_number }}</td>
               <td class="py-2 pr-4">{{ i.due_date.slice(0, 10) }}</td>
-              <td class="py-2 pr-4 text-right font-mono">{{ Number(i.balance_due).toFixed(2) }}</td>
+              <td class="py-2 pr-4 text-right font-mono">{{ money(i.balance_due, i.currency_code) }}</td>
               <td class="py-2 text-right">
                 <input
                   v-model.number="amounts[i.id]"
@@ -80,10 +80,10 @@
 
         <div class="mt-4 space-y-2 text-xs font-mono">
           <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
-            <span>Allocated:</span><span>${{ fromCents(allocatedCents).toFixed(2) }}</span>
+            <span>Allocated:</span><span>{{ money(fromCents(allocatedCents), sharedCurrency) }}</span>
           </div>
           <div v-if="receipt" class="flex justify-between" :class="unallocatedCents === 0 ? 'text-neutral-600 dark:text-neutral-400' : 'text-status-warning'">
-            <span>Not yet allocated:</span><span>${{ fromCents(unallocatedCents).toFixed(2) }}</span>
+            <span>Not yet allocated:</span><span>{{ money(fromCents(unallocatedCents), sharedCurrency) }}</span>
           </div>
         </div>
       </div>
@@ -104,13 +104,17 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, reactive, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import { autoAllocate, openInvoices, type OpenInvoice } from '~/utils/allocation'
 import { fromCents, toCents } from '~/utils/money'
 
-type ListedInvoice = OpenInvoice & { customer_id?: string }
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
+
+type ListedInvoice = OpenInvoice & { customer_id?: string; currency_code?: string }
 
 const props = defineProps<{
   modelValue: boolean
@@ -137,6 +141,11 @@ const error = ref('')
 const saving = ref(false)
 
 const open = computed(() => openInvoices(props.invoices.filter(i => i.customer_id === customerId.value)))
+// Sums across invoices carry a symbol only when the invoices agree on one.
+const sharedCurrency = computed(() => {
+  const codes = new Set(open.value.map(i => i.currency_code))
+  return codes.size === 1 ? [...codes][0] : undefined
+})
 const selectedCustomerStoreCredit = computed(() => Number(props.customers.find(c => c.id === customerId.value)?.store_credit_balance || 0))
 const allocatedCents = computed(() => Object.values(amounts).reduce<number>((sum, a) => sum + toCents(a || 0), 0))
 const unallocatedCents = computed(() => toCents(receipt.value || 0) - allocatedCents.value)
@@ -183,7 +192,7 @@ async function submit() {
     return
   }
   emit('update:modelValue', false)
-  toast.success(`Payment of $${fromCents(allocatedCents.value).toFixed(2)} recorded across ${allocations.length} invoice${allocations.length === 1 ? '' : 's'}`)
+  toast.success(`Payment of ${money(fromCents(allocatedCents.value), sharedCurrency.value)} recorded across ${allocations.length} invoice${allocations.length === 1 ? '' : 's'}`)
   emit('saved')
 }
 </script>

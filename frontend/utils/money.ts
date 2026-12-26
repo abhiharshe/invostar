@@ -50,3 +50,27 @@ export function allocateCents(total: number, weights: number[]): number[] {
     return share
   })
 }
+
+/**
+ * Formats a stored amount for display in the given ISO 4217 currency. Without a currency
+ * (branding not loaded yet) it prints the bare number: no symbol beats a wrong one.
+ */
+export function formatMoneyIn(amount: string | number | null | undefined, currency?: string): string {
+  const value = Number(amount || 0)
+  const code = (currency || '').toUpperCase()
+  // Rupees group as lakh and crore.
+  const locale = code === 'INR' ? 'en-IN' : 'en-US'
+  if (/^[A-Z]{3}$/.test(code)) {
+    return new Intl.NumberFormat(locale, { style: 'currency', currency: code }).format(value)
+  }
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
+}
+
+/** The symbol formatMoneyIn prints for a currency, or '' when the currency is unknown. */
+export function currencySymbolOf(currency?: string): string {
+  const code = (currency || '').toUpperCase()
+  if (!/^[A-Z]{3}$/.test(code)) return ''
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: code })
+    .formatToParts(0)
+    .find(part => part.type === 'currency')?.value ?? ''
+}

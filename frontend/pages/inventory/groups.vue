@@ -224,10 +224,10 @@
               <td class="px-6 py-4">
                 <div>
                   <div class="font-semibold text-neutral-900 dark:text-neutral-100">
-                    ${{ formatMoney(grp.calculated_price) }}
+                    {{ money(grp.calculated_price) }}
                   </div>
                   <div class="text-[11px] text-neutral-500">
-                    Cost: ${{ formatMoney(grp.calculated_cost) }}
+                    Cost: {{ money(grp.calculated_cost) }}
                   </div>
                 </div>
               </td>
@@ -358,7 +358,7 @@
             <BaseInput
               v-model="groupForm.fixed_retail_price"
               type="number"
-              label="Selling Price ($)"
+              :label="withCurrency('Selling Price')"
               placeholder="0.00"
               required
             />
@@ -467,13 +467,13 @@
             <div>
               <span class="text-neutral-500">Component Assembly Cost:</span>
               <span class="font-semibold text-neutral-900 dark:text-neutral-100 ml-1">
-                ${{ formatMoney(computedLiveCost) }}
+                {{ money(computedLiveCost) }}
               </span>
             </div>
             <div>
               <span class="text-neutral-500">Regular Retail Sum:</span>
               <span class="font-semibold text-neutral-900 dark:text-neutral-100 ml-1">
-                ${{ formatMoney(computedLiveRegularPrice) }}
+                {{ money(computedLiveRegularPrice) }}
               </span>
             </div>
             <div>
@@ -524,7 +524,7 @@
           </div>
           <div>
             <div class="text-neutral-400 font-medium">Selling Price</div>
-            <div class="font-semibold text-[#766a7a] dark:text-[#a093a4] mt-0.5">${{ formatMoney(selectedDetailGroup.calculated_price) }}</div>
+            <div class="font-semibold text-[#766a7a] dark:text-[#a093a4] mt-0.5">{{ money(selectedDetailGroup.calculated_price) }}</div>
           </div>
           <div>
             <div class="text-neutral-400 font-medium">Max Assemblable</div>
@@ -565,7 +565,7 @@
                     {{ comp.quantity }} {{ comp.uom_code || 'PCS' }}
                   </td>
                   <td class="p-3 text-neutral-600 dark:text-neutral-400">
-                    ${{ formatMoney(comp.component_cost_price) }}
+                    {{ money(comp.component_cost_price) }}
                   </td>
                   <td class="p-3">
                     <span
@@ -607,6 +607,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
@@ -619,6 +620,9 @@ import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 definePageMeta({
   layout: 'default',
@@ -765,11 +769,6 @@ const computedMarginPercent = computed(() => {
   if (selling <= 0 || cost <= 0) return 0
   return Math.round(((selling - cost) / selling) * 100)
 })
-
-function formatMoney(val: any): string {
-  const num = Number(val)
-  return isNaN(num) ? '0.00' : num.toFixed(2)
-}
 
 function formatGroupType(type: string): string {
   switch (type) {

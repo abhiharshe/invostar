@@ -49,6 +49,7 @@
             {{ kpi.value }}
           </h3>
           <BaseBadge
+            v-if="kpi.trendText"
             :variant="kpi.trendVariant"
             size="sm"
             :icon="kpi.trendIcon"
@@ -95,6 +96,9 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+              <tr v-if="recentTransactions.length === 0">
+                <td colspan="6" class="py-8 text-center text-neutral-500">No transactions yet.</td>
+              </tr>
               <tr
                 v-for="tx in recentTransactions"
                 :key="tx.id"
@@ -193,6 +197,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, onMounted } from 'vue'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
@@ -202,7 +207,10 @@ import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
 import { usePermissions } from '~/composables/usePermissions'
 
+const money = useBrandingStore().formatMoney
+
 const api = useApi()
+const exportReport = useReportExport()
 const { can } = usePermissions()
 
 interface KPI {
@@ -220,29 +228,29 @@ interface KPI {
 const kpis = ref<KPI[]>([
   {
     label: "Today's Gross Sales",
-    value: '$14,892.40',
-    trendText: '+18.4%',
+    value: '—',
+    trendText: '',
     trendVariant: 'success',
     trendIcon: 'ri-arrow-up-line',
-    context: 'vs. $12,580 yesterday',
-    icon: 'ri-money-dollar-circle-line',
+    context: 'POS and B2B sales',
+    icon: 'ri-wallet-3-line',
     iconBg: 'bg-emerald-50 dark:bg-emerald-950/40',
     iconColor: 'text-emerald-600 dark:text-emerald-400',
   },
   {
     label: 'POS Register Orders',
-    value: '184 Checkouts',
-    trendText: '+12%',
+    value: '—',
+    trendText: '',
     trendVariant: 'success',
     trendIcon: 'ri-arrow-up-line',
-    context: 'Avg basket: $80.93',
+    context: 'Completed POS sales',
     icon: 'ri-shopping-bag-3-line',
     iconBg: 'bg-primary-tint dark:bg-primary/20',
     iconColor: 'text-primary dark:text-neutral-100',
   },
   {
     label: 'Low Stock Alerts',
-    value: '6 Items',
+    value: '—',
     trendText: 'Reorder Soon',
     trendVariant: 'warning',
     trendIcon: 'ri-alert-line',
@@ -253,59 +261,29 @@ const kpis = ref<KPI[]>([
   },
   {
     label: 'Unreconciled Invoices',
-    value: '3 Pending',
-    trendText: '$4,120.00',
+    value: '—',
+    trendText: '',
     trendVariant: 'neutral',
     trendIcon: 'ri-time-line',
-    context: 'Due within 7 days',
+    context: 'Outstanding receivables',
     icon: 'ri-file-text-line',
     iconBg: 'bg-neutral-100 dark:bg-neutral-800',
     iconColor: 'text-neutral-600 dark:text-neutral-400',
   },
 ])
 
-const recentTransactions = ref([
-  {
-    id: '1',
-    number: 'POS-2026-0891',
-    customer: 'Walk-in Guest',
-    channel: 'Web POS Register 1',
-    channelIcon: 'ri-computer-line',
-    amount: '$142.50',
-    status: 'Completed',
-    statusVariant: 'success' as const,
-  },
-  {
-    id: '2',
-    number: 'INV-2026-0042',
-    customer: 'Apex Logistics LLC',
-    channel: 'B2B Sales Portal',
-    channelIcon: 'ri-building-line',
-    amount: '$3,890.00',
-    status: 'Awaiting Payment',
-    statusVariant: 'warning' as const,
-  },
-  {
-    id: '3',
-    number: 'POS-2026-0890',
-    customer: 'Marcus Brody',
-    channel: 'Web POS Register 2',
-    channelIcon: 'ri-computer-line',
-    amount: '$64.20',
-    status: 'Completed',
-    statusVariant: 'success' as const,
-  },
-  {
-    id: '4',
-    number: 'POS-2026-0889',
-    customer: 'Walk-in Guest',
-    channel: 'Web POS Register 1',
-    channelIcon: 'ri-computer-line',
-    amount: '$218.00',
-    status: 'Completed',
-    statusVariant: 'success' as const,
-  },
-])
+interface RecentTransaction {
+  id: string
+  number: string
+  customer: string
+  channel: string
+  channelIcon: string
+  amount: string
+  status: string
+  statusVariant: 'success' | 'warning' | 'neutral'
+}
+
+const recentTransactions = ref<RecentTransaction[]>([])
 
 const txActions: DropdownItem[] = [
   {
@@ -376,19 +354,19 @@ async function fetchDashboardData() {
       const d = res.data
       const summary = d.summary || {}
       if (summary.gross_sales !== undefined) {
-        kpis.value[0].value = `$${parseFloat(summary.gross_sales).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        kpis.value[0].value = money(summary.gross_sales)
       }
       if (summary.transaction_count !== undefined) {
         kpis.value[1].value = `${summary.transaction_count} Checkouts`
-        if (summary.average_order_value) {
-          kpis.value[1].context = `Avg basket: $${parseFloat(summary.average_order_value).toFixed(2)}`
+        if (Number(summary.average_transaction_value) > 0) {
+          kpis.value[1].context = `Avg basket: ${money(summary.average_transaction_value)}`
         }
       }
       if (d.low_stock_skus !== undefined) {
         kpis.value[2].value = `${d.low_stock_skus} Items`
       }
       if (d.uncollected_ar !== undefined) {
-        kpis.value[3].value = `$${parseFloat(d.uncollected_ar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        kpis.value[3].value = money(d.uncollected_ar)
       }
     }
   } catch (err) {
@@ -411,7 +389,7 @@ async function fetchRecentTransactions() {
           customer: po.customer_name || 'Walk-in Guest',
           channel: 'Web POS Register',
           channelIcon: 'ri-computer-line',
-          amount: `$${parseFloat(po.total_amount).toFixed(2)}`,
+          amount: money(po.total_amount),
           status: po.status === 'completed' ? 'Completed' : po.status,
           statusVariant: po.status === 'completed' ? ('success' as const) : ('neutral' as const),
         })
@@ -425,7 +403,7 @@ async function fetchRecentTransactions() {
           customer: inv.customer_name || 'Commercial Client',
           channel: 'B2B Sales Portal',
           channelIcon: 'ri-building-line',
-          amount: `$${parseFloat(inv.total_amount).toFixed(2)}`,
+          amount: money(inv.total_amount, inv.currency_code),
           status: inv.status === 'paid' ? 'Paid' : inv.status === 'partially_paid' ? 'Partially Paid' : 'Awaiting Payment',
           statusVariant: inv.status === 'paid' ? ('success' as const) : ('warning' as const),
         })
@@ -440,8 +418,7 @@ async function fetchRecentTransactions() {
 }
 
 function exportMetrics() {
-  const apiBase = useRuntimeConfig().public.apiBase || '/api/v1'
-  window.open(`${apiBase}/reports/export?type=sales-summary&format=csv`, '_blank')
+  exportReport('sales-summary')
 }
 
 function handleViewTx(tx: any) {
@@ -462,7 +439,8 @@ function handleVoidTx(tx: any) {
   alert(`Void transaction request initiated for ${tx.number}`)
 }
 
-onMounted(() => {
+onMounted(async () => {
+  await useBrandingStore().load()
   fetchDashboardData()
   fetchRecentTransactions()
 })

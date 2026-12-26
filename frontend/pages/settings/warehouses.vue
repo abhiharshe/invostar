@@ -58,6 +58,7 @@
                 <div class="flex items-center gap-2">
                   <i class="ri-archive-line text-[#766a7a]" />
                   <span>{{ wh.name }}</span>
+                  <BaseBadge v-if="wh.is_primary" variant="neutral" size="sm">Main</BaseBadge>
                 </div>
               </td>
               <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono text-[11px]">
@@ -81,6 +82,7 @@
                   <i class="ri-edit-line text-sm" />
                 </button>
                 <button
+                  v-if="!wh.is_primary"
                   type="button"
                   class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
                   title="Deactivate Warehouse"
@@ -138,7 +140,7 @@
           </select>
         </div>
 
-        <div v-if="isEditing" class="pt-2">
+        <div v-if="isEditing && !isPrimary" class="pt-2">
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input
               v-model="modalForm.is_active"
@@ -196,6 +198,7 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedWhId = ref('')
 const feedbackMsg = ref('')
+const isPrimary = ref(false)
 
 const showDeleteDialog = ref(false)
 const itemToDelete = ref<any>(null)
@@ -258,6 +261,7 @@ async function fetchBranches() {
 
 function openCreateModal() {
   isEditing.value = false
+  isPrimary.value = false
   selectedWhId.value = ''
   modalForm.name = ''
   modalForm.code = ''
@@ -268,6 +272,7 @@ function openCreateModal() {
 
 function openEditModal(wh: any) {
   isEditing.value = true
+  isPrimary.value = Boolean(wh.is_primary)
   selectedWhId.value = wh.id
   modalForm.name = wh.name
   modalForm.code = wh.code

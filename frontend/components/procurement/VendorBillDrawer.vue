@@ -39,7 +39,7 @@
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Currency</label>
           <select v-model="form.currency_code" :class="inputClass">
-            <option v-for="c in ['USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY']" :key="c" :value="c">{{ c }}</option>
+            <option v-for="c in currencyOptions" :key="c" :value="c">{{ c }}</option>
           </select>
         </div>
         <div>
@@ -69,7 +69,7 @@
                   {{ line.product_name }}
                   <span class="text-neutral-400 font-mono">{{ line.sku }}</span>
                 </td>
-                <td class="py-2 px-4 text-right font-mono text-neutral-500">${{ line.po_cost }}</td>
+                <td class="py-2 px-4 text-right font-mono text-neutral-500">{{ money(line.po_cost, form.currency_code) }}</td>
                 <td class="py-2 px-4">
                   <input v-model.number="line.quantity" type="number" min="0" step="any" :class="[inputClass, 'font-mono text-right']" @input="syncTotal" />
                 </td>
@@ -87,7 +87,7 @@
 
       <div class="flex justify-end">
         <div class="w-72">
-          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Bill Total ($) *</label>
+          <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Bill Total', form.currency_code) }} *</label>
           <input v-model.number="form.total_amount" type="number" min="0.01" step="0.01" required :class="[inputClass, 'font-mono text-right']" />
           <p class="text-2xs text-neutral-400 mt-2">Enter the invoice total including tax, exactly as printed on the supplier bill.</p>
         </div>
@@ -109,9 +109,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useBrandingStore } from '~/stores/branding'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import { fromCents, toCents } from '~/utils/money'
+
 
 interface VendorOpt { id: string; name: string; payment_terms_days?: number }
 interface PoOpt { id: string; po_number: string; vendor_id?: string; status: string }
@@ -124,6 +126,12 @@ const emit = defineEmits<{
 }>()
 
 const api = useApi()
+const branding = useBrandingStore()
+const money = branding.formatMoney
+const withCurrency = branding.withCurrency
+const currencyOptions = computed(() => [
+  ...new Set([branding.data.currency_code, 'USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY'].filter(Boolean)),
+])
 const isSaving = ref(false)
 const isLoadingPo = ref(false)
 const errorMsg = ref('')
@@ -133,7 +141,7 @@ const inputClass =
 
 const form = reactive({
   vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30,
-  currency_code: 'USD', exchange_rate: 1, total_amount: undefined as number | undefined,
+  currency_code: '', exchange_rate: 1, total_amount: undefined as number | undefined,
 })
 
 const vendorPOs = computed(() => props.purchaseOrders.filter((p) => p.vendor_id === form.vendor_id))
@@ -147,7 +155,7 @@ watch(
     lines.value = []
     Object.assign(form, {
       vendor_id: '', purchase_order_id: '', bill_number: '', payment_terms_days: 30,
-      currency_code: 'USD', exchange_rate: 1, total_amount: undefined,
+      currency_code: branding.data.currency_code, exchange_rate: 1, total_amount: undefined,
     })
   },
   { immediate: true },
@@ -202,7 +210,7 @@ async function submit() {
       purchase_order_id: form.purchase_order_id || undefined,
       bill_number: form.bill_number.trim(),
       payment_terms_days: Number(form.payment_terms_days) || 0,
-      currency_code: form.currency_code || 'USD',
+      currency_code: form.currency_code || undefined,
       exchange_rate: Number(form.exchange_rate || 1),
       total_amount: Number(form.total_amount).toFixed(2),
       billed_items: lines.value.map((l) => ({

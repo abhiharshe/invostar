@@ -227,7 +227,7 @@
                 <div class="flex flex-col">
                   <span class="text-xs text-neutral-400 font-normal">Price</span>
                   <span class="text-base font-semibold text-neutral-900 dark:text-neutral-100 font-mono">
-                    ${{ p.basePrice.toFixed(2) }}
+                    {{ money(p.basePrice) }}
                   </span>
                 </div>
 
@@ -302,7 +302,7 @@
                 <div class="flex items-center gap-2 mt-0">
                   <span class="text-xs font-mono text-neutral-400">{{ item.sku }}</span>
                   <span class="text-xs font-mono text-neutral-600 dark:text-neutral-400">
-                    ${{ item.price.toFixed(2) }}
+                    {{ money(item.price) }}
                   </span>
                 </div>
               </div>
@@ -366,7 +366,7 @@
               <!-- Line Total -->
               <div class="text-right">
                 <span class="text-sm font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                  ${{ item.total.toFixed(2) }}
+                  {{ money(item.total) }}
                 </span>
               </div>
             </div>
@@ -378,7 +378,7 @@
           <!-- Subtotal -->
           <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
             <span>Subtotal</span>
-            <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.subtotal.toFixed(2) }}</span>
+            <span class="font-mono text-neutral-900 dark:text-neutral-200">{{ money(posCart.subtotal) }}</span>
           </div>
 
           <!-- Discount Line -->
@@ -387,7 +387,7 @@
               <i class="ri-coupon-3-line" />
               <span>Discount {{ posCart.appliedCoupon ? `(${posCart.appliedCoupon})` : '' }}</span>
             </span>
-            <span class="font-mono">-${{ posCart.discountTotal.toFixed(2) }}</span>
+            <span class="font-mono">-{{ money(posCart.discountTotal) }}</span>
           </div>
 
           <!-- Applied Promotions Breakdown -->
@@ -398,21 +398,21 @@
               class="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300"
             >
               <span class="truncate max-w-[200px]" :title="promo.description">{{ promo.promotion_name }}</span>
-              <span class="font-mono">-${{ Number(promo.amount).toFixed(2) }}</span>
+              <span class="font-mono">-{{ money(promo.amount) }}</span>
             </div>
           </div>
 
           <!-- Tax -->
           <div class="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
             <span>Tax</span>
-            <span class="font-mono text-neutral-900 dark:text-neutral-200">${{ posCart.taxTotal.toFixed(2) }}</span>
+            <span class="font-mono text-neutral-900 dark:text-neutral-200">{{ money(posCart.taxTotal) }}</span>
           </div>
 
           <!-- High-Contrast Total Due -->
           <div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
             <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Total Due</span>
             <span class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-              ${{ posCart.totalDue.toFixed(2) }}
+              {{ money(posCart.totalDue) }}
             </span>
           </div>
 
@@ -478,13 +478,13 @@
             <div>
               <span class="text-xs text-neutral-500 block">Total Due</span>
               <span class="text-lg font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ posCart.totalDue.toFixed(2) }}
+                {{ money(posCart.totalDue) }}
               </span>
             </div>
             <div>
               <span class="text-xs text-neutral-500 block">Paid So Far</span>
               <span class="text-lg font-semibold font-mono text-primary dark:text-neutral-300">
-                ${{ posCart.totalPaid.toFixed(2) }}
+                {{ money(posCart.totalPaid) }}
               </span>
             </div>
             <div>
@@ -495,7 +495,7 @@
                   posCart.changeDue > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-900 dark:text-neutral-100',
                 ]"
               >
-                ${{ (posCart.changeDue > 0 ? posCart.changeDue : posCart.remainingDue).toFixed(2) }}
+                {{ money((posCart.changeDue > 0 ? posCart.changeDue : posCart.remainingDue)) }}
               </span>
             </div>
           </div>
@@ -544,7 +544,7 @@
                 class="px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
                 @click="tenderExact"
               >
-                Exact Cash (${{ posCart.remainingDue.toFixed(2) }})
+                Exact Cash ({{ money(posCart.remainingDue) }})
               </button>
               <button
                 v-for="den in quickDenominations"
@@ -553,7 +553,7 @@
                 class="px-4 py-2 rounded-md bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-mono font-medium transition-colors"
                 @click="tenderQuickAmount(den)"
               >
-                ${{ den }}
+                {{ branding.currencySymbol() }}{{ den }}
               </button>
             </div>
           </div>
@@ -603,7 +603,7 @@
               class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
               @click="addCreditTender"
             >
-              Apply Store Credit (${{ posCart.remainingDue.toFixed(2) }})
+              Apply Store Credit ({{ money(posCart.remainingDue) }})
             </button>
           </div>
 
@@ -621,7 +621,7 @@
                   <strong>{{ pay.method }}</strong> {{ pay.reference ? `(${pay.reference})` : '' }}
                 </span>
                 <div class="flex items-center gap-4">
-                  <span class="font-mono">${{ pay.amount.toFixed(2) }}</span>
+                  <span class="font-mono">{{ money(pay.amount) }}</span>
                   <button
                     type="button"
                     class="text-neutral-400 hover:text-rose-500 transition-colors"
@@ -681,20 +681,20 @@
         </div>
 
         <!-- Monospace Thermal Receipt Slip -->
-        <div class="p-6 overflow-y-auto max-h-[70vh] font-mono text-xs text-neutral-800 dark:text-neutral-200 space-y-2 bg-neutral-50 dark:bg-neutral-950">
+        <div id="receipt-print" data-print-area="receipt" class="p-6 overflow-y-auto max-h-[70vh] font-mono text-xs text-neutral-800 dark:text-neutral-200 space-y-2 bg-neutral-50 dark:bg-neutral-950">
           <div class="text-center space-y-0">
-            <div class="font-semibold text-sm">INVOSTAR RETAIL GROUP</div>
-            <div>Downtown Flagship Store</div>
-            <div>123 Commercial Avenue, Suite 100</div>
-            <div>Tel: +1 (555) 019-2830</div>
-            <div>VAT No: US-98234-TAX</div>
+            <img v-if="receiptLogo" :src="receiptLogo" alt="Logo" data-testid="receipt-logo" class="mx-auto mb-2 max-h-16 max-w-32 object-contain">
+            <div class="font-semibold text-sm">{{ branding.data.organization_name }}</div>
+            <div v-if="branding.data.address" class="whitespace-pre-line">{{ branding.data.address }}</div>
+            <div v-if="branding.data.phone">Tel: {{ branding.data.phone }}</div>
+            <div v-if="branding.data.tax_id">Tax ID: {{ branding.data.tax_id }}</div>
           </div>
 
           <div class="border-t border-dashed border-neutral-400 my-2" />
 
           <div class="space-y-0">
             <div>Receipt: {{ latestOrderReceipt.receiptNumber }}</div>
-            <div>Date: {{ new Date().toLocaleString() }}</div>
+            <div>Date: {{ branding.formatDateTime(latestOrderReceipt.issuedAt) }}</div>
             <div>Cashier: {{ register.session.cashierName }}</div>
             <div>Register: {{ register.session.registerCode }}</div>
             <div>Customer: {{ latestOrderReceipt.customerName }}</div>
@@ -707,9 +707,9 @@
             <div v-for="item in latestOrderReceipt.items" :key="item.id" class="flex justify-between">
               <div>
                 <div>{{ item.name }}</div>
-                <div class="text-neutral-500">{{ item.quantity }} x ${{ item.price.toFixed(2) }} ({{ item.uomCode }})</div>
+                <div class="text-neutral-500">{{ item.quantity }} x {{ branding.formatMoney(item.price) }} ({{ item.uomCode }})</div>
               </div>
-              <div class="font-medium">${{ item.total.toFixed(2) }}</div>
+              <div class="font-medium">{{ branding.formatMoney(item.total) }}</div>
             </div>
           </div>
 
@@ -718,19 +718,19 @@
           <div class="space-y-0">
             <div class="flex justify-between">
               <span>Subtotal:</span>
-              <span>${{ latestOrderReceipt.subtotal.toFixed(2) }}</span>
+              <span>{{ branding.formatMoney(latestOrderReceipt.subtotal) }}</span>
             </div>
             <div v-if="latestOrderReceipt.discountTotal > 0" class="flex justify-between text-emerald-600">
               <span>Discount:</span>
-              <span>-${{ latestOrderReceipt.discountTotal.toFixed(2) }}</span>
+              <span>-{{ branding.formatMoney(latestOrderReceipt.discountTotal) }}</span>
             </div>
             <div class="flex justify-between">
               <span>Tax:</span>
-              <span>${{ latestOrderReceipt.taxTotal.toFixed(2) }}</span>
+              <span>{{ branding.formatMoney(latestOrderReceipt.taxTotal) }}</span>
             </div>
             <div class="flex justify-between font-semibold text-sm pt-2">
               <span>TOTAL DUE:</span>
-              <span>${{ latestOrderReceipt.totalDue.toFixed(2) }}</span>
+              <span>{{ branding.formatMoney(latestOrderReceipt.totalDue) }}</span>
             </div>
           </div>
 
@@ -739,19 +739,18 @@
           <div class="space-y-0">
             <div class="flex justify-between">
               <span>Amount Paid:</span>
-              <span>${{ latestOrderReceipt.totalPaid.toFixed(2) }}</span>
+              <span>{{ branding.formatMoney(latestOrderReceipt.totalPaid) }}</span>
             </div>
             <div class="flex justify-between font-semibold text-emerald-600">
               <span>Change Given:</span>
-              <span>${{ latestOrderReceipt.changeDue.toFixed(2) }}</span>
+              <span>{{ branding.formatMoney(latestOrderReceipt.changeDue) }}</span>
             </div>
           </div>
 
           <div class="border-t border-dashed border-neutral-400 my-2" />
 
           <div class="text-center text-xs space-y-0 text-neutral-500">
-            <div>Thank you for shopping with Invostar!</div>
-            <div>Return within 30 days with receipt.</div>
+            <div class="whitespace-pre-line">{{ branding.data.receipt_footer }}</div>
             <div class="pt-2 text-2xs font-mono break-all">HASH: {{ latestOrderReceipt.receiptHash }}</div>
           </div>
         </div>
@@ -807,7 +806,7 @@
             >
               <div>
                 <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                  {{ p.customer.name }} &bull; ${{ p.totalDue.toFixed(2) }}
+                  {{ p.customer.name }} &bull; {{ money(p.totalDue) }}
                 </div>
                 <div class="text-xs text-neutral-500 mt-0">
                   {{ p.items.length }} line items &bull; Held at {{ p.parkedAt }}
@@ -865,9 +864,9 @@
 
           <div v-if="lastZReport" class="px-4 py-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/30 text-xs text-neutral-700 dark:text-neutral-300 space-y-2">
             <div class="font-semibold text-neutral-800 dark:text-neutral-200">Last shift closed</div>
-            <div>Expected ${{ lastZReport.expectedCash.toFixed(2) }} · Counted ${{ lastZReport.countedCash.toFixed(2) }}</div>
+            <div>Expected {{ money(lastZReport.expectedCash) }} · Counted {{ money(lastZReport.countedCash) }}</div>
             <div :class="lastZReport.variance === 0 ? 'text-status-success' : 'text-status-danger'">
-              Variance {{ lastZReport.variance >= 0 ? '+' : '-' }}${{ Math.abs(lastZReport.variance).toFixed(2) }}
+              Variance {{ lastZReport.variance >= 0 ? '+' : '-' }}{{ money(Math.abs(lastZReport.variance)) }}
             </div>
           </div>
 
@@ -946,31 +945,31 @@
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Opening Float</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ register.session.openingFloat.toFixed(2) }}
+                {{ money(register.session.openingFloat) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash In Drawer</span>
               <span class="text-base font-semibold font-mono text-emerald-600 dark:text-emerald-400">
-                ${{ register.expectedCash.toFixed(2) }}
+                {{ money(register.expectedCash) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Total Cash Sales</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ register.session.totalCashSales.toFixed(2) }}
+                {{ money(register.session.totalCashSales) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Safe Drops (Transfers)</span>
               <span class="text-base font-semibold font-mono text-amber-600 dark:text-amber-400">
-                ${{ register.session.totalSafeDrops.toFixed(2) }}
+                {{ money(register.session.totalSafeDrops) }}
               </span>
             </div>
             <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700">
               <span class="text-xs text-neutral-500 block">Cash Refunds</span>
               <span class="text-base font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ register.session.totalCashRefunds.toFixed(2) }}
+                {{ money(register.session.totalCashRefunds) }}
               </span>
             </div>
           </div>
@@ -983,7 +982,7 @@
                 v-model.number="safeDropAmount"
                 type="number"
                 step="1"
-                placeholder="Drop amount ($)"
+                :placeholder="branding.withCurrency('Drop amount')"
                 class="flex-1 px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
               />
               <button
@@ -1254,6 +1253,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import { usePosCartStore, type CustomerInfo, type CartLineItem, type PackagingUnitOption } from '~/stores/posCart'
@@ -1262,6 +1262,7 @@ import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
+
 
 export interface POSProductItem {
   variantId: string
@@ -1294,6 +1295,10 @@ const isLoadingCustomers = ref(false)
 // Modals
 const showPaymentModal = ref(false)
 const showReceiptModal = ref(false)
+const branding = useBrandingStore()
+const money = branding.formatMoney
+const receiptLogo = computed(() => branding.data.logos.receipt || branding.data.logos.document)
+onMounted(() => branding.load())
 const showParkedModal = ref(false)
 const showShiftModal = ref(false)
 const showCustomerModal = ref(false)
@@ -1348,6 +1353,7 @@ interface LatestReceipt {
   totalPaid: number
   changeDue: number
   receiptHash: string
+  issuedAt: Date
 }
 const latestOrderReceipt = ref<LatestReceipt | null>(null)
 
@@ -1550,7 +1556,7 @@ async function fetchCustomers() {
 
 // Tender Options definition
 const tenderOptions = [
-  { id: 'cash' as const, label: 'Cash Drawer', icon: 'ri-money-dollar-circle-line' },
+  { id: 'cash' as const, label: 'Cash Drawer', icon: 'ri-wallet-3-line' },
   { id: 'card' as const, label: 'Credit / EMV Card', icon: 'ri-bank-card-line' },
   { id: 'qr' as const, label: 'Dynamic QR / UPI', icon: 'ri-qr-code-line' },
   { id: 'credit' as const, label: 'Customer Store Credit', icon: 'ri-account-pin-box-line' },
@@ -1743,6 +1749,7 @@ async function runFinalizeSale() {
     }
     latestOrderReceipt.value = {
       receiptNumber: res.receiptNumber,
+      issuedAt: new Date(),
       customerName: custNameSnapshot,
       items: itemsSnapshot,
       subtotal: subtotalSnapshot,
@@ -1908,4 +1915,3 @@ onUnmounted(() => {
   }
 })
 </script>
-

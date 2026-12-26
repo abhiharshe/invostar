@@ -202,7 +202,7 @@
               </td>
 
               <td class="py-4 px-6 text-right font-mono text-neutral-500 dark:text-neutral-400">
-                ${{ formatMoney(entry.unit_cost) }}
+                {{ money(entry.unit_cost) }}
               </td>
 
               <td class="py-4 px-6 font-mono text-neutral-400">
@@ -224,6 +224,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
@@ -236,6 +237,8 @@ import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vu
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseToggle from '~/components/common/BaseToggle.vue'
+
+const money = useBrandingStore().formatMoney
 
 definePageMeta({
   layout: 'default',

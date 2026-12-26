@@ -1,5 +1,21 @@
 # Project State & Implementation Specification
 
+## Reports show real figures or empty states (2026-12-26, `feat/primary-branch-warehouse`, uncommitted)
+- Every report endpoint and CSV/thermal export reads the organization's records; no rows gives an empty result and a failed query a 500. The 60% COGS estimate is gone (COGS is what the journal holds). The built-in samples remain only for `db == nil` (old unit tests).
+- Fixed: the Z-report query (`users.name` does not exist) and the 3-way match query (wrong columns, no `vendor_bill_items` table) always failed and returned samples. The match is now per bill: ordered, received, billed and the flag set at bill entry. The Z-report uses the POS shift-close arithmetic. ABC lists sold items only and grades a single product A.
+- Reports page: removed the filter drawer (no report accepts filters), invented trend and status badges, the FIFO column and rows that were always zero. The Z-slip is the latest shift; CSV export sends the sign-in token (also on the dashboard, whose average basket now shows).
+- OPEN: no date/branch/cashier filters; sales totals do not deduct POS refunds or credit notes, and tax does not deduct credit or debit notes; product ranking and hourly figures are POS only; hourly and "today" figures use the database's time zone; manager overrides and cash drawer openings are not recorded, so those logs are empty; balance sheet equity is still assets less liabilities; no per-line billed quantities.
+
+## Branding, locale and printing (2026-12-25, `feat/primary-branch-warehouse`, uncommitted)
+- Migration `000027_organization_logos`: app, document and POS receipt logos (PNG/JPEG/WebP, 512 KB, stored in Postgres). `GET /settings/branding` is open to signed-in users; changes need `settings:general:manage`.
+- System Preferences sets time zone (moved from Organization Profile), date and time format, business address, phone, email and payment instructions. Tax invoice, quotation, purchase order and POS receipt use them; the hardcoded company details and bank account are gone.
+- Currency: documents show their own `currency_code` (the POS receipt the organization's). New quotations, invoices, purchase orders (incl. auto-reorder) and bills default to the organization's currency instead of `USD`.
+- App screens use the same formatter (2026-12-25): document rows in the record's currency (credit notes, debit notes, proformas and GRNs now return `currency_code`), totals, balances, stock and accounting in the organization's. The dashboard no longer starts with invented figures. Fixed: the Proforma tab crashed once a proforma existed (`statusBadgeVariant` was never defined). `vue-tsc` is not installed, so templates are not type-checked.
+- Fixed: quotation and purchase order printing produced blank pages. One `data-print-area` rule in `main.css` now handles all print views.
+- OPEN: no print view for credit notes, proforma invoices or delivery challans; documents saved as `USD` by the old form default are not converted; other screens still format dates in the browser's zone; the dashboard receipt reprint and Z-report are stubs.
+## Main branch and main warehouse (2026-12-25, `feat/primary-branch-warehouse`, uncommitted)
+Migration `000026_primary_branch_warehouse` adds `is_primary` to `branches` and `warehouses` (one per organization, always active). Onboarding, the essential seed and `testdb` set it; existing organizations are backfilled (onboarding headquarters, else oldest active). Settings update/delete answer `409 PRIMARY_PROTECTED`; the UI shows a Main badge and hides deactivation. Also: confirm dialogs show their title in the header, and the settings sidebar is more compact.
+
 ## Review fixes (2026-12-23, `feat/sales-proforma-quotes`, uncommitted)
 Migration `000025_quotation_link_and_batch_movements`; regression tests in `*_db_test.go` for each item.
 - One invoice per quotation (`invoices.quotation_id`, unique). `POST /crm/proforma` with a quotation takes its figures and marks it converted; `/crm/quotations/{id}/convert-invoice` now goes through `billing.IssueInvoiceFromQuotationTx` (status check, stock, journals), which closes the first half of the Task 6.7 OPEN (1) note.

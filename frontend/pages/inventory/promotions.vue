@@ -498,7 +498,7 @@
             <BaseInput
               v-model="promoForm.min_order_subtotal"
               type="number"
-              label="Minimum Order Subtotal ($)"
+              :label="withCurrency('Minimum Order Subtotal')"
               placeholder="0.00"
             />
 
@@ -514,7 +514,7 @@
               <BaseInput
                 v-model="promoForm.max_discount_cap"
                 type="number"
-                label="Maximum Discount Cap ($)"
+                :label="withCurrency('Maximum Discount Cap')"
                 placeholder="e.g. 25.00"
               />
             </template>
@@ -524,7 +524,7 @@
               <BaseInput
                 v-model="promoForm.discount_flat_amount"
                 type="number"
-                label="Flat Discount Amount ($)"
+                :label="withCurrency('Flat Discount Amount')"
                 placeholder="e.g. 10.00"
                 required
               />
@@ -672,6 +672,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
@@ -683,6 +684,9 @@ import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 definePageMeta({
   layout: 'default',
@@ -754,7 +758,7 @@ const deleteConfirmMessage = computed(() => {
 const promoTypeOptions: SelectOption[] = [
   { label: 'All Types', value: '' },
   { label: 'Percentage (%)', value: 'percentage_discount' },
-  { label: 'Flat Discount ($)', value: 'flat_discount' },
+  { label: 'Flat Discount', value: 'flat_discount' },
   { label: 'Buy X Get Y (BXGY)', value: 'bxgy' },
 ]
 
@@ -766,7 +770,7 @@ const statusOptions: SelectOption[] = [
 
 const typeSelectOptions: SelectOption[] = [
   { label: 'Percentage Discount (%)', value: 'percentage_discount' },
-  { label: 'Flat Dollar Savings ($)', value: 'flat_discount' },
+  { label: 'Flat Amount Savings', value: 'flat_discount' },
   { label: 'Buy X Get Y (BXGY)', value: 'bxgy' },
 ]
 
@@ -836,7 +840,7 @@ function getPromoIcon(type: string): string {
     case 'percentage_discount':
       return 'ri-percent-line'
     case 'flat_discount':
-      return 'ri-money-dollar-circle-line'
+      return 'ri-wallet-3-line'
     case 'bxgy':
       return 'ri-gift-line'
     default:
@@ -855,14 +859,14 @@ function formatRuleSummary(promo: any): string {
 
   if (promo.promotion_type === 'percentage_discount') {
     const pct = rule.discount_percentage || 10
-    const min = Number(rule.min_order_subtotal) > 0 ? ` (min $${rule.min_order_subtotal})` : ''
-    const cap = rule.max_discount_cap ? `, cap $${rule.max_discount_cap}` : ''
+    const min = Number(rule.min_order_subtotal) > 0 ? ` (min ${money(rule.min_order_subtotal)})` : ''
+    const cap = rule.max_discount_cap ? `, cap ${money(rule.max_discount_cap)}` : ''
     return `${pct}% off order${min}${cap}`
   }
   if (promo.promotion_type === 'flat_discount') {
     const amt = rule.discount_flat_amount || 5
-    const min = Number(rule.min_order_subtotal) > 0 ? ` on orders over $${rule.min_order_subtotal}` : ''
-    return `$${Number(amt).toFixed(2)} off${min}`
+    const min = Number(rule.min_order_subtotal) > 0 ? ` on orders over ${money(rule.min_order_subtotal)}` : ''
+    return `${money(amt)} off${min}`
   }
   if (promo.promotion_type === 'bxgy') {
     const buy = rule.buy_quantity || 2

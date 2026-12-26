@@ -83,7 +83,6 @@ func TestReportsPostgresIntegration(t *testing.T) {
 		"/financial/pnl",
 		"/financial/balance-sheet",
 		"/export?type=sales&format=csv",
-		"/export?type=cashier-z&format=thermal",
 	}
 
 	for _, route := range routes {

@@ -52,7 +52,7 @@
           <i class="ri-bank-card-line text-lg text-primary" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          ${{ formatCurrency(metrics.total_credit_limit) }}
+          {{ money(metrics.total_credit_limit) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Approved organizational credit</span>
       </BaseCard>
@@ -63,7 +63,7 @@
           <i class="ri-time-line text-lg text-amber-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-amber-600 dark:text-amber-400">
-          ${{ formatCurrency(metrics.total_outstanding_balance) }}
+          {{ money(metrics.total_outstanding_balance) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Active commercial receivables</span>
       </BaseCard>
@@ -190,7 +190,7 @@
                 <div class="space-y-1">
                   <div class="flex items-center justify-between text-2xs">
                     <span class="font-mono text-neutral-700 dark:text-neutral-300">
-                      ${{ formatCurrency(cust.current_balance) }} / ${{ formatCurrency(cust.credit_limit) }}
+                      {{ money(cust.current_balance) }} / {{ money(cust.credit_limit) }}
                     </span>
                     <span
                       :class="[
@@ -397,7 +397,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-neutral-200 dark:border-neutral-800 pt-4">
               <div>
                 <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-                  Authorized Credit Limit ($)
+                  {{ withCurrency('Authorized Credit Limit') }}
                 </label>
                 <input
                   v-model.number="form.credit_limit"
@@ -567,14 +567,14 @@
             <BaseCard class="p-4 space-y-1">
               <div class="text-2xs text-neutral-500 uppercase tracking-wider font-medium">Credit Limit</div>
               <div class="text-lg font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                ${{ formatCurrency(selectedCustomer.credit_limit) }}
+                {{ money(selectedCustomer.credit_limit) }}
               </div>
             </BaseCard>
 
             <BaseCard class="p-4 space-y-1">
               <div class="text-2xs text-neutral-500 uppercase tracking-wider font-medium">Current Balance</div>
               <div class="text-lg font-semibold font-mono text-amber-600 dark:text-amber-400">
-                ${{ formatCurrency(selectedCustomer.current_balance) }}
+                {{ money(selectedCustomer.current_balance) }}
               </div>
             </BaseCard>
           </div>
@@ -676,9 +676,13 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 interface Customer {
   id: string
@@ -784,10 +788,6 @@ const filteredCustomers = computed(() => {
     return true
   })
 })
-
-function formatCurrency(val: number): string {
-  return (val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
 
 function formatAddress(addr?: Record<string, string>): string {
   if (!addr || !addr.street) return 'No address on file'

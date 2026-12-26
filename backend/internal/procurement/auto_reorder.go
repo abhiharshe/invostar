@@ -145,6 +145,12 @@ func (h *Handler) AutoReorderDraftPOs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	baseCurrency, err := accounting.BaseCurrency(ctx, tx, orgID)
+	if err != nil {
+		slog.Error("loading base currency for auto-reorder", "error", err, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load the organization currency")
+		return
+	}
 	deliveryDate := time.Now().UTC().AddDate(0, 0, 7)
 	year := time.Now().UTC().Year()
 	results := make([]autoReorderPOResult, 0, len(whOrder))
@@ -171,8 +177,8 @@ func (h *Handler) AutoReorderDraftPOs(w http.ResponseWriter, r *http.Request) {
 				id, organization_id, vendor_id, warehouse_id, po_number,
 				expected_delivery_date, subtotal_amount, tax_amount, total_amount,
 				currency_code, exchange_rate, status, created_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,'USD',1,'draft',NOW())
-		`, poID, orgID, vendorID, whID, poNumber, deliveryDate, subtotal, total); err != nil {
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,1,'draft',NOW())
+		`, poID, orgID, vendorID, whID, poNumber, deliveryDate, subtotal, total, baseCurrency); err != nil {
 			slog.Error("inserting auto-reorder draft PO", "error", err)
 			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to create draft purchase order")
 			return

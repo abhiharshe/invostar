@@ -72,6 +72,9 @@ type GoodsReceivedNote struct {
 	WarehouseID        uuid.UUID       `json:"warehouse_id"`
 	GRNNumber          string          `json:"grn_number"`
 	VendorName         string          `json:"vendor_name,omitempty"`
+	// The purchase order's: landed costs are entered in its currency.
+	CurrencyCode       string          `json:"currency_code,omitempty"`
+	ExchangeRate       decimal.Decimal `json:"exchange_rate"`
 	LandedCostFreight  decimal.Decimal `json:"landed_cost_freight"`
 	LandedCostCustoms  decimal.Decimal `json:"landed_cost_customs"`
 	Status             string          `json:"status"` // verified
@@ -141,6 +144,7 @@ type DebitNote struct {
 	VendorID        uuid.UUID       `json:"vendor_id"`
 	VendorName      string          `json:"vendor_name"`
 	DebitNoteNumber string          `json:"debit_note_number"`
+	CurrencyCode    string          `json:"currency_code,omitempty"` // the bill's
 	TotalAmount     decimal.Decimal `json:"total_amount"`
 	Reason          string          `json:"reason"`
 	Status          string          `json:"status"` // issued, applied_to_bill, refunded
@@ -572,7 +576,13 @@ func (h *Handler) CreatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 
 		currencyCode := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
 		if currencyCode == "" {
-			currencyCode = "USD"
+			base, baseErr := accounting.BaseCurrency(ctx, tx, orgID)
+			if baseErr != nil {
+				slog.Error("loading purchase order currency", "error", baseErr, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load the organization currency")
+				return
+			}
+			currencyCode = base
 		}
 		exchangeRate := req.ExchangeRate
 		if exchangeRate.LessThanOrEqual(decimal.Zero) {
@@ -1165,6 +1175,7 @@ err = tx.QueryRow(ctx, `
 			PurchaseOrderID:   poID,
 			WarehouseID:       warehouseID,
 			GRNNumber:         grnNumber,
+			ExchangeRate:      poRate,
 			LandedCostFreight: req.LandedCostFreight,
 			LandedCostCustoms: req.LandedCostCustoms,
 			Status:            "verified",
@@ -1281,9 +1292,10 @@ func (h *Handler) ListGRNs(w http.ResponseWriter, r *http.Request) {
 			SELECT grn.id, grn.organization_id, grn.purchase_order_id, grn.warehouse_id,
 			       grn.grn_number, COALESCE(v.name, 'Supplier') as vendor_name,
 			       grn.landed_cost_freight, grn.landed_cost_customs,
-			       grn.status, grn.received_at
+			       grn.status, grn.received_at,
+			       COALESCE(po.currency_code, ''), COALESCE(po.exchange_rate, 1)
 			FROM goods_received_notes grn
-			LEFT JOIN purchase_orders po ON po.id = grn.purchase_order_id
+			LEFT JOIN purchase_orders po ON po.id = grn.purchase_order_id AND po.organization_id = grn.organization_id
 			LEFT JOIN vendors v ON v.id = po.vendor_id
 			WHERE grn.organization_id = $1
 		`
@@ -1309,7 +1321,7 @@ func (h *Handler) ListGRNs(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(
 				&g.ID, &g.OrganizationID, &g.PurchaseOrderID, &g.WarehouseID,
 				&g.GRNNumber, &g.VendorName, &g.LandedCostFreight, &g.LandedCostCustoms,
-				&g.Status, &g.ReceivedAt,
+				&g.Status, &g.ReceivedAt, &g.CurrencyCode, &g.ExchangeRate,
 			); err == nil {
 				g.Items = []GRNItem{}
 				list = append(list, &g)
@@ -1429,7 +1441,13 @@ func (h *Handler) CreateVendorBill(w http.ResponseWriter, r *http.Request) {
 
 		billCurrency := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
 		if billCurrency == "" {
-			billCurrency = "USD"
+			base, baseErr := accounting.BaseCurrency(ctx, tx, orgID)
+			if baseErr != nil {
+				slog.Error("loading vendor bill currency", "error", baseErr, "organization_id", orgID)
+				response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load the organization currency")
+				return
+			}
+			billCurrency = base
 		}
 		billRate := req.ExchangeRate
 		// A bill against a PO is in the PO's currency, at the PO's rate unless the bill states one.
@@ -2044,8 +2062,10 @@ func (h *Handler) ListDebitNotes(w http.ResponseWriter, r *http.Request) {
 		rows, err := h.db.Query(r.Context(), `
 			SELECT dn.id, dn.organization_id, dn.vendor_bill_id, dn.vendor_id,
 			       COALESCE(v.name, 'Vendor') as vendor_name, dn.debit_note_number,
-			       dn.total_amount, COALESCE(dn.reason, '') as reason, dn.status, dn.created_at
+			       dn.total_amount, COALESCE(dn.reason, '') as reason, dn.status, dn.created_at,
+			       COALESCE(vb.currency_code, '')
 			FROM debit_notes dn
+			LEFT JOIN vendor_bills vb ON vb.id = dn.vendor_bill_id AND vb.organization_id = dn.organization_id
 			LEFT JOIN vendors v ON v.id = dn.vendor_id
 			WHERE dn.organization_id = $1
 			ORDER BY dn.created_at DESC
@@ -2062,7 +2082,7 @@ func (h *Handler) ListDebitNotes(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(
 				&dn.ID, &dn.OrganizationID, &dn.VendorBillID, &dn.VendorID,
 				&dn.VendorName, &dn.DebitNoteNumber, &dn.TotalAmount,
-				&dn.Reason, &dn.Status, &dn.CreatedAt,
+				&dn.Reason, &dn.Status, &dn.CreatedAt, &dn.CurrencyCode,
 			); err == nil {
 				list = append(list, &dn)
 			}

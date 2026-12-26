@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -33,15 +34,16 @@ type CashierZReport struct {
 	CashierName        string                     `json:"cashier_name"`
 	RegisterName       string                     `json:"register_name"`
 	OpenedAt           time.Time                  `json:"opened_at"`
-	ClosedAt           time.Time                  `json:"closed_at"`
+	ClosedAt           *time.Time                 `json:"closed_at"` // nil while the shift is open
+	Status             string                     `json:"status"`
 	OpeningFloat       decimal.Decimal            `json:"opening_float"`
 	CashSales          decimal.Decimal            `json:"cash_sales"`
 	CashIn             decimal.Decimal            `json:"cash_in"`
 	CashOut            decimal.Decimal            `json:"cash_out"`
 	CashRefunds        decimal.Decimal            `json:"cash_refunds"`
 	ExpectedCash       decimal.Decimal            `json:"expected_cash"`
-	ActualCashCounted  decimal.Decimal            `json:"actual_cash_counted"`
-	Variance           decimal.Decimal            `json:"variance"` // Positive = overage, Negative = shortage
+	ActualCashCounted  *decimal.Decimal           `json:"actual_cash_counted"`
+	Variance           *decimal.Decimal           `json:"variance"` // Positive = overage, Negative = shortage
 	TenderTotals       map[string]decimal.Decimal `json:"tender_totals"`
 	TotalGrossSales    decimal.Decimal            `json:"total_gross_sales"`
 	TotalTaxCollected  decimal.Decimal            `json:"total_tax_collected"`
@@ -75,6 +77,21 @@ type VendorAgingRow struct {
 	PaymentTerms string       `json:"payment_terms"`
 	Buckets      AgingBuckets `json:"buckets"`
 	EarliestDueDate *time.Time `json:"earliest_due_date,omitempty"`
+}
+
+// BillMatchRow compares one vendor bill with its purchase order and goods receipts. Amounts are in
+// the bill's currency.
+type BillMatchRow struct {
+	PONumber      string          `json:"po_number"`
+	GRNNumber     string          `json:"grn_number"` // empty when nothing has been received
+	BillNumber    string          `json:"bill_number"`
+	VendorName    string          `json:"vendor_name"`
+	CurrencyCode  string          `json:"currency_code"`
+	OrderedTotal  decimal.Decimal `json:"ordered_total"`
+	ReceivedValue decimal.Decimal `json:"received_value"`
+	BilledTotal   decimal.Decimal `json:"billed_total"`
+	Status        string          `json:"status"` // FLAGGED, NOT_RECEIVED, NOT_FLAGGED
+	Notes         string          `json:"notes"`
 }
 
 // ThreeWayMatchRow represents audit discrepancy between PO, GRN, and Vendor Bill.
@@ -276,22 +293,24 @@ func (s *Service) CalculateCashierZReport(
 ) CashierZReport {
 	// ExpectedCash = OpeningFloat + CashSales + CashIn - CashOut - CashRefunds
 	expectedCash := openingFloat.Add(cashSales).Add(cashIn).Sub(cashOut).Sub(cashRefunds)
-	variance := actualCashCounted.Sub(expectedCash)
+	variance := actualCashCounted.Sub(expectedCash).Round(2)
+	counted := actualCashCounted.Round(2)
 
 	return CashierZReport{
 		ShiftID:            shiftID,
 		CashierName:        cashier,
 		RegisterName:       register,
 		OpenedAt:           openedAt,
-		ClosedAt:           closedAt,
+		ClosedAt:           &closedAt,
+		Status:             "closed",
 		OpeningFloat:       openingFloat.Round(2),
 		CashSales:          cashSales.Round(2),
 		CashIn:             cashIn.Round(2),
 		CashOut:            cashOut.Round(2),
 		CashRefunds:        cashRefunds.Round(2),
 		ExpectedCash:       expectedCash.Round(2),
-		ActualCashCounted:  actualCashCounted.Round(2),
-		Variance:           variance.Round(2),
+		ActualCashCounted:  &counted,
+		Variance:           &variance,
 		TenderTotals:       tenders,
 		TotalGrossSales:    grossSales.Round(2),
 		TotalTaxCollected:  tax.Round(2),
@@ -467,7 +486,7 @@ func (s *Service) CalculateBalanceSheet(
 }
 
 // GenerateThermalZReport generates an 80mm ESC/POS monospaced text slip for cashier settlement.
-func (s *Service) GenerateThermalZReport(rep CashierZReport, storeName string) string {
+func (s *Service) GenerateThermalZReport(rep CashierZReport, storeName, currency string) string {
 	var b strings.Builder
 	width := 42
 	line := strings.Repeat("=", width)
@@ -481,48 +500,63 @@ func (s *Service) GenerateThermalZReport(rep CashierZReport, storeName string) s
 		return strings.Repeat(" ", pad) + txt
 	}
 
-	row := func(label, val string) string {
+	row := func(label, val string) {
 		space := width - len(label) - len(val)
 		if space < 1 {
 			space = 1
 		}
-		return label + strings.Repeat(" ", space) + val
+		b.WriteString(label + strings.Repeat(" ", space) + val + "\n")
+	}
+	money := func(label string, amount decimal.Decimal) {
+		row(label, currency+" "+amount.StringFixed(2))
 	}
 
+	title := "FINAL SETTLEMENT"
+	if rep.ClosedAt == nil {
+		title = "SHIFT STILL OPEN"
+	}
 	b.WriteString(line + "\n")
 	b.WriteString(center(strings.ToUpper(storeName)) + "\n")
 	b.WriteString(center("CASHIER SHIFT Z-REPORT") + "\n")
-	b.WriteString(center("FINAL SETTLEMENT") + "\n")
+	b.WriteString(center(title) + "\n")
 	b.WriteString(line + "\n")
-	b.WriteString(row("Shift ID:", rep.ShiftID.String()[:8]) + "\n")
-	b.WriteString(row("Register:", rep.RegisterName) + "\n")
-	b.WriteString(row("Cashier:", rep.CashierName) + "\n")
-	b.WriteString(row("Opened:", rep.OpenedAt.Format("02-Jan-06 15:04")) + "\n")
-	b.WriteString(row("Closed:", rep.ClosedAt.Format("02-Jan-06 15:04")) + "\n")
-	b.WriteString(dash + "\n")
-	b.WriteString(row("Opening Float:", "$"+rep.OpeningFloat.StringFixed(2)) + "\n")
-	b.WriteString(row("Cash Sales:", "$"+rep.CashSales.StringFixed(2)) + "\n")
-	b.WriteString(row("Cash In / Drops:", "$"+rep.CashIn.StringFixed(2)) + "\n")
-	b.WriteString(row("Cash Out / Payouts:", "-$"+rep.CashOut.StringFixed(2)) + "\n")
-	b.WriteString(row("Cash Refunds:", "-$"+rep.CashRefunds.StringFixed(2)) + "\n")
-	b.WriteString(dash + "\n")
-	b.WriteString(row("EXPECTED CASH:", "$"+rep.ExpectedCash.StringFixed(2)) + "\n")
-	b.WriteString(row("ACTUAL COUNTED:", "$"+rep.ActualCashCounted.StringFixed(2)) + "\n")
-	variancePrefix := ""
-	if rep.Variance.IsPositive() {
-		variancePrefix = "+"
+	row("Shift ID:", rep.ShiftID.String()[:8])
+	row("Register:", rep.RegisterName)
+	row("Cashier:", rep.CashierName)
+	row("Opened:", rep.OpenedAt.Format("02-Jan-06 15:04"))
+	if rep.ClosedAt != nil {
+		row("Closed:", rep.ClosedAt.Format("02-Jan-06 15:04"))
 	}
-	b.WriteString(row("VARIANCE (OVER/SHORT):", variancePrefix+"$"+rep.Variance.StringFixed(2)) + "\n")
+	b.WriteString(dash + "\n")
+	money("Opening Float:", rep.OpeningFloat)
+	money("Cash Sales:", rep.CashSales)
+	money("Safe Drops:", rep.CashOut.Neg())
+	money("Cash Refunds:", rep.CashRefunds.Neg())
+	b.WriteString(dash + "\n")
+	money("EXPECTED CASH:", rep.ExpectedCash)
+	if rep.ActualCashCounted != nil {
+		money("ACTUAL COUNTED:", *rep.ActualCashCounted)
+	}
+	if rep.Variance != nil {
+		money("VARIANCE (OVER/SHORT):", *rep.Variance)
+	}
 	b.WriteString(dash + "\n")
 	b.WriteString(center("NON-CASH TENDER BREAKDOWN") + "\n")
-	for tender, amount := range rep.TenderTotals {
-		b.WriteString(row(tender+":", "$"+amount.StringFixed(2)) + "\n")
+	tenders := make([]string, 0, len(rep.TenderTotals))
+	for tender := range rep.TenderTotals {
+		if !strings.EqualFold(tender, "cash") {
+			tenders = append(tenders, tender)
+		}
+	}
+	sort.Strings(tenders)
+	for _, tender := range tenders {
+		money(tender+":", rep.TenderTotals[tender])
 	}
 	b.WriteString(dash + "\n")
-	b.WriteString(row("Gross Sales:", "$"+rep.TotalGrossSales.StringFixed(2)) + "\n")
-	b.WriteString(row("Discounts Given:", "$"+rep.TotalDiscountGiven.StringFixed(2)) + "\n")
-	b.WriteString(row("Tax Collected:", "$"+rep.TotalTaxCollected.StringFixed(2)) + "\n")
-	b.WriteString(row(fmt.Sprintf("Voids (%d items):", rep.VoidCount), "$"+rep.TotalVoidAmount.StringFixed(2)) + "\n")
+	money("Gross Sales:", rep.TotalGrossSales)
+	money("Discounts Given:", rep.TotalDiscountGiven)
+	money("Tax Collected:", rep.TotalTaxCollected)
+	money(fmt.Sprintf("Voids (%d orders):", rep.VoidCount), rep.TotalVoidAmount)
 	b.WriteString(line + "\n")
 	b.WriteString(center("*** END OF Z-REPORT ***") + "\n")
 	b.WriteString(line + "\n")

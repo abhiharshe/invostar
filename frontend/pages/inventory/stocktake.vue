@@ -185,7 +185,7 @@
                 <td v-if="showExpected" :class="['py-4 px-4 text-right font-medium', varianceClass(l.variance_qty)]">
                   {{ l.variance_qty ?? '—' }}
                 </td>
-                <td v-if="showExpected" :class="['py-4 px-4 text-right', varianceClass(l.variance_value)]">{{ l.variance_value ?? '—' }}</td>
+                <td v-if="showExpected" :class="['py-4 px-4 text-right', varianceClass(l.variance_value)]">{{ l.variance_value == null ? '—' : money(l.variance_value) }}</td>
                 <td class="py-4 px-4 text-right" v-if="showExpected">
                   <span class="text-neutral-700 dark:text-neutral-300">{{ l.current_qty }}</span>
                   <BaseBadge v-if="hasDrift(l)" variant="warning" size="sm" label="drift" class="ml-2" />
@@ -260,6 +260,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { usePermissions } from '~/composables/usePermissions'
@@ -271,6 +272,8 @@ import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vu
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
+
+const money = useBrandingStore().formatMoney
 
 definePageMeta({ layout: 'default' })
 
