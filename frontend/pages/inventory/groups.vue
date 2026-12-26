@@ -53,7 +53,7 @@
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <BaseCard>
         <div class="flex items-center gap-4">
-          <div class="w-10 h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-[#766a7a] dark:text-[#a093a4]">
+          <div class="w-10 h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-primary dark:text-primary-soft">
             <i class="ri-shapes-line text-lg" />
           </div>
           <div>
@@ -193,7 +193,7 @@
             >
               <td class="px-6 py-4">
                 <div class="flex items-start gap-3">
-                  <div class="w-8 h-8 rounded-lg bg-[#766a7a]/10 dark:bg-[#766a7a]/20 flex items-center justify-center text-[#766a7a] dark:text-[#a093a4] shrink-0 mt-0.5">
+                  <div class="w-8 h-8 rounded-lg bg-primary/10 dark:bg-primary/20 flex items-center justify-center text-primary dark:text-primary-soft shrink-0 mt-0.5">
                     <i :class="[groupTypeIcon(grp.group_type), 'text-base']" />
                   </div>
                   <div>
@@ -216,7 +216,7 @@
 
               <td class="px-6 py-4">
                 <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
-                  <i class="ri-list-check-2 text-xs text-[#766a7a]" />
+                  <i class="ri-list-check-2 text-xs text-primary" />
                   {{ grp.total_components || 0 }} items
                 </span>
               </td>
@@ -369,7 +369,7 @@
               <input
                 v-model="groupForm.auto_explode_in_pos"
                 type="checkbox"
-                class="rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a]"
+                class="rounded border-neutral-300 text-primary focus:ring-primary"
               />
               <div>
                 <span class="text-xs font-medium text-neutral-900 dark:text-neutral-100">Auto-Explode in POS</span>
@@ -381,7 +381,7 @@
               <input
                 v-model="groupForm.is_active"
                 type="checkbox"
-                class="rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a]"
+                class="rounded border-neutral-300 text-primary focus:ring-primary"
               />
               <div>
                 <span class="text-xs font-medium text-neutral-900 dark:text-neutral-100">Active Status</span>
@@ -524,7 +524,7 @@
           </div>
           <div>
             <div class="text-neutral-400 font-medium">Selling Price</div>
-            <div class="font-semibold text-[#766a7a] dark:text-[#a093a4] mt-0.5">{{ money(selectedDetailGroup.calculated_price) }}</div>
+            <div class="font-semibold text-primary dark:text-primary-soft mt-0.5">{{ money(selectedDetailGroup.calculated_price) }}</div>
           </div>
           <div>
             <div class="text-neutral-400 font-medium">Max Assemblable</div>

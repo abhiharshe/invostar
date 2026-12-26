@@ -100,12 +100,8 @@ const (
 	AccountingFiscalYearManage = "accounting:fiscal_year:manage"
 )
 
-// Collaboration & Support Desk
+// Support Desk
 const (
-	ChatChannelCreate   = "chat:channel:create"
-	ChatBroadcastSend   = "chat:broadcast:send"
-	ChatMessageView     = "chat:message:view"
-	ChatMessageSend     = "chat:message:send"
 	TicketsTicketView   = "tickets:ticket:view"
 	TicketsTicketManage = "tickets:ticket:manage"
 )
@@ -203,10 +199,6 @@ var Registry = []PermissionDef{
 	{AccountingAssetManage, "accounting", "asset", "manage", "Manage Fixed Assets", "Post depreciation and dispose fixed assets"},
 	{AccountingFiscalYearManage, "accounting", "fiscal_year", "manage", "Manage Fiscal Years", "Create and close fiscal years"},
 	// Collaboration & Support Desk
-	{ChatChannelCreate, "chat", "channel", "create", "Create Chat Channels", "Open department, branch, or transaction chat rooms"},
-	{ChatBroadcastSend, "chat", "broadcast", "send", "Send Announcements", "Broadcast high-priority alerts to store staff"},
-	{ChatMessageView, "chat", "message", "view", "View Chat Messages", "Read team chat channels and messages"},
-	{ChatMessageSend, "chat", "message", "send", "Send Chat Messages", "Post messages to team chat channels"},
 	{TicketsTicketView, "tickets", "ticket", "view", "View Support Tickets", "Access internal and customer support escalations"},
 	{TicketsTicketManage, "tickets", "ticket", "manage", "Manage Support Tickets", "Assign, update priority, and resolve support tickets"},
 	// RBAC, Settings & Audit

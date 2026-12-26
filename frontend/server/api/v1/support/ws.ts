@@ -1,5 +1,5 @@
-// The catch-all /api proxy is plain HTTP and cannot upgrade a connection, so support chat's
-// WebSocket is relayed to the backend here.
+// The catch-all /api proxy is plain HTTP and cannot upgrade a connection, so the support desk's
+// ticket-status WebSocket is relayed to the backend here.
 type Relay = { socket: WebSocket; queue: string[] }
 
 const relays = new Map<string, Relay>()

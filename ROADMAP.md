@@ -25,7 +25,7 @@ It unifies **two distinct sales channels** under one roof:
 - **Multi-Tier UOM & Packaging Engine:** Seamless conversion between Base/Stocking units, Purchase packaging (e.g. Pallets/Cartons), and Sales packaging (e.g. Boxes/Pieces).
 - **Comprehensive Promotions & BXGY Engine:** Real-time discounts, coupon codes, combos, volume tiered pricing, and "Buy X Get Y" offers.
 - **Dynamic RBAC & Security:** Roles are dynamically created and managed at runtime with granular `<domain>:<resource>:<action>` permissions and branch-level scoping.
-- **Embedded Team Collaboration:** Real-time internal chat for branch staff and transaction-linked discussions, paired with a complete support ticket desk.
+- **Support Desk:** A support ticket desk with SLA tracking.
 - **Strict Financial & Audit Rigor:** Every financial event posts to a balanced double-entry ledger ($\text{Debits} \equiv \text{Credits}$); all stock movements are tracked in an append-only ledger.
 - **Dynamic Tax Compliance:** Configurable calculation engine supporting Flat VAT, split GST (CGST/SGST/IGST), US/Canadian sales taxes, compound taxes, and tax-inclusive/exclusive pricing.
 
@@ -107,11 +107,7 @@ It unifies **two distinct sales channels** under one roof:
 - Multi-scope assignments (branch-specific roles vs organization-wide roles).
 - Manager step-up authorization flow (PIN/Card swipe override for cashier discounts or voids).
 
-### 3.8 Real-Time Team Chat & Support Ticket Desk
-- **Internal Team Messaging:**
-  - Real-time communication via WebSockets across all branches.
-  - Channel types: Store/Branch channels, Department channels, and Direct 1-on-1 messages.
-  - **Contextual Transaction Threads:** Live chat discussions attached directly to a specific POS order, Stock Transfer, or Vendor Invoice.
+### 3.8 Support Ticket Desk
 - **Enterprise Support Ticketing:**
   - Handles internal escalations (POS register hardware issue, stock variance) and customer tickets (email, portal, return requests).
   - SLA tracking and priority levels (`Low`, `Medium`, `High`, `Urgent`).
@@ -204,9 +200,8 @@ It unifies **two distinct sales channels** under one roof:
 - Vendor purchase orders, Goods Received Notes (GRN), and landed cost allocations.
 - Dynamic Multi-Tax engine (VAT, split GST, compound taxes, inclusive/exclusive pricing).
 
-### Phase 5: Team Chat & Support Desk
+### Phase 5: Support Desk
 - Notification service: Transactional SMTP email outbox and delivery.
-- Collaboration microservice: WebSocket-powered internal team chat, branch channels, and transaction threads.
 - Support ticketing state machine with SLA tracking and customer/internal routing.
 
 ### Phase 6: Double-Entry Accounting, Financial Years & Reports

@@ -60,29 +60,16 @@ func TestWebSocketHubBroadcastAndTenantIsolation(t *testing.T) {
 		return ev, err
 	}
 
-	// Drain initial online presence event on A.
-	ev, err := readEv(connA)
-	if err != nil || ev.Type != "user:presence:update" {
-		t.Fatalf("expected user:presence:update on A, got %+v err=%v", ev, err)
+	// The handler registers each client just after the handshake.
+	registered := func() bool {
+		h.hub.mu.RLock()
+		defer h.hub.mu.RUnlock()
+		return len(h.hub.clients[orgA]) == 1 && len(h.hub.clients[orgB]) == 1
 	}
-	// Drain initial online presence event on B.
-	if _, err := readEv(connB); err != nil {
-		t.Fatalf("expected user:presence:update on B: %v", err)
-	}
-
-	// Send typing indicator on A; A should receive it, B should not.
-	chID := uuid.New()
-	if err := connA.WriteJSON(map[string]any{
-		"type":       "chat:typing:indicator",
-		"channel_id": chID,
-		"is_typing":  true,
-	}); err != nil {
-		t.Fatalf("write typing: %v", err)
-	}
-
-	ev, err = readEv(connA)
-	if err != nil || ev.Type != "chat:typing:indicator" {
-		t.Fatalf("expected chat:typing:indicator on A, got %+v err=%v", ev, err)
+	for deadline := time.Now().Add(2 * time.Second); !registered(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("clients were not registered")
+		}
 	}
 
 	// Broadcast a ticket:status:changed to orgA; A receives it, B times out.
@@ -94,7 +81,7 @@ func TestWebSocketHubBroadcastAndTenantIsolation(t *testing.T) {
 		Payload:        map[string]any{"id": tkID, "status": "resolved"},
 	})
 
-	ev, err = readEv(connA)
+	ev, err := readEv(connA)
 	if err != nil || ev.Type != "ticket:status:changed" {
 		t.Fatalf("expected ticket:status:changed on A, got %+v err=%v", ev, err)
 	}

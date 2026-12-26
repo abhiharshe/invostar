@@ -670,7 +670,7 @@
           </div>
 
           <!-- Net Settlement Column -->
-          <div class="p-4 rounded-sm border border-primary/30 space-y-4 bg-primary-tint/30 dark:bg-primary/10">
+          <div class="p-4 rounded-sm border border-primary/30 space-y-4 bg-primary-surface/30 dark:bg-primary/10">
             <div class="flex items-center justify-between text-primary font-medium text-xs">
               <span>Output Tax less Input Tax</span>
               <i class="ri-government-line text-primary text-base" />

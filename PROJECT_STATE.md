@@ -1,5 +1,17 @@
 # Project State & Implementation Specification
 
+## Fiscal year creation fixed (2026-12-26)
+- `POST` and `GET /settings/fiscal-years` used a nonexistent `is_closed` column and omitted the required `code`, so both always failed; the page hid the error. Now uses `status`, refuses overlapping or non-12-month years, and shows errors.
+
+## Organization colour scheme and default mode (2026-12-26)
+- System Preferences → Appearance: eleven preset schemes or a custom primary colour, and a default light/dark/system mode (`color_scheme`, `primary_color`, `default_color_mode` on `/settings/branding`; no migration).
+- Hardcoded plum hex in the frontend now uses `primary*` tokens; the undefined `bg-primary-tint` is now `bg-primary-surface`; `text-primary` uses a lighter shade in dark mode.
+- OPEN: others who are already signed in see a change after reloading; status colours, `indigo-*` accents and fonts are not themed.
+
+## Team chat removed; support desk only (2026-12-26, `feat/remove-team-chat`)
+- Internal team chat is dropped: channel/message routes, "Discuss" threads on invoices, stock transfers and POS returns, `chat:*` permissions and the chat tables (migration `000028`, which deletes stored messages). Older entries below that mention chat are history.
+- The support WebSocket now carries only ticket status changes. Fixed: the client read a nonexistent `authStore.accessToken`, so it never connected.
+
 ## Reports show real figures or empty states (2026-12-26, `feat/primary-branch-warehouse`, uncommitted)
 - Every report endpoint and CSV/thermal export reads the organization's records; no rows gives an empty result and a failed query a 500. The 60% COGS estimate is gone (COGS is what the journal holds). The built-in samples remain only for `db == nil` (old unit tests).
 - Fixed: the Z-report query (`users.name` does not exist) and the 3-way match query (wrong columns, no `vendor_bill_items` table) always failed and returned samples. The match is now per bill: ordered, received, billed and the flag set at bill entry. The Z-report uses the POS shift-close arithmetic. ABC lists sold items only and grades a single product A.
@@ -92,7 +104,7 @@ Verified by running the code (Go tests with `-race` against a scratch Postgres, 
 | **Fixed Assets & Depreciation** | Done / Stub | Done / Stub | Done / Stub | Missing / Missing | Unit & DB Int | Complete (PostgreSQL Fixed Assets & Depreciation Journals) |
 | **Reports & BI Analytics** | N/A / N/A | Done / Stub | N/A / N/A | N/A / N/A | Unit & DB Int | Complete (PostgreSQL Aggregations: Sales, Aging, Valuation, Statements) |
 | **WhatsApp Cloud API Messages** | Done / Stub | Done / Stub | N/A / N/A | Missing / Missing | Unit & DB Int | Complete (PostgreSQL WhatsApp Messages & Inbound Webhooks) |
-| **Support Tickets & Team Chat** | Done / Stub | Done / Stub | Done / Stub | Missing / Missing | Unit & DB Int | Complete (PostgreSQL Support Tickets, Comments & Chat Messages) |
+| **Support Tickets** | Done / Stub | Done / Stub | Done / Stub | Missing / Missing | Unit & DB Int | Complete (PostgreSQL Support Tickets, Comments) |
 | **User Profile & Credentials** | N/A / N/A | Done / Done | Done / Done | N/A / N/A | Unit (Backend) & E2E | Complete (Profile & Password Updates Supported) |
 
 ---

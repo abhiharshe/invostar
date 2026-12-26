@@ -25,7 +25,7 @@ const emit = defineEmits<{
 const variantClasses = computed(() => {
   switch (props.variant) {
     case 'primary':
-      return 'bg-[#766a7a] hover:bg-[#5f5462] active:bg-[#5f5462] text-white border-transparent'
+      return 'bg-primary hover:bg-primary-hover active:bg-primary-hover text-white border-transparent'
     case 'secondary':
       return 'bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 border-neutral-200 dark:border-neutral-700'
     case 'outline':
@@ -35,7 +35,7 @@ const variantClasses = computed(() => {
     case 'danger':
       return 'bg-red-600 hover:bg-red-700 text-white border-transparent'
     default:
-      return 'bg-[#766a7a] text-white border-transparent'
+      return 'bg-primary text-white border-transparent'
   }
 })
 
@@ -56,7 +56,7 @@ const sizeClasses = computed(() => {
   <button
     :type="type"
     :disabled="disabled || loading"
-    class="inline-flex items-center justify-center font-medium border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none focus:outline-none focus:ring-2 focus:ring-[#766a7a] focus:ring-offset-2 dark:focus:ring-offset-neutral-900"
+    class="inline-flex items-center justify-center font-medium border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:focus:ring-offset-neutral-900"
     :class="[variantClasses, sizeClasses]"
     @click="emit('click', $event)"
   >

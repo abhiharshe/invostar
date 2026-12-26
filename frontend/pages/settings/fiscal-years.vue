@@ -29,12 +29,21 @@
       <span>{{ feedbackMsg }}</span>
     </div>
 
+    <div
+      v-if="errorMsg"
+      role="alert"
+      class="p-4 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 flex items-center gap-2 text-xs text-red-800 dark:text-red-300"
+    >
+      <i class="ri-error-warning-line text-sm" />
+      <span>{{ errorMsg }}</span>
+    </div>
+
     <!-- Fiscal Years List -->
     <div class="space-y-6">
       <div v-if="isLoading" class="text-center py-8 text-neutral-400 text-xs">
         Loading fiscal calendar...
       </div>
-      <div v-else-if="fiscalYears.length === 0" class="text-center py-8 text-neutral-400 text-xs">
+      <div v-else-if="fiscalYears.length === 0 && !errorMsg" class="text-center py-8 text-neutral-400 text-xs">
         No fiscal years configured.
       </div>
 
@@ -45,7 +54,7 @@
       >
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-lg bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] flex items-center justify-center">
+            <div class="w-10 h-10 rounded-lg bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft flex items-center justify-center">
               <i class="ri-calendar-line text-xl" />
             </div>
             <div>
@@ -91,7 +100,7 @@
               <div class="mt-2 pt-2 border-t border-neutral-200/60 dark:border-neutral-700/60 flex items-center justify-between text-[11px]">
                 <button
                   type="button"
-                  class="text-[#766a7a] hover:underline cursor-pointer"
+                  class="text-primary hover:underline cursor-pointer"
                   @click="toggleLock(p)"
                 >
                   {{ p.status === 'open' ? 'Soft Close' : p.status === 'soft_closed' ? 'Hard Lock' : 'Reopen' }}
@@ -110,6 +119,7 @@
       size="md"
     >
       <form @submit.prevent="saveFiscalYear" class="space-y-4">
+        <p v-if="formError" role="alert" class="text-xs text-red-500">{{ formError }}</p>
         <div>
           <BaseInput
             v-model="modalForm.name"
@@ -177,6 +187,13 @@ const isLoading = ref(false)
 const isSaving = ref(false)
 const isModalOpen = ref(false)
 const feedbackMsg = ref('')
+const errorMsg = ref('')
+const formError = ref('')
+
+function messageOf(res: { error?: { message?: string; details?: unknown } }, fallback: string): string {
+  const details = res.error?.details as Record<string, string> | undefined
+  return details ? Object.values(details).join('. ') : res.error?.message || fallback
+}
 
 const modalForm = reactive({
   name: 'FY 2026',
@@ -191,47 +208,44 @@ function formatDate(dateStr: string) {
 
 async function fetchFiscalYears() {
   isLoading.value = true
-  try {
-    const res = await api.get<any[]>('/settings/fiscal-years')
-    if (res.success && res.data) {
-      fiscalYears.value = res.data
-    }
-  } catch (err: any) {
-    console.error(err)
-  } finally {
-    isLoading.value = false
-  }
+  errorMsg.value = ''
+  const res = await api.get<any[]>('/settings/fiscal-years')
+  if (res.success && res.data) fiscalYears.value = res.data
+  else errorMsg.value = messageOf(res, 'Could not load fiscal years')
+  isLoading.value = false
 }
 
 function openCreateModal() {
   modalForm.name = 'FY 2026'
   modalForm.start_date = '2026-01-01'
   modalForm.end_date = '2026-12-31'
+  formError.value = ''
   isModalOpen.value = true
 }
 
 async function saveFiscalYear() {
-  if (!modalForm.name || !modalForm.start_date || !modalForm.end_date) return
+  formError.value = ''
+  if (!modalForm.name || !modalForm.start_date || !modalForm.end_date) {
+    formError.value = 'Enter a label, a start date and an end date'
+    return
+  }
   isSaving.value = true
   feedbackMsg.value = ''
 
-  try {
-    const res = await api.post('/settings/fiscal-years', {
-      name: modalForm.name,
-      start_date: modalForm.start_date,
-      end_date: modalForm.end_date,
-    })
+  const res = await api.post('/settings/fiscal-years', {
+    name: modalForm.name,
+    start_date: modalForm.start_date,
+    end_date: modalForm.end_date,
+  })
 
-    if (res.success) {
-      feedbackMsg.value = 'Fiscal year and 12 monthly periods created successfully'
-      isModalOpen.value = false
-      await fetchFiscalYears()
-    }
-  } catch (err: any) {
-    console.error(err)
-  } finally {
-    isSaving.value = false
+  if (res.success) {
+    isModalOpen.value = false
+    await fetchFiscalYears()
+    feedbackMsg.value = 'Fiscal year and 12 monthly periods created successfully'
+  } else {
+    formError.value = messageOf(res, 'The fiscal year was not created')
   }
+  isSaving.value = false
 }
 
 async function toggleLock(period: any) {
@@ -249,6 +263,8 @@ async function toggleLock(period: any) {
   if (res.success) {
     feedbackMsg.value = `Period "${period.name}" status updated to ${nextStatus}`
     await fetchFiscalYears()
+  } else {
+    errorMsg.value = messageOf(res, `Period "${period.name}" was not updated`)
   }
 }
 

@@ -18,22 +18,16 @@ const redisSupportChannel = "invostar:support:events"
 
 // WSEvent is the envelope broadcast over Redis Pub/Sub and WebSockets.
 type WSEvent struct {
-	Type           string     `json:"type"` // chat:message:receive, chat:typing:indicator, user:presence:update, ticket:status:changed
+	Type           string     `json:"type"` // ticket:status:changed
 	OrganizationID uuid.UUID  `json:"organization_id"`
-	ChannelID      *uuid.UUID `json:"channel_id,omitempty"`
 	TicketID       *uuid.UUID `json:"ticket_id,omitempty"`
 	Payload        any        `json:"payload"`
-	// Private events reach Members only. Both travel over Redis and are stripped before a client
-	// sees the event.
-	Private bool        `json:"private,omitempty"`
-	Members []uuid.UUID `json:"members,omitempty"`
 }
 
 type wsClient struct {
-	orgID  uuid.UUID
-	userID uuid.UUID
-	conn   *websocket.Conn
-	send   chan []byte
+	orgID uuid.UUID
+	conn  *websocket.Conn
+	send  chan []byte
 }
 
 // Hub manages active WebSocket connections per organization and bridges Redis Pub/Sub.
@@ -104,12 +98,6 @@ func (h *Hub) Broadcast(ctx context.Context, ev WSEvent) {
 }
 
 func (h *Hub) dispatchLocal(ev WSEvent) {
-	members := make(map[uuid.UUID]bool, len(ev.Members))
-	for _, id := range ev.Members {
-		members[id] = true
-	}
-	private := ev.Private
-	ev.Private, ev.Members = false, nil
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
@@ -118,9 +106,6 @@ func (h *Hub) dispatchLocal(ev WSEvent) {
 	orgClients := h.clients[ev.OrganizationID]
 	targets := make([]*wsClient, 0, len(orgClients))
 	for c := range orgClients {
-		if private && !members[c.userID] {
-			continue
-		}
 		targets = append(targets, c)
 	}
 	h.mu.RUnlock()
@@ -175,21 +160,11 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := &wsClient{
-		orgID:  id.OrganizationID,
-		userID: id.UserID,
-		conn:   conn,
-		send:   make(chan []byte, 64),
+		orgID: id.OrganizationID,
+		conn:  conn,
+		send:  make(chan []byte, 64),
 	}
 	h.hub.register(client)
-
-	h.hub.Broadcast(r.Context(), WSEvent{
-		Type:           "user:presence:update",
-		OrganizationID: id.OrganizationID,
-		Payload: map[string]any{
-			"user_id": id.UserID,
-			"status":  "online",
-		},
-	})
 
 	done := make(chan struct{})
 	go func() {
@@ -220,58 +195,21 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		h.hub.unregister(client)
 		close(client.send)
 		_ = conn.Close()
-		h.hub.Broadcast(context.Background(), WSEvent{
-			Type:           "user:presence:update",
-			OrganizationID: id.OrganizationID,
-			Payload: map[string]any{
-				"user_id": id.UserID,
-				"status":  "offline",
-			},
-		})
 	}()
 
-	conn.SetReadLimit(16 * 1024)
+	conn.SetReadLimit(1024)
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	conn.SetPongHandler(func(string) error {
 		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		return nil
 	})
 
+	// Clients only listen; reading processes pongs and notices a closed connection.
 	for {
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
+		if _, _, err := conn.ReadMessage(); err != nil {
 			break
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		var incoming struct {
-			Type      string     `json:"type"`
-			ChannelID *uuid.UUID `json:"channel_id,omitempty"`
-			IsTyping  bool       `json:"is_typing"`
-		}
-		if json.Unmarshal(raw, &incoming) == nil && incoming.Type == "chat:typing:indicator" && incoming.ChannelID != nil {
-			ctx := context.WithoutCancel(r.Context())
-			ev := WSEvent{
-				Type:           "chat:typing:indicator",
-				OrganizationID: id.OrganizationID,
-				ChannelID:      incoming.ChannelID,
-				Payload: map[string]any{
-					"user_id":   id.UserID,
-					"is_typing": incoming.IsTyping,
-				},
-			}
-			// The channel id is the client's claim: check it before passing the event on.
-			if h.db != nil {
-				ok, err := h.ensureChannelAccess(ctx, id.OrganizationID, *incoming.ChannelID, id.UserID)
-				if err != nil || !ok {
-					continue
-				}
-				if err := h.addressChannelEvent(ctx, &ev); err != nil {
-					slog.Error("addressing typing event", "error", err, "channel_id", incoming.ChannelID)
-					continue
-				}
-			}
-			h.hub.Broadcast(ctx, ev)
-		}
 	}
 	<-done
 }

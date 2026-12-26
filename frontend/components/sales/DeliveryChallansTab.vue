@@ -56,7 +56,7 @@
                 <button
                   v-if="dc.status === 'draft'"
                   type="button"
-                  class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                  class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
                   @click="dispatchChallan(dc)"
                 >
                   Dispatch

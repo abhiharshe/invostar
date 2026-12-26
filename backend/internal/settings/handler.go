@@ -1425,7 +1425,7 @@ func (h *Handler) ListFiscalYears(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT fy.id, fy.name, fy.start_date, fy.end_date, fy.is_closed,
+		SELECT fy.id, fy.name, fy.start_date, fy.end_date, fy.status = 'closed',
 		       COALESCE(JSONB_AGG(JSONB_BUILD_OBJECT(
 		           'id', fp.id,
 		           'period_number', fp.period_number,
@@ -1437,11 +1437,11 @@ func (h *Handler) ListFiscalYears(w http.ResponseWriter, r *http.Request) {
 		FROM fiscal_years fy
 		LEFT JOIN fiscal_periods fp ON fp.fiscal_year_id = fy.id
 		WHERE fy.organization_id = $1
-		GROUP BY fy.id, fy.name, fy.start_date, fy.end_date, fy.is_closed
+		GROUP BY fy.id, fy.name, fy.start_date, fy.end_date, fy.status
 		ORDER BY fy.start_date DESC
 	`, id.OrganizationID)
 	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		fiscalYearDBError(w, "list fiscal years", err)
 		return
 	}
 	defer rows.Close()
@@ -1458,9 +1458,15 @@ func (h *Handler) ListFiscalYears(w http.ResponseWriter, r *http.Request) {
 	list := []FiscalYear{}
 	for rows.Next() {
 		var fy FiscalYear
-		if err := rows.Scan(&fy.ID, &fy.Name, &fy.StartDate, &fy.EndDate, &fy.IsClosed, &fy.Periods); err == nil {
-			list = append(list, fy)
+		if err := rows.Scan(&fy.ID, &fy.Name, &fy.StartDate, &fy.EndDate, &fy.IsClosed, &fy.Periods); err != nil {
+			fiscalYearDBError(w, "read fiscal years", err)
+			return
 		}
+		list = append(list, fy)
+	}
+	if err := rows.Err(); err != nil {
+		fiscalYearDBError(w, "read fiscal years", err)
+		return
 	}
 
 	response.JSON(w, http.StatusOK, list)
@@ -1495,21 +1501,57 @@ func (h *Handler) CreateFiscalYear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.Name = strings.TrimSpace(req.Name)
+	invalid := map[string]string{}
+	if req.Name == "" || len([]rune(req.Name)) > 100 {
+		invalid["name"] = "Enter a label of up to 100 characters"
+	}
+	// The year is split into 12 monthly periods, so it has to be exactly that long.
+	if !endDate.Equal(startDate.AddDate(1, 0, -1)) {
+		invalid["end_date"] = "A fiscal year must end 12 months after it starts, less one day"
+	}
+	if len(invalid) > 0 {
+		response.ValidationError(w, invalid)
+		return
+	}
+
 	tx, err := h.db.Begin(r.Context())
 	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "TX_ERROR", err.Error())
+		fiscalYearDBError(w, "create fiscal year", err)
 		return
 	}
 	defer tx.Rollback(r.Context())
 
+	// Posting looks years up by date, so two must never cover the same day. Locking the
+	// organization stops two requests passing this check together.
+	var overlapping string
+	if _, err = tx.Exec(r.Context(), `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, id.OrganizationID); err != nil {
+		fiscalYearDBError(w, "create fiscal year", err)
+		return
+	}
+	err = tx.QueryRow(r.Context(), `
+		SELECT name FROM fiscal_years
+		WHERE organization_id = $1 AND start_date <= $3 AND end_date >= $2
+		LIMIT 1
+	`, id.OrganizationID, startDate, endDate).Scan(&overlapping)
+	if err == nil {
+		response.Error(w, http.StatusConflict, "FISCAL_YEAR_OVERLAP", "These dates overlap "+overlapping)
+		return
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		fiscalYearDBError(w, "create fiscal year", err)
+		return
+	}
+
+	// The start date is unique once overlaps are refused, so it makes a stable code.
 	var fyID string
 	err = tx.QueryRow(r.Context(), `
-		INSERT INTO fiscal_years (organization_id, name, start_date, end_date, is_closed)
-		VALUES ($1, $2, $3, $4, FALSE)
+		INSERT INTO fiscal_years (organization_id, name, code, start_date, end_date, status)
+		VALUES ($1, $2, $3, $4, $5, 'open')
 		RETURNING id
-	`, id.OrganizationID, req.Name, startDate, endDate).Scan(&fyID)
+	`, id.OrganizationID, req.Name, "FY-"+req.StartDate, startDate, endDate).Scan(&fyID)
 	if err != nil {
-		response.Error(w, http.StatusConflict, "DUPLICATE_FY", err.Error())
+		fiscalYearDBError(w, "create fiscal year", err)
 		return
 	}
 
@@ -1523,18 +1565,23 @@ func (h *Handler) CreateFiscalYear(w http.ResponseWriter, r *http.Request) {
 			VALUES ($1, $2, $3, $4, $5, $6, 'open')
 		`, id.OrganizationID, fyID, p, periodName, curStart, curEnd)
 		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "PERIOD_GEN_ERROR", err.Error())
+			fiscalYearDBError(w, "create accounting periods", err)
 			return
 		}
 		curStart = curStart.AddDate(0, 1, 0)
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
-		response.Error(w, http.StatusInternalServerError, "TX_COMMIT", err.Error())
+		fiscalYearDBError(w, "create fiscal year", err)
 		return
 	}
 
 	response.JSON(w, http.StatusCreated, map[string]interface{}{"id": fyID, "message": "Fiscal year created with 12 monthly periods"})
+}
+
+func fiscalYearDBError(w http.ResponseWriter, what string, err error) {
+	slog.Error("settings: "+what+" failed", slog.String("error", err.Error()))
+	response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Could not "+what)
 }
 
 func (h *Handler) TogglePeriodLock(w http.ResponseWriter, r *http.Request) {

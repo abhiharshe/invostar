@@ -14,7 +14,7 @@ Invostar is a high-performance, modular ERP application designed for retail, who
 5. **Dynamic Multi-Tax Engine:** Configurable for VAT, GST (split CGST/SGST/IGST), US/Canadian sales taxes, compound taxes, and inclusive/exclusive price calculations.
 6. **Double-Entry Accounting Ledger:** Automated balanced journal entries originating from all financial and inventory transactions, with real-time financial reporting (P&L, Balance Sheet, Trial Balance).
 7. **Dynamic RBAC:** Runtime creation of custom roles with granular `<domain>:<resource>:<action>` permissions and multi-branch scoping.
-8. **Internal Team Chat & Support Desk:** Real-time branch staff messaging, transaction-linked discussion threads, and a support ticket escalation engine.
+8. **Support Desk:** Support ticket escalation engine with SLA tracking. Internal team chat is out of scope.
 
 ---
 
@@ -22,7 +22,7 @@ Invostar is a high-performance, modular ERP application designed for retail, who
 
 All frontend UI code must strictly adhere to the Invostar brand specifications:
 
-- **Primary Color:** `#766a7a` (Slate Mauve / Invostar Plum)
+- **Primary Color:** `#766a7a` (Slate Mauve / Invostar Plum) is the system preset. An organization can choose another scheme or a custom colour in System Preferences, so code uses the `primary*` tokens, never the hex.
 - **Primary Hover / Active:** `#5f5462`
 - **Primary Tint / Surface:** `#f3f0f5` (Used for active tabs, selected rows, soft badges)
 - **Primary Contrast Text:** `#ffffff` (On `#766a7a` buttons and headers)
@@ -53,7 +53,7 @@ All frontend UI code must strictly adhere to the Invostar brand specifications:
 - **Frontend:** Nuxt.js 3 (Vue 3, TypeScript, Vite)
   - Styling: Tailwind CSS v4+ configured with CSS-first `@theme` tokens
   - Icons: Remix-Icons exclusively (`remixicon` / `@remixicon/vue`)
-  - State Management: Pinia (Dedicated stores for `posCart`, `auth`, `permissions`, `chat`, `tickets`, `register`)
+  - State Management: Pinia (Dedicated stores for `posCart`, `auth`, `permissions`, `tickets`, `register`)
   - Component Standards: Searchable & paginated API dropdowns, skeleton loaders, full-page/drawer CRUD (no modal popups for CRUD), confirm dialogs on delete.
 - **Database:** PostgreSQL 16+
   - Strict ACID guarantees, row-level locks for inventory operations (`SELECT ... FOR UPDATE`), decimal types for currency.
@@ -129,7 +129,7 @@ Detailed documentation is maintained in the `docs/` directory:
 - [docs/15_TAX_ENGINE.md](docs/15_TAX_ENGINE.md): Dynamic Multi-Tax calculation specification (VAT, GST, compound taxes).
 - [docs/16_FINANCIAL_YEAR_MANAGEMENT.md](docs/16_FINANCIAL_YEAR_MANAGEMENT.md): Fiscal years, accounting period locks (soft/hard close), automated year-end closing entries, and fiscal sequence resets.
 - [docs/17_REPORTS_AND_ANALYTICS.md](docs/17_REPORTS_AND_ANALYTICS.md): Business intelligence dashboards, filter matrix, exports (PDF, Excel, CSV, Thermal), async generator, and 7 report domains.
-- [docs/19_INTERNAL_CHAT_AND_TICKETS.md](docs/19_INTERNAL_CHAT_AND_TICKETS.md): Real-time team messaging, transaction threads, and support ticketing.
+- [docs/19_INTERNAL_CHAT_AND_TICKETS.md](docs/19_INTERNAL_CHAT_AND_TICKETS.md): Support ticketing workflows and SLA rules.
 - [docs/20_TESTING.md](docs/20_TESTING.md): Testing strategy, coverage standards, and CI pipelines.
 - [docs/21_DEVELOPMENT_AND_DEPLOYMENT.md](docs/21_DEVELOPMENT_AND_DEPLOYMENT.md): Local development runbook, Docker Compose environment, production deployment, and Makefile.
 - [PROJECT_STATE.md]: The current project state & status, bugs, missing features, new requrirements, in-complete and complete tasks etc

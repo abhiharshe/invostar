@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { formatDateIn, formatDateTimeIn } from '~/utils/datetime'
 import { currencySymbolOf, formatMoneyIn } from '~/utils/money'
+import { themeValue } from '~/utils/theme'
 
 export type LogoKind = 'app' | 'document' | 'receipt'
 
@@ -18,6 +19,9 @@ export interface Branding {
   timezone: string
   date_format: string
   time_format: string
+  color_scheme: string
+  primary_color: string
+  default_color_mode: string
   logos: Partial<Record<LogoKind, string>>
 }
 
@@ -34,6 +38,9 @@ function emptyBranding(): Branding {
     timezone: 'UTC',
     date_format: 'DD MMM YYYY',
     time_format: '12h',
+    color_scheme: '',
+    primary_color: '',
+    default_color_mode: '',
     logos: {},
   }
 }
@@ -42,9 +49,17 @@ function emptyBranding(): Branding {
 export const useBrandingStore = defineStore('branding', () => {
   const data = ref<Branding>(emptyBranding())
 
+  // The sign-in pages do not know the organization yet, so the last scheme seen is kept here.
+  // A cookie lets the server render it, with no flash of the default colours.
+  const savedTheme = useCookie<string | null>('invostar_theme', { maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })
+  const theme = computed(() => savedTheme.value)
+
   async function load(): Promise<boolean> {
     const res = await useApi().get<Branding>('/settings/branding')
-    if (res.success && res.data) data.value = res.data
+    if (res.success && res.data) {
+      data.value = res.data
+      if (res.data.color_scheme) savedTheme.value = themeValue(res.data.color_scheme, res.data.primary_color)
+    }
     return res.success
   }
 
@@ -67,5 +82,5 @@ export const useBrandingStore = defineStore('branding', () => {
     return symbol ? `${label} (${symbol})` : label
   }
 
-  return { data, load, reset, formatDate, formatDateTime, formatMoney, currencySymbol, withCurrency }
+  return { data, theme, load, reset, formatDate, formatDateTime, formatMoney, currencySymbol, withCurrency }
 })

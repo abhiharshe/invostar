@@ -34,7 +34,7 @@
       <div
         v-for="role in roles"
         :key="role.id"
-        class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 flex flex-col justify-between hover:border-[#766a7a] transition-colors shadow-xs"
+        class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 flex flex-col justify-between hover:border-primary transition-colors shadow-xs"
       >
         <div>
           <div class="flex items-center justify-between mb-2">
@@ -52,14 +52,14 @@
 
         <div class="pt-4 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-xs">
           <span class="text-neutral-500 flex items-center gap-1">
-            <i class="ri-key-line text-[#766a7a]" />
+            <i class="ri-key-line text-primary" />
             {{ role.permissions_count }} permissions
           </span>
 
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="px-2 py-1 rounded text-xs font-medium text-[#766a7a] hover:bg-[#f3f0f5] dark:hover:bg-[#766a7a]/20 transition-colors cursor-pointer"
+              class="px-2 py-1 rounded text-xs font-medium text-primary hover:bg-primary-surface dark:hover:bg-primary/20 transition-colors cursor-pointer"
               @click="openEditRoleModal(role)"
             >
               Configure Matrix
@@ -120,7 +120,7 @@
             <div class="flex items-center gap-2">
               <button
                 type="button"
-                class="text-[11px] font-medium text-[#766a7a] hover:underline cursor-pointer"
+                class="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                 @click="selectAllPermissions"
               >
                 Select All
@@ -145,12 +145,12 @@
             >
               <div class="flex items-center justify-between pb-2 mb-2 border-b border-neutral-200/50 dark:border-neutral-800">
                 <span class="text-xs font-semibold capitalize text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
-                  <i class="ri-folder-keyhole-line text-[#766a7a]" />
+                  <i class="ri-folder-keyhole-line text-primary" />
                   {{ domainName }} Domain ({{ domainPerms.length }})
                 </span>
                 <button
                   type="button"
-                  class="text-[11px] text-[#766a7a] hover:underline cursor-pointer"
+                  class="text-[11px] text-primary hover:underline cursor-pointer"
                   @click="toggleDomain(domainPerms)"
                 >
                   Toggle Domain
@@ -161,13 +161,13 @@
                 <label
                   v-for="p in domainPerms"
                   :key="p.code"
-                  class="flex items-start gap-2 p-2 rounded bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 cursor-pointer select-none hover:border-[#766a7a]/50"
+                  class="flex items-start gap-2 p-2 rounded bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 cursor-pointer select-none hover:border-primary/50"
                 >
                   <input
                     type="checkbox"
                     :value="p.code"
                     v-model="modalForm.selectedPermissions"
-                    class="mt-0.5 w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+                    class="mt-0.5 w-4 h-4 rounded text-primary focus:ring-primary"
                   />
                   <div class="min-w-0">
                     <p class="text-xs font-medium text-neutral-900 dark:text-neutral-100 truncate">

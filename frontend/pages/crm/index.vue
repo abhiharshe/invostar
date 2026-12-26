@@ -151,7 +151,7 @@
                     :class="[
                       'w-8 h-8 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0',
                       cust.customer_type === 'business'
-                        ? 'bg-primary-tint text-primary dark:bg-primary/20 dark:text-neutral-200'
+                        ? 'bg-primary-surface text-primary dark:bg-primary/20 dark:text-neutral-200'
                         : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
                     ]"
                   >
@@ -302,7 +302,7 @@
                   :class="[
                     'py-2 px-4 rounded-md text-xs font-medium flex items-center justify-center gap-2 border transition-colors',
                     form.customer_type === 'business'
-                      ? 'border-primary bg-primary-tint text-primary dark:bg-primary/20 dark:border-primary'
+                      ? 'border-primary bg-primary-surface text-primary dark:bg-primary/20 dark:border-primary'
                       : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
                   ]"
                   @click="form.customer_type = 'business'"
@@ -315,7 +315,7 @@
                   :class="[
                     'py-2 px-4 rounded-md text-xs font-medium flex items-center justify-center gap-2 border transition-colors',
                     form.customer_type === 'individual'
-                      ? 'border-primary bg-primary-tint text-primary dark:bg-primary/20 dark:border-primary'
+                      ? 'border-primary bg-primary-surface text-primary dark:bg-primary/20 dark:border-primary'
                       : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
                   ]"
                   @click="form.customer_type = 'individual'"
@@ -541,7 +541,7 @@
         <div class="p-6 space-y-6">
           <div class="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 pb-4">
             <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-lg bg-primary-tint text-primary flex items-center justify-center font-semibold">
+              <div class="w-10 h-10 rounded-lg bg-primary-surface dark:bg-primary/20 text-primary flex items-center justify-center font-semibold">
                 <i :class="selectedCustomer.customer_type === 'business' ? 'ri-building-line text-lg' : 'ri-user-line text-lg'" />
               </div>
               <div>

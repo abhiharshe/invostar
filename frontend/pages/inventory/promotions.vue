@@ -61,7 +61,7 @@
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <BaseCard>
         <div class="flex items-center gap-4">
-          <div class="w-10 h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-[#766a7a] dark:text-[#a093a4]">
+          <div class="w-10 h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-primary dark:text-primary-soft">
             <i class="ri-megaphone-line text-lg" />
           </div>
           <div>
@@ -115,7 +115,7 @@
         :class="[
           'px-4 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-2',
           activeTab === 'campaigns'
-            ? 'border-[#766a7a] text-[#766a7a] dark:text-[#a093a4] dark:border-[#a093a4]'
+            ? 'border-primary text-primary dark:text-primary-soft dark:border-primary-soft'
             : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300',
         ]"
         @click="activeTab = 'campaigns'"
@@ -129,7 +129,7 @@
         :class="[
           'px-4 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-2',
           activeTab === 'coupons'
-            ? 'border-[#766a7a] text-[#766a7a] dark:text-[#a093a4] dark:border-[#a093a4]'
+            ? 'border-primary text-primary dark:text-primary-soft dark:border-primary-soft'
             : 'border-transparent text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300',
         ]"
         @click="activeTab = 'coupons'"
@@ -231,7 +231,7 @@
               >
                 <td class="px-6 py-4">
                   <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-lg bg-[#766a7a]/10 dark:bg-[#766a7a]/20 flex items-center justify-center text-[#766a7a] dark:text-[#a093a4] shrink-0">
+                    <div class="w-8 h-8 rounded-lg bg-primary/10 dark:bg-primary/20 flex items-center justify-center text-primary dark:text-primary-soft shrink-0">
                       <i :class="[getPromoIcon(promo.promotion_type), 'text-base']" />
                     </div>
                     <div>
@@ -353,7 +353,7 @@
                 class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
               >
                 <td class="px-6 py-4">
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-mono font-semibold text-xs bg-neutral-100 dark:bg-neutral-800 text-[#766a7a] dark:text-[#a093a4] border border-neutral-200 dark:border-neutral-700">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-mono font-semibold text-xs bg-neutral-100 dark:bg-neutral-800 text-primary dark:text-primary-soft border border-neutral-200 dark:border-neutral-700">
                     <i class="ri-ticket-2-line text-sm" />
                     {{ coupon.code }}
                   </span>
@@ -466,7 +466,7 @@
               <input
                 v-model="promoForm.is_exclusive"
                 type="checkbox"
-                class="rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a]"
+                class="rounded border-neutral-300 text-primary focus:ring-primary"
               />
               <div>
                 <span class="text-xs font-medium text-neutral-900 dark:text-neutral-100">Exclusive Campaign</span>
@@ -478,7 +478,7 @@
               <input
                 v-model="promoForm.is_active"
                 type="checkbox"
-                class="rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a]"
+                class="rounded border-neutral-300 text-primary focus:ring-primary"
               />
               <div>
                 <span class="text-xs font-medium text-neutral-900 dark:text-neutral-100">Active Status</span>

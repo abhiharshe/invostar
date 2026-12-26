@@ -208,7 +208,7 @@
                     <button
                       v-if="p.status !== 'finalized' && p.quotation_id"
                       type="button"
-                      class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                      class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
                       title="Finalize to Commercial Tax Invoice"
                       @click="finalizeProforma(p)"
                     >
@@ -332,7 +332,7 @@
                     <button
                       v-if="canConvertQuote(q.status)"
                       type="button"
-                      class="px-2 py-1 rounded-md bg-primary hover:bg-[#5f5462] text-white text-2xs font-medium transition-colors"
+                      class="px-2 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-2xs font-medium transition-colors"
                       title="Convert to Commercial Tax Invoice"
                       @click="convertQuoteToInvoice(q.id)"
                     >
@@ -446,17 +446,6 @@
                       @click="openEditInvoiceDrawer(inv)"
                     >
                       <i class="ri-edit-line text-base" />
-                    </button>
-
-                    <!-- Discuss Transaction -->
-                    <button
-                      v-can="'chat:message:view'"
-                      type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-                      title="Discuss Invoice"
-                      @click="openDiscussInvoice(inv)"
-                    >
-                      <i class="ri-chat-3-line text-base" />
                     </button>
 
                     <!-- Void: only while nothing has been paid against the invoice -->
@@ -684,7 +673,7 @@
             Void
           </div>
 
-          <!-- Branded Top Header Band (#766a7a) -->
+          <!-- Branded Top Header Band -->
           <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
             <DocumentBrand />
 
@@ -1294,13 +1283,6 @@
         </div>
       </div>
     </div>
-
-    <DiscussTransactionDrawer
-      v-model="discussOpen"
-      reference-type="invoice"
-      :reference-id="discussId"
-      :title="discussTitle"
-    />
   </div>
 </template>
 
@@ -1315,7 +1297,6 @@ import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
 import CreditNoteDrawer from '~/components/sales/CreditNoteDrawer.vue'
 import CreditNotesLedger from '~/components/sales/CreditNotesLedger.vue'
 import DeliveryChallansTab from '~/components/sales/DeliveryChallansTab.vue'
-import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
   applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
@@ -1430,15 +1411,6 @@ const quotations = ref<Quotation[]>([])
 const proformas = ref<ProformaInvoice[]>([])
 
 const showPaymentModal = ref(false)
-const discussOpen = ref(false)
-const discussId = ref('')
-const discussTitle = ref('')
-
-function openDiscussInvoice(inv: Invoice) {
-  discussId.value = inv.id
-  discussTitle.value = inv.invoice_number
-  discussOpen.value = true
-}
 const showProformaAdvanceModal = ref(false)
 const selectedProforma = ref<ProformaInvoice | null>(null)
 const proformaAdvanceAmount = ref<number | undefined>(undefined)

@@ -63,7 +63,7 @@
             >
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <span class="inline-flex items-center gap-1.5">
-                  <i class="ri-scales-3-line text-[#766a7a]" />
+                  <i class="ri-scales-3-line text-primary" />
                   {{ u.category_name }}
                 </span>
               </td>
@@ -182,7 +182,7 @@
             <input
               v-model="modalForm.is_base_unit"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs text-neutral-700 dark:text-neutral-300">Set as Base Reference Unit for this Category</span>
           </label>
@@ -191,7 +191,7 @@
             <input
               v-model="modalForm.is_discrete"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs text-neutral-700 dark:text-neutral-300">Discrete Unit (Cannot be sold in partial quantities)</span>
           </label>

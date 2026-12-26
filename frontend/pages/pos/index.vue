@@ -246,7 +246,7 @@
         <div class="p-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between bg-white dark:bg-neutral-900">
           <div class="flex items-center gap-2">
             <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 font-heading">Active Ticket</span>
-            <span class="text-xs px-2 py-0 rounded-full bg-primary-tint text-primary dark:bg-neutral-800 dark:text-neutral-300 font-mono">
+            <span class="text-xs px-2 py-0 rounded-full bg-primary-surface text-primary dark:bg-neutral-800 dark:text-neutral-300 font-mono">
               {{ posCart.totalItemCount }} items
             </span>
           </div>
@@ -324,7 +324,7 @@
               <div class="relative">
                 <select
                   :value="item.uomCode"
-                  class="text-xs font-medium bg-primary-tint dark:bg-neutral-800 text-primary dark:text-neutral-200 py-0 pl-2 pr-6 rounded-md border border-neutral-200 dark:border-neutral-700 focus:outline-hidden appearance-none cursor-pointer"
+                  class="text-xs font-medium bg-primary-surface dark:bg-neutral-800 text-primary dark:text-neutral-200 py-0 pl-2 pr-6 rounded-md border border-neutral-200 dark:border-neutral-700 focus:outline-hidden appearance-none cursor-pointer"
                   @change="handleUomChange(idx, $event)"
                 >
                   <option
@@ -440,7 +440,7 @@
             <button
               type="button"
               :disabled="posCart.items.length === 0"
-              class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-semibold shadow-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
+              class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none active:scale-[0.98]"
               @click="openPaymentModal"
             >
               <i class="ri-bank-card-line text-sm" />
@@ -570,7 +570,7 @@
               />
               <button
                 type="button"
-                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-medium transition-colors"
                 @click="addCardTender"
               >
                 Authorize Card
@@ -600,7 +600,7 @@
             </p>
             <button
               type="button"
-              class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+              class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-medium transition-colors"
               @click="addCreditTender"
             >
               Apply Store Credit ({{ money(posCart.remainingDue) }})
@@ -766,7 +766,7 @@
           </button>
           <button
             type="button"
-            class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-semibold shadow-xs transition-colors"
+            class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-xs transition-colors"
             @click="showReceiptModal = false"
           >
             New Sale [Esc]
@@ -816,7 +816,7 @@
               <div class="flex items-center gap-2">
                 <button
                   type="button"
-                  class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors"
+                  class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-medium transition-colors"
                   @click="resumeParked(p.id)"
                 >
                   Resume
@@ -1139,7 +1139,7 @@
               <button
                 type="button"
                 :disabled="posCart.isEvaluatingPromotions || !couponCodeInput"
-                class="px-4 py-2 rounded-md bg-primary hover:bg-[#5f5462] text-white text-xs font-medium transition-colors disabled:opacity-50"
+                class="px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-medium transition-colors disabled:opacity-50"
                 @click="applyCouponCode"
               >
                 <i v-if="posCart.isEvaluatingPromotions" class="ri-loader-4-line animate-spin mr-1" />

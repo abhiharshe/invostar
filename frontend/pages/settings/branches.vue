@@ -56,7 +56,7 @@
             >
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <div class="flex items-center gap-2">
-                  <i class="ri-store-2-line text-[#766a7a]" />
+                  <i class="ri-store-2-line text-primary" />
                   <span>{{ branch.name }}</span>
                   <BaseBadge v-if="branch.is_primary" variant="neutral" size="sm">Main</BaseBadge>
                 </div>
@@ -149,7 +149,7 @@
             <input
               v-model="modalForm.is_active"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Branch is active and open for transactions</span>
           </label>

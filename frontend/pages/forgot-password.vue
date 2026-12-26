@@ -2,7 +2,7 @@
   <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg shadow-sm p-6 sm:p-8">
     <!-- Header -->
     <div class="mb-6 text-center">
-      <div class="w-12 h-12 rounded-full bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] mx-auto flex items-center justify-center mb-4">
+      <div class="w-12 h-12 rounded-full bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft mx-auto flex items-center justify-center mb-4">
         <i class="ri-key-2-line text-2xl" />
       </div>
       <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">

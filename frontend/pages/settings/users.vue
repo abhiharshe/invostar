@@ -54,7 +54,7 @@
             >
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <div class="flex items-center gap-3">
-                  <div class="w-8 h-8 rounded-full bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] flex items-center justify-center font-medium text-xs">
+                  <div class="w-8 h-8 rounded-full bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft flex items-center justify-center font-medium text-xs">
                     {{ getUserInitials(u.full_name) }}
                   </div>
                   <div>
@@ -167,7 +167,7 @@
           <select
             v-model="modalForm.role_id"
             required
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="" disabled>Select Role</option>
             <option v-for="role in roles" :key="role.id" :value="role.id">
@@ -182,7 +182,7 @@
           </label>
           <select
             v-model="modalForm.branch_id"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="">Global (All Store Branches)</option>
             <option v-for="b in branches" :key="b.id" :value="b.id">
@@ -196,7 +196,7 @@
             <input
               v-model="modalForm.is_active"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Staff account is active and permitted to login</span>
           </label>

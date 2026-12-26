@@ -58,7 +58,7 @@
             >
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <div class="flex items-center gap-2">
-                  <i class="ri-computer-line text-[#766a7a]" />
+                  <i class="ri-computer-line text-primary" />
                   <span>{{ reg.name }}</span>
                 </div>
               </td>
@@ -142,7 +142,7 @@
             v-model="modalForm.branch_id"
             required
             :disabled="isEditing"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="" disabled>Select Branch</option>
             <option v-for="b in branches" :key="b.id" :value="b.id">
@@ -158,7 +158,7 @@
           <select
             v-model="modalForm.warehouse_id"
             required
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="" disabled>Select Warehouse</option>
             <option v-for="w in warehouses" :key="w.id" :value="w.id">
@@ -170,7 +170,7 @@
         <!-- ESC/POS Thermal Printer Profile -->
         <div class="p-3 bg-neutral-50 dark:bg-neutral-800/50 rounded-md border border-neutral-200 dark:border-neutral-800 space-y-3">
           <span class="text-xs font-semibold text-neutral-900 dark:text-white flex items-center gap-1">
-            <i class="ri-printer-line text-[#766a7a]" />
+            <i class="ri-printer-line text-primary" />
             ESC/POS Thermal Receipt Printer Profile
           </span>
 
@@ -203,7 +203,7 @@
             <input
               v-model="modalForm.auto_cut"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs text-neutral-700 dark:text-neutral-300">Trigger Auto-Cutter on receipt completion</span>
           </label>

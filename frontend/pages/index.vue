@@ -154,7 +154,7 @@
               class="flex items-center justify-between p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:border-primary/40 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors group"
             >
               <div class="flex items-center gap-4">
-                <div class="w-8 h-8 rounded-md bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-600 dark:text-neutral-300 group-hover:bg-primary-tint group-hover:text-primary transition-colors">
+                <div class="w-8 h-8 rounded-md bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-600 dark:text-neutral-300 group-hover:bg-primary-surface dark:group-hover:bg-primary/20 group-hover:text-primary transition-colors">
                   <i :class="[action.icon, 'text-base']" />
                 </div>
                 <div>
@@ -245,7 +245,7 @@ const kpis = ref<KPI[]>([
     trendIcon: 'ri-arrow-up-line',
     context: 'Completed POS sales',
     icon: 'ri-shopping-bag-3-line',
-    iconBg: 'bg-primary-tint dark:bg-primary/20',
+    iconBg: 'bg-primary-surface dark:bg-primary/20',
     iconColor: 'text-primary dark:text-neutral-100',
   },
   {

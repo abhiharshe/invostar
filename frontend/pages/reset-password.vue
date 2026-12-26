@@ -2,7 +2,7 @@
   <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg shadow-sm p-6 sm:p-8">
     <!-- Header -->
     <div class="mb-6 text-center">
-      <div class="w-12 h-12 rounded-full bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] mx-auto flex items-center justify-center mb-4">
+      <div class="w-12 h-12 rounded-full bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft mx-auto flex items-center justify-center mb-4">
         <i class="ri-shield-keyhole-line text-2xl" />
       </div>
       <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">
@@ -51,7 +51,7 @@
             :type="showPassword ? 'text' : 'password'"
             required
             placeholder="Minimum 8 characters"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#766a7a] border-neutral-300 dark:border-neutral-700 focus:border-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-primary border-neutral-300 dark:border-neutral-700 focus:border-primary"
             :class="fieldErrors.newPassword ? 'border-red-500' : ''"
           />
           <button
@@ -96,7 +96,7 @@
             :type="showPassword ? 'text' : 'password'"
             required
             placeholder="Re-enter new password"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#766a7a] border-neutral-300 dark:border-neutral-700 focus:border-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 border rounded-md py-2 pl-8 pr-10 transition-colors focus:outline-none focus:ring-2 focus:ring-primary border-neutral-300 dark:border-neutral-700 focus:border-primary"
             :class="fieldErrors.confirmPassword ? 'border-red-500' : ''"
           />
         </div>
