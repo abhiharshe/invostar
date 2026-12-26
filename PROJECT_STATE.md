@@ -13,13 +13,18 @@
 - Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
+## Separate procurement pages (2026-12-26)
+- `/procurement` (purchase orders), `/procurement/{grns,bills,debit-notes,vendors}`, all rendered by `components/procurement/ProcurementWorkspace.vue`.
+- Removed the sample POs, GRNs, bills, vendors, warehouses and products shown when the API returned nothing, and the fake payment success on a failed request.
+- OPEN: the 3-way match window repeats the bill amount as the PO and GRN figures.
+
 ## Product variants page (2026-12-26)
 - A product with more than one variant opens `/inventory/products/{id}` (search, status, stock and option filters; label printing and ledger link). Single-variant products keep the detail drawer.
 - Labels (`LabelPrintDrawer.vue`, `JsBarcode`): 50x25 mm, EAN-13 or Code 128, a quantity per label, thermal roll (one per page) or A4 (4x11, chosen start position), 1000 per print.
 - OPEN: not yet checked on a physical printer or scanner; A4 geometry assumes no gaps between stickers; long codes print narrow bars; no printing from a GRN.
 
 ## Separate Quotations and Invoices menus (2026-12-26)
-- `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+- `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices), `/challans` (delivery challans) and `/credit-notes` (each its own sidebar entry since 2026-12-26), all rendered by `components/sales/SalesWorkspace.vue`.
 
 ## Product variants and POS variant picker (2026-12-26)
 - Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
