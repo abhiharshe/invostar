@@ -203,7 +203,7 @@
             </div>
           </div>
 
-          <div v-else-if="filteredProducts.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
+          <div v-else-if="filteredTiles.length === 0" class="h-full flex flex-col items-center justify-center text-neutral-400 py-8">
             <i class="ri-search-line text-4xl mb-2 text-neutral-300 dark:text-neutral-600" />
             <p class="text-sm font-medium">No products match your search</p>
             <p class="text-xs text-neutral-500 mt-2">Scan a hardware barcode or clear the filter query.</p>
@@ -211,14 +211,17 @@
 
           <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             <button
-              v-for="p in filteredProducts"
-              :key="p.variantId"
+              v-for="p in filteredTiles"
+              :key="p.productId"
               type="button"
+              data-testid="product-tile"
               class="flex flex-col text-left p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800 hover:border-primary dark:hover:border-primary hover:shadow-xs transition-all active:scale-[0.98] group relative"
-              @click="addProductToCart(p)"
+              @click="selectTile(p)"
             >
               <div class="flex items-center justify-between w-full mb-2">
-                <span class="text-xs font-mono text-neutral-400 uppercase tracking-wider">{{ p.sku }}</span>
+                <span class="text-xs font-mono text-neutral-400 uppercase tracking-wider">
+                  {{ p.variants.length > 1 ? `${p.variants.length} variants` : p.variants[0].sku }}
+                </span>
                 <span
                   :class="[
                     'text-xs px-2 py-0 rounded-full font-medium',
@@ -239,12 +242,12 @@
                 <div class="flex flex-col">
                   <span class="text-xs text-neutral-400 font-normal">Price</span>
                   <span class="text-base font-semibold text-neutral-900 dark:text-neutral-100 font-mono">
-                    {{ money(p.basePrice) }}
+                    {{ p.minPrice === p.maxPrice ? money(p.minPrice) : `${money(p.minPrice)}+` }}
                   </span>
                 </div>
 
                 <div class="w-8 h-8 rounded-md bg-neutral-100 dark:bg-neutral-700 group-hover:bg-primary group-hover:text-white flex items-center justify-center text-neutral-500 transition-colors">
-                  <i class="ri-add-line text-base" />
+                  <i :class="[p.variants.length > 1 ? 'ri-list-check' : 'ri-add-line', 'text-base']" />
                 </div>
               </div>
             </button>
@@ -1201,6 +1204,13 @@
       </div>
     </div>
 
+    <PosVariantPicker
+      :choices="pickerChoice?.choices ?? []"
+      :uom-code="pickerChoice?.uomCode"
+      @select="addChosenVariant"
+      @close="pickerChoice = null"
+    />
+
     <PosCalculatorModal v-model="showCalculator" />
 
     <!-- Modal 7: Keyboard Shortcuts Cheat Sheet (?) -->
@@ -1281,7 +1291,8 @@ import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
 import PosCalculatorModal from '~/components/pos/PosCalculatorModal.vue'
-import { findByCode, toPosItems, type PosSourceProduct, type POSProductItem } from '~/utils/posCatalog'
+import PosVariantPicker from '~/components/pos/PosVariantPicker.vue'
+import { findByCode, groupByProduct, toPosItems, type PosSourceProduct, type CodeChoice, type POSProductItem, type ProductTile } from '~/utils/posCatalog'
 
 
 definePageMeta({
@@ -1312,6 +1323,8 @@ const showDiscountModal = ref(false)
 const showHelpModal = ref(false)
 const showCalculator = ref(false)
 const showReturnsDrawer = ref(false)
+/** Set while the cashier has to choose a variant. */
+const pickerChoice = ref<{ choices: POSProductItem[]; uomCode?: CodeChoice['uomCode'] } | null>(null)
 
 // Payment State
 const selectedTenderMethod = ref<'cash' | 'card' | 'qr' | 'credit'>('cash')
@@ -1375,26 +1388,29 @@ useBarcodeScanner((scannedCode) => {
 
 /** The loaded catalog first (it works offline), then the server for anything beyond it. */
 async function addScannedCode(code: string): Promise<void> {
+  pickerChoice.value = null
   let match = findByCode(catalogProducts.value, code)
   if (!match) {
-    const found = await api.get<{ product_id: string; variant_id: string; transaction_uom: string }>(
+    const found = await api.get<{ product_id: string; variant_id: string; transaction_uom: string; needs_variant?: boolean }>(
       `/catalog/barcode/${encodeURIComponent(code)}`,
     )
     const product = found.success && found.data
       ? await api.get<PosSourceProduct>(`/catalog/products/${found.data.product_id}`)
       : null
     if (found.data && product?.success && product.data) {
-      const item = toPosItems([product.data]).find((i) => i.variantId === found.data!.variant_id)
-      if (item) match = { item, uomCode: found.data.transaction_uom }
+      const items = toPosItems([product.data])
+      const item = items.find((i) => i.variantId === found.data!.variant_id)
+      if (found.data.needs_variant) match = { choices: items, uomCode: found.data.transaction_uom }
+      else if (item) match = { item, uomCode: found.data.transaction_uom }
     } else if (found.error?.code !== 'BARCODE_NOT_FOUND') {
       toast.warning(`Could not look up ${code}. Nothing was added.`)
       return
     }
   }
 
-  if (match === 'ambiguous') toast.warning(`${code} is a pack barcode for several variants. Tap the right one.`)
-  else if (match) posCart.addItem(match.item, match.uomCode)
-  else toast.warning(`No product has the code ${code}. Nothing was added.`)
+  if (!match) toast.warning(`No product has the code ${code}. Nothing was added.`)
+  else if ('choices' in match) pickerChoice.value = match
+  else posCart.addItem(match.item, match.uomCode)
 }
 
 // Categories definition
@@ -1443,19 +1459,16 @@ const tenderOptions = [
   { id: 'credit' as const, label: 'Customer Store Credit', icon: 'ri-account-pin-box-line' },
 ]
 
-// Filtered Catalog
-const filteredProducts = computed(() => {
-  return catalogProducts.value.filter((p) => {
-    const matchesCat = activeCategory.value === 'all' || p.category === activeCategory.value
-    const q = searchQuery.value.toLowerCase().trim()
-    if (!q) return matchesCat
-
-    const matchesQuery =
-      p.name.toLowerCase().includes(q) ||
-      p.sku.toLowerCase().includes(q) ||
-      p.barcodes.some((b) => b.includes(q))
-
-    return matchesCat && matchesQuery
+// Filtered Catalog: a product shows when any of its variants matches.
+const productTiles = computed(() => groupByProduct(catalogProducts.value))
+const filteredTiles = computed(() => {
+  const q = searchQuery.value.toLowerCase().trim()
+  return productTiles.value.filter((tile) => {
+    if (activeCategory.value !== 'all' && tile.category !== activeCategory.value) return false
+    if (!q) return true
+    return tile.variants.some(
+      (v) => v.name.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q) || v.barcodes.some((b) => b.includes(q)),
+    )
   })
 })
 
@@ -1469,8 +1482,14 @@ const filteredCustomers = computed(() => {
 })
 
 // Product & Cart Actions
-function addProductToCart(p: POSProductItem) {
-  posCart.addItem(p)
+function selectTile(tile: ProductTile) {
+  if (tile.variants.length > 1) pickerChoice.value = { choices: tile.variants }
+  else posCart.addItem(tile.variants[0])
+}
+
+function addChosenVariant(item: POSProductItem) {
+  posCart.addItem(item, pickerChoice.value?.uomCode)
+  pickerChoice.value = null
 }
 
 function handleSearchEnter() {
@@ -1480,9 +1499,9 @@ function handleSearchEnter() {
   // An exact code wins; typed words pick the first tile shown. A run of digits is a code, and a
   // partial match on one would add the wrong item.
   const exact = findByCode(catalogProducts.value, q)
-  const first = /^\d{6,}$/.test(q) ? undefined : filteredProducts.value[0]
+  const first = /^\d{6,}$/.test(q) ? undefined : filteredTiles.value[0]
   searchQuery.value = ''
-  if (!exact && first) posCart.addItem(first)
+  if (!exact && first) selectTile(first)
   else addScannedCode(q)
 }
 
@@ -1710,6 +1729,8 @@ function handleGlobalKeys(e: KeyboardEvent) {
   if (needsShift.value) return
   // The calculator handles its own keys; other hotkeys wait until it is closed.
   if (showCalculator.value) return
+  // The variant picker closes on Escape itself.
+  if (pickerChoice.value) return
 
   // Ignore inside inputs if not a Function key or Esc
   const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)

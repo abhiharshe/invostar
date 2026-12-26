@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findByCode, toPosItems } from '~/utils/posCatalog'
+import { findByCode, groupByProduct, toPosItems } from '~/utils/posCatalog'
 
 const items = toPosItems([
   {
@@ -31,7 +31,21 @@ describe('POS catalog', () => {
   })
 
   it('does not guess a variant for a shared pack barcode', () => {
-    expect(findByCode(items, '999')).toBe('ambiguous')
+    expect(findByCode(items, '999')).toMatchObject({ choices: [{ variantId: 's' }, { variantId: 'm' }], uomCode: 'BOX' })
     expect(findByCode([items[0]], '999')).toMatchObject({ uomCode: 'BOX' })
+  })
+
+  it('makes one tile per product so that a variant has to be chosen', () => {
+    const [tee, mug] = groupByProduct(items)
+    expect(tee).toMatchObject({ name: 'Tee', minPrice: 24, maxPrice: 26 })
+    expect(tee.variants.map((v) => v.variantName)).toEqual(['Small', 'Medium'])
+    expect(mug.variants).toHaveLength(1)
+  })
+
+  it('leaves deactivated variants out', () => {
+    const only = toPosItems([
+      { id: 'p', name: 'P', variants: [{ id: 'on' }, { id: 'off', inactive: true }] },
+    ])
+    expect(only.map((i) => i.variantId)).toEqual(['on'])
   })
 })

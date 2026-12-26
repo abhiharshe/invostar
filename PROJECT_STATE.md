@@ -3,6 +3,12 @@
 ## Separate Quotations and Invoices menus (2026-12-26)
 - `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
 
+## Product variants and POS variant picker (2026-12-26)
+- Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
+- A variant with stock, or the last active one, cannot be deactivated. Inactive variants do not scan and are left out of the POS, invoice and purchase pickers.
+- POS shows one tile per product; several variants open a picker. A variant barcode or SKU adds directly; a pack barcode shared by variants opens the picker.
+- OPEN: CSV import still makes one "Standard" variant per row; new variants have no opening stock (use an adjustment or GRN); the server does not reject a checkout line for an inactive variant; minimum selling price is not editable.
+
 ## POS scans and catalog use real data (2026-12-26)
 - Scans resolve against the catalog, then `/catalog/barcode/{code}`; an unknown code adds nothing. Removed the sample products, customers, barcodes and invented Box/Carton units.
 - The barcode lookup now finds items the branch has never stocked.

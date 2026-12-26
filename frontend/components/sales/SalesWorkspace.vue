@@ -1592,7 +1592,7 @@ const invoiceGrandTotal = computed(() => totalOf(invoiceForm.items))
 // Product picker: every product seen so far, so a chosen one keeps its label after a new search.
 const productChoices = computed(() => {
   const choices = catalogProducts.value.flatMap(p =>
-    p.variants.map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
+    p.variants.filter(v => !v.inactive).map(v => ({ value: v.id, label: variantLabel(p, v), sublabel: v.sku })),
   )
   // Lines of an invoice being edited keep their label even if the product is not in the loaded list.
   const known = new Set(choices.map(c => c.value))

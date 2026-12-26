@@ -16,6 +16,7 @@ export interface PosSourceProduct {
     retail_price?: string | number
     stock_on_hand?: string | number
     barcodes?: string[]
+    inactive?: boolean
   }[]
   uom_conversions?: {
     uom_id: string
@@ -31,7 +32,11 @@ export interface POSProductItem {
   variantId: string
   productId: string
   sku: string
+  /** Product and variant together, as printed on the ticket. */
   name: string
+  productName: string
+  /** Empty for a product without options. */
+  variantName: string
   productType?: string
   category: string
   /** The first barcode, shown and searched on the tile. */
@@ -46,7 +51,7 @@ export interface POSProductItem {
 
 export function toPosItems(products: PosSourceProduct[]): POSProductItem[] {
   return products.flatMap((p) =>
-    (p.variants ?? []).map((v) => {
+    (p.variants ?? []).filter((v) => !v.inactive).map((v) => {
       const price = Number(v.retail_price || 0)
       const base = p.base_uom || 'PCS'
       const packs = (p.uom_conversions ?? []).map((u) => ({
@@ -62,6 +67,8 @@ export function toPosItems(products: PosSourceProduct[]): POSProductItem[] {
         productId: p.id,
         sku: v.sku || '',
         name: v.variant_name && v.variant_name !== 'Standard' ? `${p.name} - ${v.variant_name}` : p.name,
+        productName: p.name,
+        variantName: v.variant_name && v.variant_name !== 'Standard' ? v.variant_name : '',
         productType: p.product_type || 'standard',
         category: (p.category_name || 'general').toLowerCase(),
         barcode: v.barcodes?.[0] ?? '',
@@ -76,24 +83,65 @@ export function toPosItems(products: PosSourceProduct[]): POSProductItem[] {
   )
 }
 
+export interface ProductTile {
+  productId: string
+  name: string
+  category: string
+  /** More than one means the cashier has to choose before anything is added. */
+  variants: POSProductItem[]
+  stock: number
+  minPrice: number
+  maxPrice: number
+}
+
+/** One tile per product, in catalog order. */
+export function groupByProduct(items: POSProductItem[]): ProductTile[] {
+  const tiles = new Map<string, ProductTile>()
+  for (const item of items) {
+    const tile = tiles.get(item.productId)
+    if (!tile) {
+      tiles.set(item.productId, {
+        productId: item.productId,
+        name: item.productName,
+        category: item.category,
+        variants: [item],
+        stock: item.stock,
+        minPrice: item.basePrice,
+        maxPrice: item.basePrice,
+      })
+      continue
+    }
+    tile.variants.push(item)
+    tile.stock += item.stock
+    tile.minPrice = Math.min(tile.minPrice, item.basePrice)
+    tile.maxPrice = Math.max(tile.maxPrice, item.basePrice)
+  }
+  return [...tiles.values()]
+}
+
 export interface CodeMatch {
   item: POSProductItem
   uomCode?: string
 }
 
+export interface CodeChoice {
+  choices: POSProductItem[]
+  uomCode: string
+}
+
 /**
  * The variant a scanned or typed code stands for: its barcode, a pack barcode or its SKU (which
- * printed labels use when there is no barcode). 'ambiguous' when a pack barcode is shared by
- * several variants, so that the cashier picks instead of the till guessing.
+ * printed labels use when there is no barcode). A pack barcode shared by several variants returns
+ * them as choices, so that the cashier picks instead of the till guessing.
  */
-export function findByCode(items: POSProductItem[], code: string): CodeMatch | 'ambiguous' | null {
+export function findByCode(items: POSProductItem[], code: string): CodeMatch | CodeChoice | null {
   const unit = items.find((i) => i.barcodes.includes(code))
   if (unit) return { item: unit }
 
   const packs = items.flatMap((item) =>
     item.packagingUnits.filter((u) => u.barcode === code).map((u) => ({ item, uomCode: u.code })),
   )
-  if (packs.length > 1) return 'ambiguous'
+  if (packs.length > 1) return { choices: packs.map((p) => p.item), uomCode: packs[0].uomCode }
   if (packs.length === 1) return packs[0]
 
   const bySku = items.find((i) => i.sku.toLowerCase() === code.toLowerCase())
