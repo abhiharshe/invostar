@@ -998,47 +998,7 @@
       @changed="fetchProducts"
     />
 
-    <!-- Barcode Print Preview Modal -->
-    <BaseModal
-      v-model="isBarcodeModalOpen"
-      title="Barcode Label Preview"
-      subtitle="Ready for thermal or standard label printer output"
-      size="sm"
-    >
-      <div v-if="barcodeTargetProduct" class="space-y-4">
-        <div class="p-6 rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-700 bg-white text-neutral-900 text-center space-y-2">
-          <p class="text-sm font-semibold text-neutral-900">
-            {{ barcodeTargetProduct.name }}
-          </p>
-          <p class="text-xs text-neutral-500 font-mono">
-            SKU: {{ barcodeTargetProduct.variants?.[0]?.sku || 'N/A' }}
-          </p>
-          <div class="py-2 flex items-center justify-center gap-0">
-            <span
-              v-for="(barWidth, idx) in barcodeStrips"
-              :key="idx"
-              :style="{ width: `${barWidth}px` }"
-              :class="idx % 2 === 0 ? 'bg-neutral-900 h-12' : 'bg-white h-12'"
-            />
-          </div>
-          <p class="text-xs font-mono tracking-widest text-neutral-800">
-            {{ primaryBarcodeText }}
-          </p>
-          <p class="text-base font-semibold text-primary">
-            {{ money(barcodeTargetProduct.variants?.[0]?.retail_price || 0) }} / {{ barcodeTargetProduct.base_uom }}
-          </p>
-        </div>
-      </div>
-
-      <template #footer>
-        <BaseButton variant="outline" size="sm" @click="isBarcodeModalOpen = false">
-          Close
-        </BaseButton>
-        <BaseButton variant="primary" size="sm" icon="ri-printer-line" @click="triggerBrowserPrint">
-          Print Label
-        </BaseButton>
-      </template>
-    </BaseModal>
+    <LabelPrintDrawer :items="labelItems" @close="labelItems = null" />
 
     <!-- Bulk CSV/Excel Import Modal -->
     <BulkImportModal
@@ -1065,9 +1025,10 @@ import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import BaseToggle from '~/components/common/BaseToggle.vue'
 import BaseCheckbox from '~/components/common/BaseCheckbox.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
 import BulkImportModal from '~/components/inventory/BulkImportModal.vue'
 import VariantsDrawer from '~/components/inventory/VariantsDrawer.vue'
+import LabelPrintDrawer from '~/components/inventory/LabelPrintDrawer.vue'
+import type { LabelItem } from '~/utils/labels'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
 
 const money = useBrandingStore().formatMoney
@@ -1097,7 +1058,6 @@ const isCreateDrawerOpen = ref(false)
 const isEditDrawerOpen = ref(false)
 const isDetailDrawerOpen = ref(false)
 const isUomDrawerOpen = ref(false)
-const isBarcodeModalOpen = ref(false)
 const isImportModalOpen = ref(false)
 const isVariantsOpen = ref(false)
 const variantsProductId = ref('')
@@ -1110,7 +1070,7 @@ const warehouses = ref<any[]>([])
 
 const detailProduct = ref<any | null>(null)
 const uomTargetProduct = ref<any | null>(null)
-const barcodeTargetProduct = ref<any | null>(null)
+const labelItems = ref<LabelItem[] | null>(null)
 
 const createForm = reactive({
   name: '',
@@ -1229,25 +1189,6 @@ const warehouseSelectOptions = computed<SelectOption[]>(() => {
     label: w.name,
     sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
   }))
-})
-
-const primaryBarcodeText = computed(() => {
-  if (!barcodeTargetProduct.value) return ''
-  return (
-    barcodeTargetProduct.value.variants?.[0]?.barcodes?.[0] ||
-    barcodeTargetProduct.value.variants?.[0]?.sku ||
-    '000000000000'
-  )
-})
-
-const barcodeStrips = computed(() => {
-  const code = primaryBarcodeText.value
-  const widths: number[] = []
-  for (let i = 0; i < Math.max(code.length * 2, 24); i++) {
-    const ch = code.charCodeAt(i % Math.max(code.length, 1))
-    widths.push(((ch + i) % 3) + 1)
-  }
-  return widths
 })
 
 function showBanner(type: 'success' | 'error', message: string) {
@@ -1438,6 +1379,10 @@ async function handleCreateProduct() {
 }
 
 async function viewProduct(product: any) {
+  if (hasVariants(product)) {
+    openVariants(product)
+    return
+  }
   detailProduct.value = product
   isDetailDrawerOpen.value = true
   isDetailLoading.value = true
@@ -1608,15 +1553,30 @@ async function removeUomConversion(uomId: string) {
   }
 }
 
+// A product with several variants has no single label: pick one on its variants page.
 function printBarcodes(product: any) {
-  barcodeTargetProduct.value = product
-  isBarcodeModalOpen.value = true
+  if (hasVariants(product)) {
+    openVariants(product)
+    return
+  }
+  const v = product.variants?.[0]
+  labelItems.value = [{
+    id: product.id,
+    name: product.name,
+    sku: v?.sku || '',
+    barcode: v?.barcodes?.[0],
+    price: v?.retail_price || 0,
+    uom: product.base_uom,
+    stock: product.total_stock ?? 0,
+  }]
 }
 
-function triggerBrowserPrint() {
-  if (typeof window !== 'undefined') {
-    window.print()
-  }
+function hasVariants(product: any): boolean {
+  return (product?.variants?.length ?? 0) > 1
+}
+
+function openVariants(product: any) {
+  router.push(`/inventory/products/${product.id}`)
 }
 
 function viewLedger(product: any, explicitVariantId?: string) {

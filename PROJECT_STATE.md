@@ -13,6 +13,11 @@
 - Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
+## Product variants page (2026-12-26)
+- A product with more than one variant opens `/inventory/products/{id}` (search, status, stock and option filters; label printing and ledger link). Single-variant products keep the detail drawer.
+- Labels (`LabelPrintDrawer.vue`, `JsBarcode`): 50x25 mm, EAN-13 or Code 128, a quantity per label, thermal roll (one per page) or A4 (4x11, chosen start position), 1000 per print.
+- OPEN: not yet checked on a physical printer or scanner; A4 geometry assumes no gaps between stickers; long codes print narrow bars; no printing from a GRN.
+
 ## Separate Quotations and Invoices menus (2026-12-26)
 - `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
 
