@@ -407,6 +407,10 @@ func (h *Handler) PostJournalEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	refType := req.ReferenceType
+	if refType == refTypeYearEndClose {
+		response.Error(w, http.StatusUnprocessableEntity, "REFERENCE_TYPE_RESERVED", "Year-end closing entries are created by closing the fiscal year")
+		return
+	}
 	if refType == "" {
 		refType = "manual"
 	}
@@ -521,6 +525,13 @@ func (h *Handler) ReverseJournalEntry(w http.ResponseWriter, r *http.Request) {
 		)
 		if err != nil {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Journal entry not found")
+			return
+		}
+
+		// The closing entry is what makes a closed year's figures; reversing it would leave the
+		// year marked closed with its profit moved back out of retained earnings.
+		if orig.ReferenceType == refTypeYearEndClose {
+			response.Error(w, http.StatusConflict, "CLOSING_ENTRY_LOCKED", "A year-end closing entry cannot be reversed")
 			return
 		}
 
@@ -783,6 +794,12 @@ func (h *Handler) CloseFiscalYear(w http.ResponseWriter, r *http.Request) {
 			return
 		case errors.Is(err, ErrFiscalYearAlreadyClosed):
 			response.Error(w, http.StatusConflict, "FISCAL_YEAR_CLOSED", "Fiscal year is already closed")
+			return
+		case errors.Is(err, ErrFiscalYearNotEnded):
+			response.Error(w, http.StatusConflict, "FISCAL_YEAR_NOT_ENDED", err.Error())
+			return
+		case errors.Is(err, ErrEarlierFiscalYearOpen):
+			response.Error(w, http.StatusConflict, "EARLIER_YEAR_OPEN", err.Error())
 			return
 		case errors.Is(err, ErrPeriodClosed):
 			response.Error(w, http.StatusConflict, "PERIOD_CLOSED", err.Error())

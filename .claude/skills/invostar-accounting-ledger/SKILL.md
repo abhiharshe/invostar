@@ -15,7 +15,7 @@ description: >-
 3. Balances are derived by aggregating `journal_lines`; never store or edit a balance. (`accounting/handler.go` still has an in-memory `CurrentBalance` mock; do not extend it.)
 4. Amounts are `NUMERIC(15,2)` and `decimal.Decimal` with explicit Half-Up rounding. Lines in one entry must sum exactly after rounding: put any rounding remainder on the largest line.
 5. A financial event and its journal are **one transaction**. If the journal cannot be written (missing account, closed period) the whole business operation fails. Do not copy the existing `_ = tx.QueryRow(...)` / `if jErr == nil` pattern in `pos/handler.go` and `billing/handler.go`: it silently commits a sale with no journal.
-6. Check the fiscal period lock (`fiscal_periods` soft/hard close) before posting. No handler does this yet (PROJECT_STATE.md §7.5); new posting code should.
+6. The fiscal period lock is enforced inside `PostJournalEntryAtTx` (`CheckPeriodOpenTx`). Post only through it or the helpers built on it.
 
 Entry numbers are unique per org (`UNIQUE(organization_id, entry_number)`). The counter segment comes from `accounting.NextDocumentSequenceTx(ctx, tx, orgID, accounting.SeqJournalEntry)` (table `document_counters`, migration `000012`; atomic upsert, row lock held to commit, so it serializes per org+type). Use it for any new document number instead of `COUNT(*)+1`.
 
@@ -40,9 +40,9 @@ Rules:
 - To add or change an account: edit `StandardChart`, mirror it in `02_essential_seed.sql`, add a migration for existing orgs (insert-if-missing; rename only where the old name matches exactly; never delete accounts that have journal lines), then run the chart tests.
 - Fixed-asset depreciation does not use literal numbers: it reads `asset_account_id`, `depreciation_expense_account_id`, `accumulated_depreciation_account_id` from the `fixed_assets` row.
 - Legacy: older orgs may still have inactive `1030`/`2020` (retired by migration 000008 when unused). Do not post to them.
-- **Posting helpers (use these, do not hand-roll inserts):** `accounting.BuildSaleLines` / `BuildSettlementLines` / `BuildSaleReturnLines` (pure, unit-tested) and `Service.PostSaleTx` / `PostSettlementTx` / `PostSaleReturnTx` (credit notes: Dr revenue, Dr tax payable, Cr AR) (resolve accounts by number via `GetAccountID`, validate balance, write the entry inside the caller's `tx`). A missing account, unbalanced lines or bad amount returns an error, so the business document rolls back with it. Revenue is derived as `total - tax`; never recompute it from subtotal/discount (billing did, and posted unbalanced entries whenever a discount was present). Billing invoices, payments, credit notes and quotation conversion and the POS checkout use them. Entries for GRNs, vendor bills/payments, stock adjustments, returns and transfers are **not posted yet**.
-- **Period locks and closing (migration 000010):** every posting goes through `PostJournalEntryAtTx`, which calls `CheckPeriodOpenTx` first (`open` ok; `soft_closed` needs `accounting:period:lock` via `PostOptions`; `hard_closed` always rejected; no covering period means no lock). Use the `...AtTx` variants when the entry date is not today (offline sync). `CloseFiscalYearTx` posts one balanced `year_end_close` entry to `3020`. The chart also has `4070` gain / `6060` loss on asset disposal and `6030` inventory shrinkage.
-- Known gaps: POS card/QR tenders are debited to cash (no per-tender account split) and POS posts no COGS/inventory lines; asset-disposal postings and per-document journals for GRNs, vendor bills/debit notes and credit-note inventory/COGS reversal are still missing (Task 9.6).
+- **Posting helpers (use these, do not hand-roll inserts):** `accounting.BuildSaleLines` / `BuildSettlementLines` / `BuildSaleReturnLines` (pure, unit-tested) and `Service.PostSaleTx` / `PostSettlementTx` / `PostSaleReturnTx` (credit notes: Dr revenue, Dr tax payable, Cr AR) (resolve accounts by number via `GetAccountID`, validate balance, write the entry inside the caller's `tx`). A missing account, unbalanced lines or bad amount returns an error, so the business document rolls back with it. Revenue is derived as `total - tax`; never recompute it from subtotal/discount (billing did, and posted unbalanced entries whenever a discount was present). Billing invoices, payments, credit notes and quotation conversion and the POS checkout use them. GRNs, vendor payments, debit notes, stock adjustments and POS returns post journals too; a vendor bill posts only its FX difference, and stock transfers post nothing.
+- **Period locks and closing (migration 000010):** every posting goes through `PostJournalEntryAtTx`, which calls `CheckPeriodOpenTx` first (`open` ok; `soft_closed` needs `accounting:period:lock` via `PostOptions`; `hard_closed` always rejected; no covering period means no lock). Use the `...AtTx` variants when the entry date is not today (offline sync). `CloseFiscalYearTx` posts one balanced `year_end_close` entry to `3020`. The chart also has `4070` gain / `6060` loss on asset disposal and `6030` inventory shrinkage. A year closes only after it has ended and after all earlier years are closed; `year_end_close` entries cannot be posted or reversed by users.
+- Known gaps: P&L and balance sheet reports ignore fiscal years (PROJECT_STATE.md).
 
 ## 3. Account types and normal balances
 
@@ -52,7 +52,7 @@ Rules:
 
 **POS sale** (total T = net N + tax X; cost C):
 Dr Cash (or per-tender account) T · Cr POS Revenue N · Cr Sales-tax payable X · Dr COGS C · Cr Inventory C.
-(Today only the first three are posted; COGS/inventory is not. PROJECT_STATE.md tracks it.)
+(All five are posted, in one entry. Cash tender goes to Cash, everything else to Bank.)
 
 **B2B tax invoice:** Dr AR T · Cr B2B Revenue N · Cr Sales-tax payable X. **Payment:** Dr Cash/Bank · Cr AR.
 
