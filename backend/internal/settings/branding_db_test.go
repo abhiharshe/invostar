@@ -97,6 +97,10 @@ func TestBrandingAndLogosPostgres(t *testing.T) {
 			t.Fatalf("appearance %v accepted: %d", bad, rr.Code)
 		}
 	}
+	// 4.34:1 against white: allowed by the 4:1 limit.
+	third := testdb.NewOrg(t, pool)
+	want(call(third, http.MethodPut, "/branding", appearance(map[string]any{"color_scheme": "orange"})), http.StatusOK, "orange preset")
+	want(call(third, http.MethodPut, "/branding", appearance(map[string]any{"color_scheme": "custom", "primary_color": "#d54b01"})), http.StatusOK, "4.34:1 custom colour")
 	want(call(org, http.MethodPut, "/branding", prefs), http.StatusOK, "save without appearance")
 	if d := read(org).Data; d.ColorScheme != "custom" || d.PrimaryColor != "#1d4ed8" || d.DefaultColorMode != "dark" {
 		t.Fatalf("appearance not kept: %+v", d)

@@ -1,5 +1,11 @@
 # Project State & Implementation Specification
 
+## POS calculator (2026-12-26)
+- Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
+
+## Orange colour scheme (2026-12-26)
+- Added the `orange` preset. The white-text contrast limit for presets and custom colours is now 4:1 (was 4.5:1, WCAG AA).
+
 ## Fiscal year creation fixed (2026-12-26)
 - `POST` and `GET /settings/fiscal-years` used a nonexistent `is_closed` column and omitted the required `code`, so both always failed; the page hid the error. Now uses `status`, refuses overlapping or non-12-month years, and shows errors.
 
