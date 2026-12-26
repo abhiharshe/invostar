@@ -4,10 +4,10 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
       <div>
         <h1 class="text-xl font-semibold text-neutral-900 dark:text-white tracking-tight">
-          {{ isQuotations ? 'Quotations' : 'Invoices' }}
+          {{ heading.title }}
         </h1>
         <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-          {{ isQuotations ? 'Quotations and proforma invoices' : 'Tax invoices, payments, delivery challans and credit notes' }}
+          {{ heading.subtitle }}
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -21,7 +21,7 @@
           New Quotation
         </BaseButton>
         <BaseButton
-          v-if="!isQuotations"
+          v-if="isInvoices"
           v-can="'invoicing:payment:record'"
           variant="secondary"
           size="sm"
@@ -32,7 +32,7 @@
           Allocate Payment
         </BaseButton>
         <BaseButton
-          v-if="!isQuotations"
+          v-if="isInvoices"
           variant="primary"
           size="sm"
           @click="openCreateInvoiceDrawer"
@@ -59,7 +59,7 @@
 
     <!-- Financial KPI Summary Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <BaseCard v-if="!isQuotations" class="p-4 flex flex-col justify-between">
+      <BaseCard v-if="isInvoices" class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Total B2B Invoiced</span>
           <i class="ri-wallet-3-line text-lg text-primary" />
@@ -70,7 +70,7 @@
         <span class="text-xs text-neutral-400 mt-2">Active commercial receivables</span>
       </BaseCard>
 
-      <BaseCard v-if="!isQuotations" class="p-4 flex flex-col justify-between">
+      <BaseCard v-if="isInvoices" class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Outstanding AR Balance</span>
           <i class="ri-time-line text-lg text-amber-500" />
@@ -81,7 +81,7 @@
         <span class="text-xs text-neutral-400 mt-2">Awaiting customer wire transfer</span>
       </BaseCard>
 
-      <BaseCard v-if="!isQuotations" class="p-4 flex flex-col justify-between">
+      <BaseCard v-if="isInvoices" class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Total Collected</span>
           <i class="ri-checkbox-circle-line text-lg text-emerald-500" />
@@ -90,6 +90,17 @@
           {{ money(totalCollectedAmount) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Settled & cleared funds</span>
+      </BaseCard>
+
+      <BaseCard v-if="isProformas" class="p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-neutral-500 mb-2">
+          <span class="text-xs font-medium uppercase tracking-wider">Open Proformas</span>
+          <i class="ri-file-paper-2-line text-lg text-primary" />
+        </div>
+        <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
+          {{ openProformaCount }}
+        </div>
+        <span class="text-xs text-neutral-400 mt-2">Awaiting advance or finalization</span>
       </BaseCard>
 
       <BaseCard v-if="isQuotations" class="p-4 flex flex-col justify-between">
@@ -108,7 +119,7 @@
     <BaseCard class="p-4 space-y-4">
       <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
         <!-- Tab Navigation -->
-        <div class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
+        <div v-if="tabs.length" class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
           <button
             v-for="tab in tabs"
             :key="tab.id"
@@ -126,7 +137,7 @@
         </div>
 
         <!-- Search Input -->
-        <div class="relative w-full sm:w-72">
+        <div class="relative w-full sm:w-72 sm:ml-auto">
           <i class="ri-search-line absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
           <input
             v-model="searchQuery"
@@ -1407,9 +1418,16 @@ const detailError = ref('')
 const isLoadingDetail = ref(false)
 const voidTarget = ref<Invoice | null>(null)
 const isVoiding = ref(false)
-const props = defineProps<{ section: 'invoices' | 'quotations' }>()
+const props = defineProps<{ section: 'invoices' | 'quotations' | 'proformas' }>()
+const isInvoices = props.section === 'invoices'
 const isQuotations = props.section === 'quotations'
-const activeTab = ref(isQuotations ? 'quotations' : 'all')
+const isProformas = props.section === 'proformas'
+const heading = {
+  invoices: { title: 'Invoices', subtitle: 'Tax invoices, payments, delivery challans and credit notes' },
+  quotations: { title: 'Quotations', subtitle: 'Price estimates sent to customers' },
+  proformas: { title: 'Proforma Invoices', subtitle: 'Advance payments and finalization into tax invoices' },
+}[props.section]
+const activeTab = ref(isInvoices ? 'all' : props.section)
 const searchQuery = ref('')
 const invoices = ref<Invoice[]>([])
 const quotations = ref<Quotation[]>([])
@@ -1476,18 +1494,15 @@ const estimatedPaymentFxDiff = computed(() => {
   return Math.round(paymentAmount.value * (setRate - docRate) * 100) / 100
 })
 
-const tabs = isQuotations
+const tabs = isInvoices
   ? [
-      { id: 'quotations', label: 'Quotations' },
-      { id: 'proformas', label: 'Proforma Invoices' },
-    ]
-  : [
       { id: 'all', label: 'All Invoices' },
       { id: 'unpaid', label: 'Unpaid / Partially Paid' },
       { id: 'paid', label: 'Settled (Paid)' },
       { id: 'challans', label: 'Delivery Challans' },
       { id: 'credit_notes', label: 'Credit Notes' },
     ]
+  : []
 
 // KPI Calculations
 const totalInvoicedAmount = computed(() => {
@@ -1546,6 +1561,8 @@ const filteredProformas = computed(() => {
     )
   })
 })
+
+const openProformaCount = computed(() => proformas.value.filter(p => p.status !== 'finalized').length)
 
 const selectedInvoiceCustomerStoreCredit = computed(() => {
   if (!selectedInvoice.value?.customer_id) return 0
@@ -2066,8 +2083,7 @@ async function convertQuoteToProforma(quoteId: string) {
   const q = quotations.value.find(item => item.id === quoteId)
   if (q) q.status = 'converted'
   toast.success('Quotation converted to Proforma Invoice')
-  activeTab.value = 'proformas'
-  await fetchLiveProformas()
+  await navigateTo('/proformas')
 }
 
 async function fetchLiveProformas() {

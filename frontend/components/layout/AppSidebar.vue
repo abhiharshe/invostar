@@ -234,6 +234,12 @@ const navSections: NavSection[] = [
         permissionsAny: ['invoicing:quote:view', 'invoicing:quote:create'],
       },
       {
+        label: 'Proforma Invoices',
+        to: '/proformas',
+        icon: 'ri-file-paper-2-line',
+        permissionsAny: ['invoicing:invoice:view'],
+      },
+      {
         label: 'Invoices',
         to: '/sales',
         icon: 'ri-file-list-3-line',
