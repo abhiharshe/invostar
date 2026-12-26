@@ -1,5 +1,8 @@
 # Project State & Implementation Specification
 
+## POS calculator (2026-12-26)
+- Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
+
 ## Orange colour scheme (2026-12-26)
 - Added the `orange` preset. The white-text contrast limit for presets and custom colours is now 4:1 (was 4.5:1, WCAG AA).
 

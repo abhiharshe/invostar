@@ -94,6 +94,18 @@
           <span class="hidden sm:inline">Shift</span>
         </button>
 
+        <!-- Calculator (F2) -->
+        <button
+          type="button"
+          class="w-8 h-8 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-sm transition-colors cursor-pointer"
+          title="Calculator [F2]"
+          aria-label="Calculator"
+          data-testid="open-calculator"
+          @click="showCalculator = true"
+        >
+          <i class="ri-calculator-line" />
+        </button>
+
         <!-- Keyboard Help -->
         <button
           type="button"
@@ -1189,6 +1201,8 @@
       </div>
     </div>
 
+    <PosCalculatorModal v-model="showCalculator" />
+
     <!-- Modal 7: Keyboard Shortcuts Cheat Sheet (?) -->
     <div
       v-show="showHelpModal"
@@ -1209,6 +1223,10 @@
           <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
             <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F1]</span>
             <span>Focus Barcode / SKU Search</span>
+          </div>
+          <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+            <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F2]</span>
+            <span>Open Calculator</span>
           </div>
           <div class="flex justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
             <span class="font-semibold text-neutral-900 dark:text-neutral-100">[F4]</span>
@@ -1262,6 +1280,7 @@ import { useBarcodeScanner } from '~/composables/useBarcodeScanner'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import PosReturnsDrawer from '~/components/pos/PosReturnsDrawer.vue'
+import PosCalculatorModal from '~/components/pos/PosCalculatorModal.vue'
 
 
 export interface POSProductItem {
@@ -1304,6 +1323,7 @@ const showShiftModal = ref(false)
 const showCustomerModal = ref(false)
 const showDiscountModal = ref(false)
 const showHelpModal = ref(false)
+const showCalculator = ref(false)
 const showReturnsDrawer = ref(false)
 
 // Payment State
@@ -1359,6 +1379,8 @@ const latestOrderReceipt = ref<LatestReceipt | null>(null)
 
 // Hardware Barcode Scanner Hook
 useBarcodeScanner((scannedCode) => {
+  // A scan is a sale action: get the calculator out of the way and add the item.
+  showCalculator.value = false
   posCart.addItemByBarcode(scannedCode)
 })
 
@@ -1833,11 +1855,17 @@ async function syncOfflineOrders() {
 function handleGlobalKeys(e: KeyboardEvent) {
   // No hotkeys while the "Open shift" prompt is blocking the screen.
   if (needsShift.value) return
+  // The calculator handles its own keys; other hotkeys wait until it is closed.
+  if (showCalculator.value) return
 
   // Ignore inside inputs if not a Function key or Esc
   const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
 
   switch (e.key) {
+    case 'F2':
+      e.preventDefault()
+      showCalculator.value = true
+      break
     case 'F1':
       e.preventDefault()
       searchInputRef.value?.focus()
