@@ -230,6 +230,8 @@
         </div>
       </div>
     </div>
+
+    <DatabaseBackup v-if="authStore.isSuperadmin" />
   </div>
 </template>
 
@@ -241,6 +243,8 @@ import BaseButton from '~/components/common/BaseButton.vue'
 import BaseSelect from '~/components/common/BaseSelect.vue'
 import BaseTextarea from '~/components/common/BaseTextarea.vue'
 import LogoUpload from '~/components/settings/LogoUpload.vue'
+import DatabaseBackup from '~/components/settings/DatabaseBackup.vue'
+import { useAuthStore } from '~/stores/auth'
 import { useBrandingStore } from '~/stores/branding'
 import { formatDateTimeIn } from '~/utils/datetime'
 import { COLOR_SCHEMES, contrastWithWhite, MIN_CONTRAST } from '~/utils/theme'
@@ -250,6 +254,7 @@ definePageMeta({
 })
 
 const api = useApi()
+const authStore = useAuthStore()
 const isSaving = ref(false)
 const feedbackMsg = ref('')
 const errorMsg = ref('')

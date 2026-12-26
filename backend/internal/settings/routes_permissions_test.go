@@ -14,6 +14,7 @@ func TestRoutePermissions(t *testing.T) {
 		Open: []string{
 			"GET /organization", "GET /branding", "GET /branches", "GET /warehouses", "GET /registers", "GET /uoms",
 		},
+		Superadmin: []string{"GET /database/backup", "POST /database/backup"},
 		Gated: map[string][]string{
 			"PUT /organization": any(rbac.SettingsGeneralManage),
 

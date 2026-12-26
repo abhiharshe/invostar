@@ -6,6 +6,27 @@
 - The accounting page no longer shows a refused reversal as done.
 - OPEN: P&L still includes closing entries, so a closed year nets to zero; balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
 
+## Database backup download (2026-12-26)
+- System Settings > Database Backup (superadmin only). `GET/POST /api/v1/settings/database/backup` returns a `pg_dump` custom-format file and writes a `database.backup` audit row. Restore with `pg_restore --no-owner`.
+- Refused (`409 BACKUP_UNAVAILABLE`) when the database holds more than one organization, because the file contains every row.
+- The gateway needs `pg_dump` at least as new as the server; the Docker image now uses Alpine 3.23 with `postgresql18-client`.
+- Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
+- OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
+
+## Separate Quotations and Invoices menus (2026-12-26)
+- `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+
+## Product variants and POS variant picker (2026-12-26)
+- Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
+- A variant with stock, or the last active one, cannot be deactivated. Inactive variants do not scan and are left out of the POS, invoice and purchase pickers.
+- POS shows one tile per product; several variants open a picker. A variant barcode or SKU adds directly; a pack barcode shared by variants opens the picker.
+- OPEN: CSV import still makes one "Standard" variant per row; new variants have no opening stock (use an adjustment or GRN); the server does not reject a checkout line for an inactive variant; minimum selling price is not editable.
+
+## POS scans and catalog use real data (2026-12-26)
+- Scans resolve against the catalog, then `/catalog/barcode/{code}`; an unknown code adds nothing. Removed the sample products, customers, barcodes and invented Box/Carton units.
+- The barcode lookup now finds items the branch has never stocked.
+- OPEN: POS categories are still a hardcoded list.
+
 ## POS calculator (2026-12-26)
 - Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
 

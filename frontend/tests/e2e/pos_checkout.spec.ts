@@ -221,6 +221,9 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
 
     await page.locator('input[placeholder*="Scan barcode"]').fill('Classic')
     await page.keyboard.press('Enter')
+    // The T-shirt comes in several variants, so one has to be chosen before it is added.
+    await expect(page.getByText('Ticket is empty')).toBeVisible()
+    await page.getByTestId('variant-picker').getByRole('button').first().click()
     await page.keyboard.press('F9')
     await page.getByRole('button', { name: /exact cash/i }).click()
     await page.getByRole('button', { name: /complete checkout/i }).click()

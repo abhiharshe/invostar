@@ -21,7 +21,7 @@ test.describe('System settings has its own sidebar and layout', () => {
       await expect(settingsNav.getByRole('link', { name: label })).toBeVisible()
     }
     // The app menu is not on this page
-    await expect(page.getByRole('link', { name: 'B2B Sales & Orders' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Invoices' })).toHaveCount(0)
     await expect(page.getByRole('link', { name: 'Web POS Terminal' })).toHaveCount(0)
 
     // Moving between settings pages keeps the settings sidebar
@@ -32,7 +32,7 @@ test.describe('System settings has its own sidebar and layout', () => {
     // Back to the app shows the app menu with a single System Settings link
     await page.getByTestId('settings-back').click()
     await expect(page).toHaveURL(/localhost:\d+\/$/)
-    await expect(page.getByRole('link', { name: 'B2B Sales & Orders' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Invoices' })).toBeVisible()
     await expect(page.getByTestId('settings-nav')).toHaveCount(0)
     await expect(page.getByRole('link', { name: 'System Settings' })).toHaveCount(1)
     await expect(page.getByRole('link', { name: 'Branches & Stores' })).toHaveCount(0)
