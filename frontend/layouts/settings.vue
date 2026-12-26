@@ -37,9 +37,9 @@ const { isCollapsed, toggleMobile } = useSidebar()
 useKeybindings([
   {
     key: 'k',
-    ctrlOrMeta: true,
+    ctrlOrCmd: true,
     description: 'Open Command Palette',
-    handler: () => {
+    action: () => {
       window.dispatchEvent(new CustomEvent('toggle-command-palette'))
     },
   },

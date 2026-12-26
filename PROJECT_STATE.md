@@ -14,7 +14,7 @@
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
 ## Separate Quotations and Invoices menus (2026-12-26)
-- `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+- `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
 
 ## Product variants and POS variant picker (2026-12-26)
 - Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
