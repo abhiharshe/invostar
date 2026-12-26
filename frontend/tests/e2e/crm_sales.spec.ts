@@ -89,11 +89,11 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await expect(page.locator('h3:has-text("Edit Customer Profile")')).not.toBeVisible({ timeout: 8000 })
   })
 
-  test('4. Access B2B Sales & Orders, view Quotations tab and open Create Quotation drawer', async ({ page }) => {
+  test('4. Access Quotations, view the tab and open Create Quotation drawer', async ({ page }) => {
     await login(page)
-    await page.goto('/sales')
+    await page.goto('/quotations')
     await page.waitForSelector('h1', { timeout: 10000 })
-    await expect(page.locator('h1')).toContainText('B2B Commercial Sales & Invoicing')
+    await expect(page.locator('h1')).toContainText('Quotations')
 
     // Click Quotations Tab
     await page.click('button:has-text("Quotations")')
@@ -107,7 +107,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
 
   test('5. Author and submit a new Sales Quotation with customer selection and calculate totals', async ({ page }) => {
     await login(page)
-    await page.goto('/sales')
+    await page.goto('/quotations')
     await page.waitForSelector('button:has-text("New Quotation")', { timeout: 10000 })
     await page.click('button:has-text("New Quotation")')
 
@@ -134,7 +134,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
 
   test('6. Transition Quotation status: Send to Client, then Mark Accepted', async ({ page }) => {
     await login(page)
-    await page.goto('/sales')
+    await page.goto('/quotations')
     await page.waitForSelector('button:has-text("Quotations")', { timeout: 10000 })
     await page.click('button:has-text("Quotations")')
 
@@ -155,7 +155,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
 
   test('7. Convert accepted Quotation to Commercial Tax Invoice', async ({ page }) => {
     await login(page)
-    await page.goto('/sales')
+    await page.goto('/quotations')
     await page.waitForSelector('button:has-text("Quotations")', { timeout: 10000 })
     await page.click('button:has-text("Quotations")')
 
@@ -163,7 +163,7 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
     await expect(convertBtn).toBeVisible({ timeout: 10000 })
     await convertBtn.click()
 
-    // After conversion, automatically redirects/switches to 'all' tab with the new invoice
+    // After conversion, automatically goes to Invoices, showing the new invoice
     await expect(page.locator('th', { hasText: 'Due Date' })).toBeVisible({ timeout: 5000 })
     await expect(page.locator('td', { hasText: 'INV-' }).first()).toBeVisible({ timeout: 5000 })
   })

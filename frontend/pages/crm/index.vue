@@ -632,11 +632,11 @@
 
         <div class="p-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between bg-neutral-50 dark:bg-neutral-950">
           <NuxtLink
-            to="/sales"
+            to="/quotations"
             class="text-xs text-primary font-medium hover:underline flex items-center gap-1"
           >
             <i class="ri-file-list-3-line" />
-            Go to Sales & Quotations
+            Go to Quotations
           </NuxtLink>
           <div class="flex items-center gap-2">
             <BaseButton

@@ -1,5 +1,25 @@
 # Project State & Implementation Specification
 
+## Separate Quotations and Invoices menus (2026-12-26)
+- `/quotations` (quotations, proformas) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+
+## Product variants and POS variant picker (2026-12-26)
+- Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
+- A variant with stock, or the last active one, cannot be deactivated. Inactive variants do not scan and are left out of the POS, invoice and purchase pickers.
+- POS shows one tile per product; several variants open a picker. A variant barcode or SKU adds directly; a pack barcode shared by variants opens the picker.
+- OPEN: CSV import still makes one "Standard" variant per row; new variants have no opening stock (use an adjustment or GRN); the server does not reject a checkout line for an inactive variant; minimum selling price is not editable.
+
+## POS scans and catalog use real data (2026-12-26)
+- Scans resolve against the catalog, then `/catalog/barcode/{code}`; an unknown code adds nothing. Removed the sample products, customers, barcodes and invented Box/Carton units.
+- The barcode lookup now finds items the branch has never stocked.
+- OPEN: POS categories are still a hardcoded list.
+
+## POS calculator (2026-12-26)
+- Header button or F2 opens a scratch calculator (left-to-right, percent, keyboard). It never changes the ticket; a barcode scan closes it.
+
+## Orange colour scheme (2026-12-26)
+- Added the `orange` preset. The white-text contrast limit for presets and custom colours is now 4:1 (was 4.5:1, WCAG AA).
+
 ## Fiscal year creation fixed (2026-12-26)
 - `POST` and `GET /settings/fiscal-years` used a nonexistent `is_closed` column and omitted the required `code`, so both always failed; the page hid the error. Now uses `status`, refuses overlapping or non-12-month years, and shows errors.
 
