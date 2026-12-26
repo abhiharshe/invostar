@@ -26,7 +26,7 @@
           data-testid="allocate-payment"
           @click="showAllocateDrawer = true"
         >
-          <i class="ri-money-dollar-circle-line mr-2" />
+          <i class="ri-wallet-3-line mr-2" />
           Allocate Payment
         </BaseButton>
         <BaseButton
@@ -59,10 +59,10 @@
       <BaseCard class="p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between text-neutral-500 mb-2">
           <span class="text-xs font-medium uppercase tracking-wider">Total B2B Invoiced</span>
-          <i class="ri-money-dollar-circle-line text-lg text-primary" />
+          <i class="ri-wallet-3-line text-lg text-primary" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          ${{ totalInvoicedAmount.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+          {{ money(totalInvoicedAmount) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Active commercial receivables</span>
       </BaseCard>
@@ -73,7 +73,7 @@
           <i class="ri-time-line text-lg text-amber-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-amber-600 dark:text-amber-400">
-          ${{ totalOutstandingBalance.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+          {{ money(totalOutstandingBalance) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Awaiting customer wire transfer</span>
       </BaseCard>
@@ -84,7 +84,7 @@
           <i class="ri-checkbox-circle-line text-lg text-emerald-500" />
         </div>
         <div class="text-2xl font-semibold font-mono text-emerald-600 dark:text-emerald-400">
-          ${{ totalCollectedAmount.toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+          {{ money(totalCollectedAmount) }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Settled & cleared funds</span>
       </BaseCard>
@@ -181,12 +181,12 @@
                   {{ p.quotation_number || '-' }}
                 </td>
                 <td class="py-4 px-4 text-right font-mono font-medium text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(p.total_amount).toFixed(2) }}
+                  {{ money(p.total_amount, p.currency_code) }}
                 </td>
                 <td class="py-4 px-4 text-right font-mono">
-                  <span class="font-medium text-neutral-900 dark:text-neutral-100">${{ parseFloat(p.balance_due).toFixed(2) }}</span>
+                  <span class="font-medium text-neutral-900 dark:text-neutral-100">{{ money(p.balance_due, p.currency_code) }}</span>
                   <span v-if="parseFloat(p.advance_paid_amount) > 0" class="block text-xs text-emerald-600 dark:text-emerald-400">
-                    Adv: ${{ parseFloat(p.advance_paid_amount).toFixed(2) }}
+                    Adv: {{ money(p.advance_paid_amount, p.currency_code) }}
                   </span>
                 </td>
                 <td class="py-4 px-4 text-center">
@@ -208,7 +208,7 @@
                     <button
                       v-if="p.status !== 'finalized' && p.quotation_id"
                       type="button"
-                      class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                      class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
                       title="Finalize to Commercial Tax Invoice"
                       @click="finalizeProforma(p)"
                     >
@@ -241,7 +241,7 @@
                   {{ formatDate(q.valid_until) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(q.total_amount).toFixed(2) }}
+                  {{ money(q.total_amount, q.currency_code) }}
                 </td>
                 <td class="py-4 px-4 text-center">
                   <BaseBadge
@@ -332,7 +332,7 @@
                     <button
                       v-if="canConvertQuote(q.status)"
                       type="button"
-                      class="px-2 py-1 rounded-md bg-primary hover:bg-[#5f5462] text-white text-2xs font-medium transition-colors"
+                      class="px-2 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-2xs font-medium transition-colors"
                       title="Convert to Commercial Tax Invoice"
                       @click="convertQuoteToInvoice(q.id)"
                     >
@@ -376,11 +376,11 @@
                   {{ formatDate(inv.due_date) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium text-neutral-900 dark:text-neutral-100">
-                  ${{ parseFloat(inv.total_amount).toFixed(2) }}
+                  {{ money(inv.total_amount, inv.currency_code) }}
                 </td>
                 <td class="py-4 px-4 font-mono text-right font-medium">
                   <span :class="parseFloat(inv.balance_due) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-neutral-400'">
-                    ${{ parseFloat(inv.balance_due).toFixed(2) }}
+                    {{ money(inv.balance_due, inv.currency_code) }}
                   </span>
                 </td>
                 <td class="py-4 px-4 text-center">
@@ -448,17 +448,6 @@
                       <i class="ri-edit-line text-base" />
                     </button>
 
-                    <!-- Discuss Transaction -->
-                    <button
-                      v-can="'chat:message:view'"
-                      type="button"
-                      class="p-2 rounded-md text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-                      title="Discuss Invoice"
-                      @click="openDiscussInvoice(inv)"
-                    >
-                      <i class="ri-chat-3-line text-base" />
-                    </button>
-
                     <!-- Void: only while nothing has been paid against the invoice -->
                     <button
                       v-if="inv.status !== 'cancelled' && parseFloat(inv.paid_amount) === 0"
@@ -487,7 +476,7 @@
       <div class="w-full max-w-md rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xl overflow-hidden flex flex-col">
         <div class="px-6 py-4 bg-primary text-white flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <i class="ri-money-dollar-circle-line text-lg" />
+            <i class="ri-wallet-3-line text-lg" />
             <span class="text-base font-semibold font-heading">Record Customer Payment</span>
           </div>
           <button type="button" class="text-white/80 hover:text-white p-2" @click="showPaymentModal = false">
@@ -504,13 +493,13 @@
             <div class="mt-2 flex justify-between text-xs font-mono">
               <span class="text-neutral-500">Balance Due:</span>
               <span class="font-semibold text-amber-600 dark:text-amber-400">
-                ${{ parseFloat(selectedInvoice.balance_due).toFixed(2) }}
+                {{ money(selectedInvoice.balance_due) }}
               </span>
             </div>
           </div>
 
           <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Payment Amount ($)</label>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Payment Amount') }}</label>
             <input
               v-model.number="paymentAmount"
               type="number"
@@ -533,7 +522,7 @@
               <option value="store_credit">Store Credit</option>
             </select>
             <p v-if="selectedInvoiceCustomerStoreCredit > 0" class="mt-2 text-xs text-emerald-600 dark:text-emerald-400 font-mono">
-              Available Store Credit: ${{ selectedInvoiceCustomerStoreCredit.toFixed(2) }}
+              Available Store Credit: {{ money(selectedInvoiceCustomerStoreCredit) }}
             </p>
           </div>
 
@@ -547,7 +536,7 @@
               class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
             />
             <p v-if="estimatedPaymentFxDiff !== 0" class="mt-2 text-xs font-mono" :class="estimatedPaymentFxDiff > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-status-danger'">
-              Realized FX {{ estimatedPaymentFxDiff > 0 ? 'Gain' : 'Loss' }}: ${{ Math.abs(estimatedPaymentFxDiff).toFixed(2) }}
+              Realized FX {{ estimatedPaymentFxDiff > 0 ? 'Gain' : 'Loss' }}: {{ money(Math.abs(estimatedPaymentFxDiff)) }}
             </p>
           </div>
 
@@ -609,13 +598,13 @@
             <div class="mt-2 flex justify-between text-xs font-mono">
               <span class="text-neutral-500">Remaining Balance:</span>
               <span class="font-semibold text-amber-600 dark:text-amber-400">
-                ${{ parseFloat(selectedProforma.balance_due).toFixed(2) }}
+                {{ money(selectedProforma.balance_due) }}
               </span>
             </div>
           </div>
 
           <div>
-            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Advance Amount ($)</label>
+            <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Advance Amount') }}</label>
             <input
               v-model.number="proformaAdvanceAmount"
               type="number"
@@ -676,7 +665,7 @@
         </div>
 
         <!-- Scrollable Printable Document Body -->
-        <div class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
+        <div id="invoice-print" data-print-area class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
           <div
             v-if="selectedInvoice.status === 'cancelled'"
             class="p-4 rounded-lg border-2 border-status-danger text-center text-base font-semibold uppercase tracking-widest text-status-danger"
@@ -684,17 +673,12 @@
             Void
           </div>
 
-          <!-- Branded Top Header Band (#766a7a) -->
+          <!-- Branded Top Header Band -->
           <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
-            <div>
-              <div class="text-xl font-semibold font-heading tracking-wider">INVOSTAR COMMERCIAL</div>
-              <div class="text-xs text-white/80 mt-1">Invostar Retail & Wholesale Corp.</div>
-              <div class="text-xs text-white/70">123 Commercial Boulevard, Suite 500, New York, NY 10001</div>
-              <div class="text-xs text-white/70">Tax ID: US-VAT-9021-99 &bull; +1 (555) 019-2830</div>
-            </div>
+            <DocumentBrand />
 
             <div class="text-right">
-              <span class="text-xs uppercase tracking-widest text-white/70 block">Commercial Invoice</span>
+              <span class="text-xs uppercase tracking-widest text-white/70 block">Tax Invoice</span>
               <span class="text-xl font-mono font-semibold">{{ selectedInvoice.invoice_number }}</span>
               <div class="text-xs text-white/80 mt-1">Issue Date: {{ formatDate(selectedInvoice.created_at) }}</div>
               <div class="text-xs text-white/80">Due Date: {{ formatDate(selectedInvoice.due_date) }}</div>
@@ -702,18 +686,12 @@
           </div>
 
           <!-- Customer Billed-To and Shipping Details -->
-          <div class="grid grid-cols-2 gap-6 p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 text-xs">
+          <div class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 text-xs">
             <div>
               <span class="font-semibold text-neutral-500 uppercase tracking-wider block mb-1">Billed To:</span>
               <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{{ selectedInvoice.customer_name }}</div>
               <div class="text-neutral-500 mt-1">Customer Tax ID: {{ selectedInvoice.customer_tax_id || 'N/A' }}</div>
               <div class="text-neutral-500">Terms: Net-{{ selectedInvoice.payment_terms_days }} Days</div>
-            </div>
-
-            <div>
-              <span class="font-semibold text-neutral-500 uppercase tracking-wider block mb-1">Warehouse Dispatch:</span>
-              <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Downtown Central DC</div>
-              <div class="text-neutral-500 mt-1">Status: Dispatched via Commercial Freight</div>
             </div>
           </div>
 
@@ -734,8 +712,8 @@
                   <td class="py-2 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ it.product_name }}</td>
                   <td class="py-2 px-4 font-mono text-neutral-500">{{ it.sku }}</td>
                   <td class="py-2 px-4 text-center font-mono">{{ it.quantity }} ({{ it.uom_code }})</td>
-                  <td class="py-2 px-4 text-right font-mono">${{ parseFloat(it.unit_price).toFixed(2) }}</td>
-                  <td class="py-2 px-4 text-right font-mono font-medium">${{ parseFloat(it.line_total).toFixed(2) }}</td>
+                  <td class="py-2 px-4 text-right font-mono">{{ money(it.unit_price, selectedInvoice.currency_code) }}</td>
+                  <td class="py-2 px-4 text-right font-mono font-medium">{{ money(it.line_total, selectedInvoice.currency_code) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -743,40 +721,38 @@
 
           <!-- Financial Settlement & Bank Details -->
           <div class="grid grid-cols-2 gap-6 pt-4 border-t border-neutral-200 dark:border-neutral-800">
-            <!-- Bank Wire Instructions -->
-            <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs space-y-1">
-              <span class="font-semibold text-neutral-900 dark:text-neutral-100 block mb-2">Wire Payment Instructions:</span>
-              <div>Bank: JPMorgan Chase Commercial</div>
-              <div>Account: Invostar Wholesale Operating</div>
-              <div>Account #: 98234-8821-002 &bull; Swift: CHASUS33</div>
-              <div class="text-neutral-400 text-2xs pt-1">Please quote invoice # in payment remittance note.</div>
+            <div>
+              <div v-if="branding.data.payment_instructions" class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs space-y-2">
+                <span class="font-semibold text-neutral-900 dark:text-neutral-100 block">Payment Instructions:</span>
+                <div class="whitespace-pre-line">{{ branding.data.payment_instructions }}</div>
+              </div>
             </div>
 
             <!-- Totals & Balance Due -->
             <div class="space-y-2 text-xs">
               <div class="flex justify-between text-neutral-500">
                 <span>Subtotal:</span>
-                <span class="font-mono">${{ parseFloat(selectedInvoice.subtotal_amount).toFixed(2) }}</span>
+                <span class="font-mono">{{ money(selectedInvoice.subtotal_amount, selectedInvoice.currency_code) }}</span>
               </div>
               <div class="flex justify-between text-neutral-500">
-                <span>Tax (10% VAT):</span>
-                <span class="font-mono">${{ parseFloat(selectedInvoice.tax_amount).toFixed(2) }}</span>
+                <span>Tax:</span>
+                <span class="font-mono">{{ money(selectedInvoice.tax_amount, selectedInvoice.currency_code) }}</span>
               </div>
               <div class="flex justify-between font-semibold text-sm pt-2 border-t border-neutral-200 dark:border-neutral-800">
                 <span>Total Amount:</span>
-                <span class="font-mono">${{ parseFloat(selectedInvoice.total_amount).toFixed(2) }}</span>
+                <span class="font-mono">{{ money(selectedInvoice.total_amount, selectedInvoice.currency_code) }}</span>
               </div>
               <div class="flex justify-between text-emerald-600 font-medium">
                 <span>Payments Received:</span>
-                <span class="font-mono">-${{ parseFloat(selectedInvoice.paid_amount).toFixed(2) }}</span>
+                <span class="font-mono">-{{ money(selectedInvoice.paid_amount, selectedInvoice.currency_code) }}</span>
               </div>
               <div v-if="creditApplied(selectedInvoice) > 0" class="flex justify-between text-neutral-500">
                 <span>Credit Notes Applied:</span>
-                <span class="font-mono">-${{ creditApplied(selectedInvoice).toFixed(2) }}</span>
+                <span class="font-mono">-{{ money(creditApplied(selectedInvoice), selectedInvoice.currency_code) }}</span>
               </div>
               <div class="flex justify-between text-base font-semibold text-primary pt-2 border-t border-neutral-200 dark:border-neutral-800">
                 <span>Balance Due:</span>
-                <span class="font-mono">${{ parseFloat(selectedInvoice.balance_due).toFixed(2) }}</span>
+                <span class="font-mono">{{ money(selectedInvoice.balance_due, selectedInvoice.currency_code) }}</span>
               </div>
             </div>
           </div>
@@ -806,7 +782,7 @@
                     <td class="py-2 px-4 font-mono">{{ pay.payment_number }}</td>
                     <td class="py-2 px-4 capitalize">{{ pay.payment_method.replace('_', ' ') }}</td>
                     <td class="py-2 px-4 font-mono">{{ pay.reference_code || '-' }}</td>
-                    <td class="py-2 px-4 font-mono text-right">${{ parseFloat(pay.amount).toFixed(2) }}</td>
+                    <td class="py-2 px-4 font-mono text-right">{{ money(pay.amount, selectedInvoice.currency_code) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -1004,19 +980,19 @@
         <div class="p-4 rounded-lg bg-neutral-100 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 space-y-2 text-xs">
           <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
             <span>Subtotal:</span>
-            <span class="font-mono">${{ invoiceSubtotal.toFixed(2) }}</span>
+            <span class="font-mono">{{ money(invoiceSubtotal, invoiceForm.currency_code) }}</span>
           </div>
           <div v-if="invoiceDiscountTotal > 0" class="flex justify-between text-emerald-600 dark:text-emerald-400">
             <span>Discount:</span>
-            <span class="font-mono">-${{ invoiceDiscountTotal.toFixed(2) }}</span>
+            <span class="font-mono">-{{ money(invoiceDiscountTotal, invoiceForm.currency_code) }}</span>
           </div>
           <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
             <span>Tax:</span>
-            <span class="font-mono">${{ invoiceTaxTotal.toFixed(2) }}</span>
+            <span class="font-mono">{{ money(invoiceTaxTotal, invoiceForm.currency_code) }}</span>
           </div>
           <div class="flex justify-between text-sm font-semibold text-neutral-900 dark:text-neutral-100 pt-2 border-t border-neutral-200 dark:border-neutral-700">
             <span>Total Invoiced:</span>
-            <span class="font-mono text-primary">${{ invoiceGrandTotal.toFixed(2) }}</span>
+            <span class="font-mono text-primary">{{ money(invoiceGrandTotal, invoiceForm.currency_code) }}</span>
           </div>
         </div>
       </form>
@@ -1053,10 +1029,11 @@
             <i class="ri-close-line text-base" />
           </button>
         </div>
-        <div id="quotation-print" data-testid="quotation-preview" class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
+        <div id="quotation-print" data-print-area data-testid="quotation-preview" class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
           <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
-            <div class="text-xl font-semibold font-heading tracking-wider">QUOTATION</div>
+            <DocumentBrand />
             <div class="text-right">
+              <span class="text-xs uppercase tracking-widest text-white/70 block">Quotation</span>
               <span class="text-xl font-mono font-semibold">{{ quotationPreview.quotation_number }}</span>
               <div class="text-xs text-white/80 mt-1">Valid until: {{ formatDate(quotationPreview.valid_until) }}</div>
               <div class="text-xs text-white/80 capitalize">Status: {{ quotationPreview.status }}</div>
@@ -1083,8 +1060,8 @@
                   <td class="py-2 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ it.variant_name }}</td>
                   <td class="py-2 px-4 font-mono text-neutral-500">{{ it.sku }}</td>
                   <td class="py-2 px-4 text-center font-mono">{{ it.quantity }} ({{ it.uom_code }})</td>
-                  <td class="py-2 px-4 text-right font-mono">${{ Number(it.unit_price).toFixed(2) }}</td>
-                  <td class="py-2 px-4 text-right font-mono font-medium">${{ Number(it.line_total).toFixed(2) }}</td>
+                  <td class="py-2 px-4 text-right font-mono">{{ money(it.unit_price, quotationPreview.currency_code) }}</td>
+                  <td class="py-2 px-4 text-right font-mono font-medium">{{ money(it.line_total, quotationPreview.currency_code) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -1092,19 +1069,19 @@
           <div class="ml-auto max-w-xs space-y-2 text-xs">
             <div class="flex justify-between text-neutral-500">
               <span>Subtotal:</span>
-              <span class="font-mono">${{ Number(quotationPreview.subtotal_amount).toFixed(2) }}</span>
+              <span class="font-mono">{{ money(quotationPreview.subtotal_amount, quotationPreview.currency_code) }}</span>
             </div>
             <div v-if="Number(quotationPreview.discount_amount) > 0" class="flex justify-between text-neutral-500">
               <span>Discount:</span>
-              <span class="font-mono">-${{ Number(quotationPreview.discount_amount).toFixed(2) }}</span>
+              <span class="font-mono">-{{ money(quotationPreview.discount_amount, quotationPreview.currency_code) }}</span>
             </div>
             <div class="flex justify-between text-neutral-500">
               <span>Tax:</span>
-              <span class="font-mono">${{ Number(quotationPreview.tax_amount).toFixed(2) }}</span>
+              <span class="font-mono">{{ money(quotationPreview.tax_amount, quotationPreview.currency_code) }}</span>
             </div>
             <div class="flex justify-between text-base font-semibold text-primary pt-2 border-t border-neutral-200 dark:border-neutral-800">
               <span>Total:</span>
-              <span class="font-mono">${{ Number(quotationPreview.total_amount).toFixed(2) }}</span>
+              <span class="font-mono">{{ money(quotationPreview.total_amount, quotationPreview.currency_code) }}</span>
             </div>
           </div>
           <div v-if="quotationPreview.notes" class="text-xs text-neutral-500 border-t border-neutral-200 dark:border-neutral-800 pt-4">
@@ -1267,19 +1244,19 @@
               <div class="pt-2 border-t border-neutral-200 dark:border-neutral-800 text-xs space-y-1">
                 <div class="flex justify-between text-neutral-500">
                   <span>Subtotal:</span>
-                  <span class="font-mono">${{ quoteSubtotal.toFixed(2) }}</span>
+                  <span class="font-mono">{{ money(quoteSubtotal, quoteForm.currency_code) }}</span>
                 </div>
                 <div v-if="quoteDiscountTotal > 0" class="flex justify-between text-neutral-500">
                   <span>Discount:</span>
-                  <span class="font-mono">-${{ quoteDiscountTotal.toFixed(2) }}</span>
+                  <span class="font-mono">-{{ money(quoteDiscountTotal, quoteForm.currency_code) }}</span>
                 </div>
                 <div class="flex justify-between text-neutral-500">
                   <span>Tax:</span>
-                  <span class="font-mono">${{ quoteTaxTotal.toFixed(2) }}</span>
+                  <span class="font-mono">{{ money(quoteTaxTotal, quoteForm.currency_code) }}</span>
                 </div>
                 <div class="flex justify-between font-semibold text-sm pt-1 border-t border-neutral-200 dark:border-neutral-800">
                   <span>Grand Total:</span>
-                  <span class="font-mono text-primary">${{ quoteGrandTotal.toFixed(2) }}</span>
+                  <span class="font-mono text-primary">{{ money(quoteGrandTotal, quoteForm.currency_code) }}</span>
                 </div>
               </div>
             </div>
@@ -1306,18 +1283,13 @@
         </div>
       </div>
     </div>
-
-    <DiscussTransactionDrawer
-      v-model="discussOpen"
-      reference-type="invoice"
-      :reference-id="discussId"
-      :title="discussTitle"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import DocumentBrand from '~/components/common/DocumentBrand.vue'
+import { useBrandingStore } from '~/stores/branding'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
@@ -1325,12 +1297,13 @@ import AllocatePaymentDrawer from '~/components/sales/AllocatePaymentDrawer.vue'
 import CreditNoteDrawer from '~/components/sales/CreditNoteDrawer.vue'
 import CreditNotesLedger from '~/components/sales/CreditNotesLedger.vue'
 import DeliveryChallansTab from '~/components/sales/DeliveryChallansTab.vue'
-import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 import { sumCents, fromCents } from '~/utils/money'
 import {
   applyVariant, blankLine, lineAmounts, lineFromSaved, variantLabel,
   type CatalogProduct, type SalesLine, type SavedInvoiceLine,
 } from '~/utils/salesLines'
+
+const withCurrency = useBrandingStore().withCurrency
 
 interface InvoiceItem extends SavedInvoiceLine {
   id: string
@@ -1378,6 +1351,7 @@ interface Quotation {
 }
 
 interface ProformaInvoice {
+  currency_code?: string
   id: string
   proforma_number: string
   quotation_id?: string
@@ -1437,15 +1411,6 @@ const quotations = ref<Quotation[]>([])
 const proformas = ref<ProformaInvoice[]>([])
 
 const showPaymentModal = ref(false)
-const discussOpen = ref(false)
-const discussId = ref('')
-const discussTitle = ref('')
-
-function openDiscussInvoice(inv: Invoice) {
-  discussId.value = inv.id
-  discussTitle.value = inv.invoice_number
-  discussOpen.value = true
-}
 const showProformaAdvanceModal = ref(false)
 const selectedProforma = ref<ProformaInvoice | null>(null)
 const proformaAdvanceAmount = ref<number | undefined>(undefined)
@@ -1476,7 +1441,7 @@ const invoiceForm = reactive({
   customer_id: '',
   branch_id: '',
   payment_terms_days: 30,
-  currency_code: 'USD',
+  currency_code: '',
   exchange_rate: 1,
   notes: '',
   items: [blankLine()],
@@ -1486,13 +1451,12 @@ const quoteForm = reactive({
   customer_id: '',
   branch_id: '',
   valid_until: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-  currency_code: 'USD',
+  currency_code: '',
   exchange_rate: 1,
   notes: '',
   items: [blankLine()],
 })
 
-const currencyOptions = ['USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY']
 
 // Form inputs
 const paymentAmount = ref<number | undefined>(undefined)
@@ -1580,13 +1544,25 @@ const selectedInvoiceCustomerStoreCredit = computed(() => {
   return Number(customerList.value.find(c => c.id === selectedInvoice.value?.customer_id)?.store_credit_balance || 0)
 })
 
+const branding = useBrandingStore()
+const money = branding.formatMoney
+
+function statusBadgeVariant(status: string): 'success' | 'warning' | 'primary' | 'neutral' {
+  if (status === 'fully_paid' || status === 'finalized') return 'success'
+  if (status === 'partially_paid') return 'warning'
+  return status === 'issued' ? 'primary' : 'neutral'
+}
+const currencyOptions = computed(() => [
+  ...new Set([branding.data.currency_code, 'USD', 'EUR', 'GBP', 'INR', 'AED', 'CAD', 'AUD', 'SGD', 'JPY'].filter(Boolean)),
+])
+// New documents start in the organization's currency, which arrives after the forms are built.
+watch(() => branding.data.currency_code, (code) => {
+  if (!editingInvoice.value) invoiceForm.currency_code = code
+  if (!editingQuotation.value) quoteForm.currency_code = code
+}, { immediate: true })
+
 function formatDate(dateStr: string) {
-  if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleDateString([], {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
+  return branding.formatDate(dateStr)
 }
 
 // Invoice Creation Form Calculations & Actions
@@ -1663,7 +1639,7 @@ function resetInvoiceForm() {
   invoiceForm.customer_id = customerList.value[0]?.id || ''
   invoiceForm.branch_id = branchList.value[0]?.id || ''
   invoiceForm.payment_terms_days = 30
-  invoiceForm.currency_code = 'USD'
+  invoiceForm.currency_code = branding.data.currency_code
   invoiceForm.exchange_rate = 1
   invoiceForm.notes = ''
   invoiceForm.items = [blankLine()]
@@ -1716,7 +1692,7 @@ async function submitCreateInvoice() {
       customer_tax_id: selectedCust?.tax_id || undefined,
       branch_id: invoiceForm.branch_id || (branchList.value[0]?.id ?? undefined),
       payment_terms_days: Number(invoiceForm.payment_terms_days || 30),
-      currency_code: invoiceForm.currency_code || 'USD',
+      currency_code: invoiceForm.currency_code || undefined,
       exchange_rate: Number(invoiceForm.exchange_rate || 1),
       notes: invoiceForm.notes,
       items: invoiceForm.items.map(it => ({
@@ -1960,7 +1936,7 @@ function resetQuoteForm() {
   quoteForm.customer_id = customerList.value[0]?.id || ''
   quoteForm.branch_id = branchList.value[0]?.id || ''
   quoteForm.valid_until = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
-  quoteForm.currency_code = 'USD'
+  quoteForm.currency_code = branding.data.currency_code
   quoteForm.exchange_rate = 1
   quoteForm.notes = ''
   quoteForm.items = [blankLine()]
@@ -2024,7 +2000,7 @@ async function submitCreateQuotation() {
     customer_id: quoteForm.customer_id,
     branch_id: quoteForm.branch_id,
     valid_until: quoteForm.valid_until,
-    currency_code: quoteForm.currency_code || 'USD',
+    currency_code: quoteForm.currency_code || undefined,
     exchange_rate: Number(quoteForm.exchange_rate || 1),
     notes: quoteForm.notes,
     discount_amount: quoteDiscountTotal.value,
@@ -2166,6 +2142,7 @@ function openCreateQuotationModal() {
 }
 
 onMounted(() => {
+  branding.load()
   loadDependencies()
   fetchLiveInvoices()
   fetchLiveQuotations()
@@ -2176,11 +2153,3 @@ onMounted(() => {
   }
 })
 </script>
-
-<style>
-@media print {
-  body:has(#quotation-print) * { visibility: hidden; }
-  #quotation-print, #quotation-print * { visibility: visible; }
-  #quotation-print { position: absolute; inset: 0; max-height: none; overflow: visible; }
-}
-</style>

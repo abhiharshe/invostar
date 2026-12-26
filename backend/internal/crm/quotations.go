@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 )
@@ -189,7 +190,10 @@ func (h *Handler) UpdateQuotation(w http.ResponseWriter, r *http.Request) {
 
 	cc := strings.ToUpper(strings.TrimSpace(req.CurrencyCode))
 	if cc == "" {
-		cc = "USD"
+		if cc, err = accounting.BaseCurrency(ctx, tx, orgID); err != nil {
+			writeQuoteError(w, err, "loading quotation currency", "organization_id", orgID)
+			return
+		}
 	}
 	xr := req.ExchangeRate
 	if xr.LessThanOrEqual(decimal.Zero) {

@@ -42,7 +42,7 @@
               <th class="py-2 pr-4 font-medium text-right">Returnable</th>
               <th class="py-2 pr-4 font-medium text-right">Return Qty</th>
               <th class="py-2 pr-4 font-medium">Goods</th>
-              <th class="py-2 font-medium text-right">Credit ($)</th>
+              <th class="py-2 font-medium text-right">{{ withCurrency('Credit', invoice?.currency_code) }}</th>
             </tr>
           </thead>
           <tbody class="text-neutral-700 dark:text-neutral-300">
@@ -72,7 +72,7 @@
                   <option value="write_off">Write off</option>
                 </select>
               </td>
-              <td class="py-2 text-right font-mono">{{ fromCents(lineAmounts(l).totalCents).toFixed(2) }}</td>
+              <td class="py-2 text-right font-mono">{{ money(fromCents(lineAmounts(l).totalCents), invoice?.currency_code) }}</td>
             </tr>
           </tbody>
         </table>
@@ -83,7 +83,7 @@
 
       <!-- Amount-only adjustment -->
       <label v-else class="block">
-        <span :class="labelClass">Credit Amount ($)</span>
+        <span :class="labelClass">{{ withCurrency('Credit Amount', invoice?.currency_code) }}</span>
         <input v-model.number="amount" type="number" step="0.01" min="0" :class="inputClass" data-testid="cn-amount">
       </label>
 
@@ -109,16 +109,16 @@
 
         <div class="space-y-2 text-xs font-mono">
           <div class="flex justify-between text-neutral-900 dark:text-neutral-100">
-            <span>Credit total:</span><span data-testid="cn-total">${{ fromCents(totalCents).toFixed(2) }}</span>
+            <span>Credit total:</span><span data-testid="cn-total">{{ money(fromCents(totalCents), invoice?.currency_code) }}</span>
           </div>
           <div class="flex justify-between text-neutral-600 dark:text-neutral-400">
-            <span>Reduces invoice balance:</span><span>${{ fromCents(split.allocatedCents).toFixed(2) }}</span>
+            <span>Reduces invoice balance:</span><span>{{ money(fromCents(split.allocatedCents), invoice?.currency_code) }}</span>
           </div>
           <div v-if="split.refundCents > 0" class="flex justify-between text-neutral-600 dark:text-neutral-400">
-            <span>Refunded to customer:</span><span>${{ fromCents(split.refundCents).toFixed(2) }}</span>
+            <span>Refunded to customer:</span><span>{{ money(fromCents(split.refundCents), invoice?.currency_code) }}</span>
           </div>
           <div v-if="split.storeCreditCents > 0" class="flex justify-between text-neutral-600 dark:text-neutral-400">
-            <span>Held as store credit:</span><span>${{ fromCents(split.storeCreditCents).toFixed(2) }}</span>
+            <span>Held as store credit:</span><span>{{ money(fromCents(split.storeCreditCents), invoice?.currency_code) }}</span>
           </div>
         </div>
       </div>
@@ -139,6 +139,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, reactive, ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
@@ -147,6 +148,9 @@ import {
   type CreditableLine, type InventoryAction, type SettlementMode,
 } from '~/utils/creditNote'
 import { fromCents, toCents } from '~/utils/money'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 interface InvoiceLine extends CreditableLine {
   id: string
@@ -157,7 +161,7 @@ interface InvoiceLine extends CreditableLine {
 
 const props = defineProps<{
   modelValue: boolean
-  invoice: { id: string; invoice_number: string; customer_name: string; balance_due: string } | null
+  invoice: { id: string; invoice_number: string; customer_name: string; balance_due: string; currency_code?: string } | null
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', open: boolean): void

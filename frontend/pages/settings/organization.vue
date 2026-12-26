@@ -77,16 +77,7 @@
             label="Base Accounting Currency Code"
             required
             placeholder="e.g. INR, USD, EUR, GBP"
-            prefix-icon="ri-money-dollar-circle-line"
-          />
-        </div>
-
-        <div>
-          <BaseInput
-            v-model="form.timezone"
-            label="Operating Timezone"
-            placeholder="e.g. Asia/Kolkata, America/New_York, UTC"
-            prefix-icon="ri-time-line"
+            prefix-icon="ri-wallet-3-line"
           />
         </div>
 
@@ -107,6 +98,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
 import BaseInput from '~/components/common/BaseInput.vue'
@@ -126,7 +118,6 @@ const form = reactive({
   code: '',
   tax_id: '',
   currency_code: 'INR',
-  timezone: 'UTC',
   fiscal_year_start_month: 1,
 })
 
@@ -138,7 +129,6 @@ async function fetchProfile() {
       form.code = res.data.code || ''
       form.tax_id = res.data.tax_id || ''
       form.currency_code = res.data.currency_code || 'INR'
-      form.timezone = res.data.timezone || 'UTC'
       form.fiscal_year_start_month = res.data.fiscal_year_start_month || 1
     }
   } catch (err: any) {
@@ -156,12 +146,12 @@ async function saveProfile() {
       name: form.name,
       tax_id: form.tax_id,
       currency_code: form.currency_code,
-      timezone: form.timezone,
       fiscal_year_start_month: form.fiscal_year_start_month,
     })
 
     if (res.success) {
       successMsg.value = 'Organization profile updated successfully'
+      await useBrandingStore().load() // amounts everywhere follow the new currency
     } else {
       errorMsg.value = res.error?.message || 'Failed to update organization profile'
     }

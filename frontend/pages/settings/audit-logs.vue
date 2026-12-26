@@ -51,7 +51,7 @@
               </td>
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <div class="flex items-center gap-2">
-                  <i class="ri-user-follow-line text-[#766a7a]" />
+                  <i class="ri-user-follow-line text-primary" />
                   <span>{{ log.user_name }}</span>
                 </div>
               </td>

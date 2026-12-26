@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { useBrandingStore } from './branding'
 import { computed, ref } from 'vue'
 
 export interface UserProfile {
@@ -305,6 +306,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout() {
     clearAuth()
+    useBrandingStore().reset() // the next sign-in may be another organization
     navigateTo('/login')
   }
 

@@ -14,16 +14,16 @@
       <div class="p-4 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 text-xs space-y-2">
         <div class="flex justify-between">
           <span class="text-neutral-500">Bill Total</span>
-          <span class="font-mono text-neutral-900 dark:text-neutral-100">${{ bill.total_amount }}</span>
+          <span class="font-mono text-neutral-900 dark:text-neutral-100">{{ money(bill.total_amount, bill.currency_code) }}</span>
         </div>
         <div class="flex justify-between">
           <span class="text-neutral-500">Balance Due</span>
-          <span class="font-mono text-neutral-900 dark:text-neutral-100">${{ bill.balance_due }}</span>
+          <span class="font-mono text-neutral-900 dark:text-neutral-100">{{ money(bill.balance_due, bill.currency_code) }}</span>
         </div>
       </div>
 
       <div>
-        <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Debit Amount ($) *</label>
+        <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Debit Amount', bill?.currency_code) }} *</label>
         <input v-model.number="amount" type="number" min="0.01" step="0.01" required :class="[inputClass, 'font-mono']" />
       </div>
 
@@ -51,12 +51,16 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, watch } from 'vue'
 import { useApi } from '~/composables/useApi'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 
-interface BillRef { id: string; bill_number: string; vendor_name: string; total_amount: string; balance_due: string }
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
+
+interface BillRef { id: string; bill_number: string; vendor_name: string; total_amount: string; balance_due: string; currency_code?: string }
 
 const props = defineProps<{ modelValue: boolean; bill: BillRef | null }>()
 const emit = defineEmits<{

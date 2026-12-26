@@ -60,11 +60,11 @@ defineEmits<{
         :placeholder="placeholder"
         :disabled="disabled"
         :readonly="readonly"
-        class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-[#766a7a] disabled:bg-neutral-100 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
+        class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 border rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-primary disabled:bg-neutral-100 dark:disabled:bg-neutral-800 disabled:cursor-not-allowed"
         :class="[
           error
             ? 'border-red-500 focus:ring-red-500'
-            : 'border-neutral-300 dark:border-neutral-700 focus:border-[#766a7a]',
+            : 'border-neutral-300 dark:border-neutral-700 focus:border-primary',
           prefixIcon ? 'pl-8' : 'pl-4',
           suffixIcon ? 'pr-8' : 'pr-4',
           'py-2',

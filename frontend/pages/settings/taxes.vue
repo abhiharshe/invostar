@@ -356,7 +356,7 @@
             </span>
 
             <div>
-              <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Input Amount ($)</label>
+              <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">{{ withCurrency('Input Amount') }}</label>
               <input
                 v-model.number="sandboxAmount"
                 type="number"
@@ -433,14 +433,14 @@
                 <div class="flex justify-between text-xs text-neutral-600 dark:text-neutral-400">
                   <span>Net Taxable Base:</span>
                   <span class="font-mono font-medium text-neutral-900 dark:text-neutral-100">
-                    ${{ calculatedResult.taxableBase.toFixed(2) }}
+                    {{ money(calculatedResult.taxableBase) }}
                   </span>
                 </div>
 
                 <div class="flex justify-between text-xs text-neutral-600 dark:text-neutral-400">
                   <span>Total Calculated Tax:</span>
                   <span class="font-mono font-medium text-primary">
-                    +${{ calculatedResult.totalTax.toFixed(2) }}
+                    +{{ money(calculatedResult.totalTax) }}
                   </span>
                 </div>
 
@@ -456,14 +456,14 @@
                     class="flex justify-between text-xs font-mono"
                   >
                     <span>{{ c.name }} ({{ c.rate }}%):</span>
-                    <span class="font-medium">${{ c.amount.toFixed(2) }}</span>
+                    <span class="font-medium">{{ money(c.amount) }}</span>
                   </div>
                 </div>
 
                 <div class="pt-4 border-t border-neutral-200 dark:border-neutral-800 flex justify-between items-center">
                   <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Final Gross Total:</span>
                   <span class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-                    ${{ calculatedResult.finalTotal.toFixed(2) }}
+                    {{ money(calculatedResult.finalTotal) }}
                   </span>
                 </div>
               </div>
@@ -672,7 +672,11 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, onMounted } from 'vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 definePageMeta({
   layout: 'settings',

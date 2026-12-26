@@ -69,10 +69,6 @@ var SystemRoles = []SystemRole{
 		TaxRateView,
 		ReportsAnalyticsView,
 		AuditLogView,
-		ChatChannelCreate,
-		ChatBroadcastSend,
-		ChatMessageView,
-		ChatMessageSend,
 		TicketsTicketView,
 		TicketsTicketManage,
 	}},
@@ -92,8 +88,6 @@ var SystemRoles = []SystemRole{
 		InventoryStockView,
 		TaxRateView,
 		CrmCustomerView,
-		ChatMessageView,
-		ChatMessageSend,
 	}},
 	{Name: RoleWarehouseSupervisor, Description: "Warehouse stock intake, adjustments, and dispatch", Grants: []string{
 		InventoryStockView,
@@ -112,8 +106,6 @@ var SystemRoles = []SystemRole{
 		ProcurementPoCreate,
 		ProcurementGrnView,
 		ProcurementGrnCreate,
-		ChatMessageView,
-		ChatMessageSend,
 		TicketsTicketView,
 	}},
 	{Name: RoleStaffAccountant, Description: "General ledger, journal postings, and tax reports", Grants: []string{
@@ -144,7 +136,5 @@ var SystemRoles = []SystemRole{
 		InventoryStockView,
 		InventoryLedgerView,
 		CrmCustomerView,
-		ChatMessageView,
-		ChatMessageSend,
 	}},
 }

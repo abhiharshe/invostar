@@ -51,7 +51,7 @@
                     class="w-full flex items-center justify-between gap-2 px-4 py-2 rounded-md text-xs text-left transition-colors cursor-pointer"
                     :class="
                       authStore.activeBranch?.id === branch.id
-                        ? 'bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-primary dark:text-neutral-100 font-semibold'
+                        ? 'bg-primary-surface dark:bg-primary/20 text-primary dark:text-neutral-100 font-semibold'
                         : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 font-normal'
                     "
                     @click="() => { authStore.setActiveBranch(branch); close() }"
@@ -148,7 +148,7 @@
               type="button"
               class="flex items-center gap-2 p-0 rounded-full hover:ring-2 hover:ring-primary/20 transition-all cursor-pointer"
             >
-              <div class="w-8 h-8 rounded-full bg-primary-tint text-primary border border-primary/20 flex items-center justify-center font-medium text-xs">
+              <div class="w-8 h-8 rounded-full bg-primary-surface dark:bg-primary/20 text-primary border border-primary/20 flex items-center justify-center font-medium text-xs">
                 {{ userInitials }}
               </div>
             </button>
@@ -208,7 +208,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { useColorMode } from '#imports'
+import { useThemeMode } from '~/composables/useThemeMode'
 import { useAuthStore } from '~/stores/auth'
 import { usePosCartStore } from '~/stores/posCart'
 import { usePermissions } from '~/composables/usePermissions'
@@ -220,7 +220,7 @@ defineEmits<{
   (e: 'open-command-palette'): void
 }>()
 
-const colorMode = useColorMode()
+const { colorMode, chooseMode } = useThemeMode()
 const authStore = useAuthStore()
 const posCartStore = usePosCartStore()
 const { can, canAny } = usePermissions()
@@ -260,7 +260,7 @@ const userInitials = computed(() => {
 function cycleColorMode() {
   const modes = ['light', 'dark', 'system'] as const
   const nextIdx = (modes.indexOf(colorMode.preference as any) + 1) % modes.length
-  colorMode.preference = modes[nextIdx]
+  chooseMode(modes[nextIdx])
 }
 
 function openCommandPalette() {

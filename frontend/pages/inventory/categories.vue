@@ -183,7 +183,7 @@
                 <div class="flex items-center gap-2">
                   <i
                     :class="[
-                      cat.parent_category_id ? 'ri-corner-down-right-line text-neutral-400' : 'ri-folder-line text-[#766a7a]',
+                      cat.parent_category_id ? 'ri-corner-down-right-line text-neutral-400' : 'ri-folder-line text-primary',
                       'text-base',
                     ]"
                   />

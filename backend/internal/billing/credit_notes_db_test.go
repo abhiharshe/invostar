@@ -346,7 +346,7 @@ func TestCreditNoteTenantIsolation(t *testing.T) {
 		Data CreditNote `json:"data"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &got)
-	if got.Data.ID.String() != cnID || got.Data.InvoiceNumber == "" || got.Data.SettlementMode != "store_credit" {
+	if got.Data.ID.String() != cnID || got.Data.InvoiceNumber == "" || got.Data.CurrencyCode == "" || got.Data.SettlementMode != "store_credit" {
 		t.Errorf("unexpected credit note: %+v", got.Data)
 	}
 }

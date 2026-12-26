@@ -142,6 +142,7 @@ type CreditNote struct {
 	CustomerID         uuid.UUID        `json:"customer_id"`
 	CustomerName       string           `json:"customer_name"`
 	InvoiceNumber      string           `json:"invoice_number,omitempty"`
+	CurrencyCode       string           `json:"currency_code,omitempty"` // the invoice's
 	CreditNoteNumber   string           `json:"credit_note_number"`
 	TotalAmount        decimal.Decimal  `json:"total_amount"`
 	AllocatedToInvoice decimal.Decimal  `json:"allocated_to_invoice"`
@@ -1762,7 +1763,7 @@ func (h *Handler) ListCreditNotes(w http.ResponseWriter, r *http.Request) {
 			       cn.total_amount, cn.allocated_to_invoice, cn.refunded_amount,
 			       cn.status, COALESCE(cn.reason, '') as reason, cn.created_at,
 			       COALESCE(i.invoice_number, ''), cn.store_credit_amount, cn.settlement_mode,
-			       COALESCE(cn.refund_method, '')
+			       COALESCE(cn.refund_method, ''), COALESCE(i.currency_code, '')
 			FROM credit_notes cn
 			LEFT JOIN customers c ON c.id = cn.customer_id AND c.organization_id = cn.organization_id
 			LEFT JOIN invoices i ON i.id = cn.invoice_id AND i.organization_id = cn.organization_id
@@ -1784,7 +1785,7 @@ func (h *Handler) ListCreditNotes(w http.ResponseWriter, r *http.Request) {
 				&cn.CustomerName, &cn.CreditNoteNumber, &cn.TotalAmount,
 				&cn.AllocatedToInvoice, &cn.RefundedAmount, &cn.Status,
 				&cn.Reason, &cn.CreatedAt, &cn.InvoiceNumber, &cn.StoreCreditAmount,
-				&cn.SettlementMode, &cn.RefundMethod,
+				&cn.SettlementMode, &cn.RefundMethod, &cn.CurrencyCode,
 			); err == nil {
 				cn.Items = []CreditNoteItem{}
 				cns = append(cns, &cn)
@@ -1905,7 +1906,7 @@ func (h *Handler) GetCreditNote(w http.ResponseWriter, r *http.Request) {
 		       cn.total_amount, cn.allocated_to_invoice, cn.refunded_amount,
 		       cn.status, COALESCE(cn.reason, ''), cn.created_at,
 		       COALESCE(i.invoice_number, ''), cn.store_credit_amount, cn.settlement_mode,
-		       COALESCE(cn.refund_method, '')
+		       COALESCE(cn.refund_method, ''), COALESCE(i.currency_code, '')
 		FROM credit_notes cn
 		LEFT JOIN customers c ON c.id = cn.customer_id AND c.organization_id = cn.organization_id
 		LEFT JOIN invoices i ON i.id = cn.invoice_id AND i.organization_id = cn.organization_id
@@ -1913,7 +1914,7 @@ func (h *Handler) GetCreditNote(w http.ResponseWriter, r *http.Request) {
 	`, id, orgID).Scan(&cn.ID, &cn.OrganizationID, &cn.InvoiceID, &cn.CustomerID,
 		&cn.CustomerName, &cn.CreditNoteNumber, &cn.TotalAmount, &cn.AllocatedToInvoice,
 		&cn.RefundedAmount, &cn.Status, &cn.Reason, &cn.CreatedAt, &cn.InvoiceNumber,
-		&cn.StoreCreditAmount, &cn.SettlementMode, &cn.RefundMethod)
+		&cn.StoreCreditAmount, &cn.SettlementMode, &cn.RefundMethod, &cn.CurrencyCode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Credit note not found")
 		return

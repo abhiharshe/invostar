@@ -31,18 +31,18 @@
         <input v-model.number="line.quantity" type="number" step="any" min="0.0001" required :class="inputClass">
       </label>
       <label class="block">
-        <span :class="labelClass">Unit Price ($)</span>
+        <span :class="labelClass">{{ withCurrency('Unit Price', currency) }}</span>
         <input v-model.number="line.unit_price" type="number" step="0.01" min="0" required :class="inputClass">
       </label>
       <label class="block">
-        <span :class="labelClass">Discount ($)</span>
+        <span :class="labelClass">{{ withCurrency('Discount', currency) }}</span>
         <input v-model.number="line.discount_amount" type="number" step="0.01" min="0" :class="inputClass">
       </label>
       <div class="flex items-center justify-between gap-2">
         <div>
           <span :class="labelClass">Total (incl. {{ line.tax_rate_percent }}% tax)</span>
           <span class="block py-2 text-xs font-mono font-medium text-neutral-800 dark:text-neutral-200">
-            ${{ lineAmounts(line).total.toFixed(2) }}
+            {{ money(lineAmounts(line).total, currency) }}
           </span>
         </div>
         <button
@@ -60,13 +60,18 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import { applyUnit, lineAmounts, type SalesLine } from '~/utils/salesLines'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 const props = defineProps<{
   line: SalesLine
   options: SelectOption[]
   canRemove: boolean
+  currency?: string
 }>()
 
 defineEmits<{

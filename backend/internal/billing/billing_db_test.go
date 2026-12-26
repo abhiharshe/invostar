@@ -297,7 +297,7 @@ func TestCreateInvoiceDefaultsAreDeterministicAndTenantScoped(t *testing.T) {
 
 func TestCreateInvoiceWithoutAnyActiveBranchIs422(t *testing.T) {
 	f := newBillingFixture(t)
-	if _, err := f.pool.Exec(context.Background(), `UPDATE branches SET is_active=FALSE WHERE organization_id=$1`, f.orgID); err != nil {
+	if _, err := f.pool.Exec(context.Background(), `UPDATE branches SET is_active=FALSE, is_primary=FALSE WHERE organization_id=$1`, f.orgID); err != nil {
 		t.Fatal(err)
 	}
 	rr := f.call(t, http.MethodPost, "/invoices", CreateInvoiceRequest{CustomerID: f.customerID, WarehouseID: f.warehouse, Items: []CreateInvoiceLineItem{{

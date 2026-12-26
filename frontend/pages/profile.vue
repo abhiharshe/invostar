@@ -40,7 +40,7 @@
       <!-- Left Column: User Summary Card -->
       <div class="md:col-span-1 space-y-4">
         <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-6 text-center">
-          <div class="w-20 h-20 rounded-full bg-[#f3f0f5] dark:bg-[#766a7a]/20 text-[#766a7a] dark:text-[#a094a4] border-2 border-[#766a7a]/30 mx-auto flex items-center justify-center text-2xl font-semibold mb-4">
+          <div class="w-20 h-20 rounded-full bg-primary-surface dark:bg-primary/20 text-primary dark:text-primary-soft border-2 border-primary/30 mx-auto flex items-center justify-center text-2xl font-semibold mb-4">
             {{ userInitials }}
           </div>
           <h2 class="text-base font-semibold text-neutral-900 dark:text-white">
@@ -71,7 +71,7 @@
         <!-- Security Advisory Card -->
         <div class="bg-neutral-50 dark:bg-neutral-900/50 border border-neutral-200 dark:border-neutral-800 rounded-lg p-4 text-xs text-neutral-600 dark:text-neutral-400 space-y-2">
           <div class="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
-            <i class="ri-lock-password-line text-[#766a7a]" />
+            <i class="ri-lock-password-line text-primary" />
             <span>Single-Device Protection</span>
           </div>
           <p class="leading-relaxed">

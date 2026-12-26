@@ -15,6 +15,7 @@ select {
   --color-primary-hover: #5f5462;
   --color-primary-surface: #f3f0f5;
   --color-primary-contrast: #ffffff;
+  --color-primary-soft: #a093a4; /* accent text and borders on dark surfaces */
 
   /* Status Colors */
   --color-status-success: #10b981;
@@ -24,6 +25,41 @@ select {
   /* Typography Families */
   --font-heading: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* text-primary alone gets a lighter shade in dark mode; bg-primary keeps the true colour so
+   white button text stays readable. */
+@theme inline {
+  --text-color-primary: var(--primary-ink);
+}
+
+:root {
+  --primary-ink: var(--color-primary);
+}
+
+:root.dark {
+  --primary-ink: var(--color-primary-soft);
+}
+
+/* Colour schemes. Plum is the @theme default above; every other scheme sets one colour and
+   derives the rest. 'custom' receives --color-primary from the <html> style attribute
+   (see utils/theme.ts). The attribute selector also colours the swatches in settings. */
+[data-theme='plum']   { --color-primary: #766a7a; }
+[data-theme='blue']   { --color-primary: #2a6fb0; }
+[data-theme='teal']   { --color-primary: #0f766e; }
+[data-theme='indigo'] { --color-primary: #5b5fc7; }
+[data-theme='slate']  { --color-primary: #5e6e85; }
+[data-theme='navy'] { --color-primary: #1e3a8a; }
+[data-theme='violet'] { --color-primary: #7c3aed; }
+[data-theme='berry'] { --color-primary: #a3286f; }
+[data-theme='cyan'] { --color-primary: #0e7490; }
+[data-theme='bronze'] { --color-primary: #8a5a2b; }
+[data-theme='graphite'] { --color-primary: #4b5563; }
+
+:root[data-theme]:not([data-theme='plum']) {
+  --color-primary-hover: color-mix(in srgb, var(--color-primary), black 18%);
+  --color-primary-surface: color-mix(in srgb, var(--color-primary) 10%, white);
+  --color-primary-soft: color-mix(in srgb, var(--color-primary) 60%, white);
 }
 
 /* Base Document Styling & Theme Variables */
@@ -63,11 +99,55 @@ b, strong, .font-bold, .font-extrabold, .font-black {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(118, 106, 122, 0.25);
+  background: color-mix(in srgb, var(--color-primary) 25%, transparent);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(118, 106, 122, 0.45);
+  background: color-mix(in srgb, var(--color-primary) 45%, transparent);
 }
 
+
+/* Printing a document: add data-print-area to the element that is the document. Everything else
+   is removed from the page, and its wrappers (modal, overlay, layout) are flattened so a long
+   document can run over several pages. */
+@media print {
+  body:has([data-print-area]) :not(:has([data-print-area]), [data-print-area], [data-print-area] *) {
+    display: none !important;
+  }
+
+  body :has([data-print-area]) {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    transform: none !important;
+    backdrop-filter: none !important;
+  }
+
+  [data-print-area] {
+    overflow: visible !important;
+    max-height: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  [data-print-area='receipt'] {
+    width: 80mm;
+    background: #fff !important;
+  }
+
+  [data-print-area='receipt'],
+  [data-print-area='receipt'] * {
+    color: #000 !important;
+  }
+}

@@ -151,7 +151,7 @@
                   <div class="flex items-center gap-2">
                     <button
                       type="button"
-                      class="font-semibold text-neutral-900 dark:text-neutral-100 hover:text-[#766a7a] text-left block cursor-pointer"
+                      class="font-semibold text-neutral-900 dark:text-neutral-100 hover:text-primary text-left block cursor-pointer"
                       @click="viewProduct(product)"
                     >
                       {{ product.name }}
@@ -197,9 +197,9 @@
 
               <!-- Pricing -->
               <td class="py-4 px-6 text-right font-medium text-neutral-900 dark:text-neutral-100">
-                ${{ formatMoney(product.variants?.[0]?.retail_price || 0) }}
+                {{ money(product.variants?.[0]?.retail_price || 0) }}
                 <span class="text-neutral-400 block text-xs font-normal">
-                  Cost: ${{ formatMoney(product.variants?.[0]?.cost_price || 0) }}
+                  Cost: {{ money(product.variants?.[0]?.cost_price || 0) }}
                 </span>
               </td>
 
@@ -388,20 +388,20 @@
               <BaseInput
                 v-model="createForm.retail_price"
                 type="number"
-                label="Retail Price ($)"
+                :label="withCurrency('Retail Price')"
                 placeholder="0.00"
                 required
               />
               <BaseInput
                 v-model="createForm.wholesale_price"
                 type="number"
-                label="Wholesale ($)"
+                :label="withCurrency('Wholesale')"
                 placeholder="0.00"
               />
               <BaseInput
                 v-model="createForm.cost_price"
                 type="number"
-                label="Cost Price ($)"
+                :label="withCurrency('Cost Price')"
                 placeholder="0.00"
                 required
               />
@@ -425,7 +425,7 @@
               v-else
               class="p-3 bg-neutral-50 dark:bg-neutral-800/40 rounded-lg border border-neutral-200 dark:border-neutral-800 text-[11px] text-neutral-500 flex items-center gap-2"
             >
-              <i class="ri-information-line text-sm text-[#766a7a]" />
+              <i class="ri-information-line text-sm text-primary" />
               <span>Services do not hold physical stock levels or require warehouse storage tracking.</span>
             </div>
 
@@ -574,18 +574,18 @@
               <BaseInput
                 v-model="editForm.retail_price"
                 type="number"
-                label="Retail Price ($)"
+                :label="withCurrency('Retail Price')"
                 required
               />
               <BaseInput
                 v-model="editForm.wholesale_price"
                 type="number"
-                label="Wholesale ($)"
+                :label="withCurrency('Wholesale')"
               />
               <BaseInput
                 v-model="editForm.cost_price"
                 type="number"
-                label="Cost Price ($)"
+                :label="withCurrency('Cost Price')"
                 required
               />
             </div>
@@ -700,15 +700,15 @@
                   <div class="grid grid-cols-3 gap-4 pt-2 border-t border-neutral-200 dark:border-neutral-800 text-xs">
                     <div>
                       <span class="text-neutral-400 block">Retail Price</span>
-                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">${{ formatMoney(v.retail_price) }}</span>
+                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">{{ money(v.retail_price) }}</span>
                     </div>
                     <div>
                       <span class="text-neutral-400 block">Wholesale Price</span>
-                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">${{ formatMoney(v.wholesale_price) }}</span>
+                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">{{ money(v.wholesale_price) }}</span>
                     </div>
                     <div>
                       <span class="text-neutral-400 block">Cost Price</span>
-                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">${{ formatMoney(v.cost_price) }}</span>
+                      <span class="font-semibold text-neutral-900 dark:text-neutral-100">{{ money(v.cost_price) }}</span>
                     </div>
                   </div>
 
@@ -801,7 +801,7 @@
                       </span>
                     </div>
                     <span v-if="conv.custom_price" class="font-semibold text-neutral-900 dark:text-neutral-100">
-                      ${{ formatMoney(conv.custom_price) }}
+                      {{ money(conv.custom_price) }}
                     </span>
                   </div>
                 </div>
@@ -886,7 +886,7 @@
                   </span>
                   <span v-if="conv.barcode || conv.custom_price" class="text-neutral-400 font-mono block">
                     <template v-if="conv.barcode">Barcode: {{ conv.barcode }}</template>
-                    <template v-if="conv.custom_price"> &bull; Price: ${{ formatMoney(conv.custom_price) }}</template>
+                    <template v-if="conv.custom_price"> &bull; Price: {{ money(conv.custom_price) }}</template>
                   </span>
                 </div>
                 <button
@@ -929,7 +929,7 @@
               <BaseInput
                 v-model="uomForm.custom_price"
                 type="number"
-                label="Custom Pack Retail Price ($)"
+                :label="withCurrency('Custom Pack Retail Price')"
                 placeholder="Optional override price"
               />
 
@@ -986,8 +986,8 @@
           <p class="text-xs font-mono tracking-widest text-neutral-800">
             {{ primaryBarcodeText }}
           </p>
-          <p class="text-base font-semibold text-[#766a7a]">
-            ${{ formatMoney(barcodeTargetProduct.variants?.[0]?.retail_price || 0) }} / {{ barcodeTargetProduct.base_uom }}
+          <p class="text-base font-semibold text-primary">
+            {{ money(barcodeTargetProduct.variants?.[0]?.retail_price || 0) }} / {{ barcodeTargetProduct.base_uom }}
           </p>
         </div>
       </div>
@@ -1011,6 +1011,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
@@ -1028,6 +1029,9 @@ import BaseToggle from '~/components/common/BaseToggle.vue'
 import BaseModal from '~/components/common/BaseModal.vue'
 import BulkImportModal from '~/components/inventory/BulkImportModal.vue'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
+
+const money = useBrandingStore().formatMoney
+const withCurrency = useBrandingStore().withCurrency
 
 definePageMeta({
   layout: 'default',

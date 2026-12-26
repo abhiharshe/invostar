@@ -56,11 +56,11 @@
       </NuxtLink>
     </div>
 
-    <nav class="flex-1 overflow-y-auto px-2 py-4 space-y-4" data-testid="settings-nav">
-      <div v-for="group in visibleGroups" :key="group.title" class="space-y-2">
+    <nav class="flex-1 overflow-y-auto px-2 py-2 space-y-2" data-testid="settings-nav">
+      <div v-for="group in visibleGroups" :key="group.title">
         <h5
           v-if="!collapsed"
-          class="px-2 py-2 text-xs font-semibold uppercase text-neutral-500 dark:text-neutral-500 border-b border-neutral-200 dark:border-neutral-800"
+          class="px-2 py-2 text-xs font-semibold uppercase text-neutral-500 dark:text-neutral-500"
         >
           {{ group.title }}
         </h5>
@@ -109,7 +109,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
+import { useBrandingStore } from '~/stores/branding'
 import { useRoute } from '#imports'
 import { usePermissions } from '~/composables/usePermissions'
 import { useSidebar } from '~/composables/useSidebar'
@@ -173,4 +174,6 @@ function isActive(path: string): boolean {
   if (path === '/settings') return route.path === '/settings' || route.path === '/settings/'
   return route.path === path || route.path.startsWith(`${path}/`)
 }
+
+onMounted(() => useBrandingStore().load())
 </script>

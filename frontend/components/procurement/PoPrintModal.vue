@@ -11,7 +11,7 @@
         </button>
       </div>
 
-      <div id="po-print" class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
+      <div id="po-print" data-print-area class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
         <div
           v-if="po.status === 'cancelled'"
           class="p-4 rounded-lg border-2 border-status-danger text-center text-base font-semibold uppercase tracking-widest text-status-danger"
@@ -20,11 +20,9 @@
         </div>
 
         <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
-          <div>
-            <div class="text-xl font-semibold font-heading tracking-wider">PURCHASE ORDER</div>
-            <div class="text-xs text-white/80 mt-2">Authorized Vendor Supply Order</div>
-          </div>
+          <DocumentBrand />
           <div class="text-right">
+            <div class="text-xs uppercase tracking-widest text-white/70">Purchase Order</div>
             <div class="text-lg font-semibold font-mono">{{ po.po_number }}</div>
             <div class="text-xs text-white/80 uppercase mt-2">Status: {{ po.status.replace('_', ' ') }}</div>
           </div>
@@ -59,8 +57,8 @@
               </td>
               <td class="py-2 px-2 font-mono uppercase">{{ it.uom_code || 'PCS' }}</td>
               <td class="py-2 px-2 text-right font-mono">{{ Number(it.quantity_ordered).toFixed(2) }}</td>
-              <td class="py-2 px-2 text-right font-mono">${{ money(it.unit_cost) }}</td>
-              <td class="py-2 pl-2 text-right font-mono font-medium">${{ money(it.line_total) }}</td>
+              <td class="py-2 px-2 text-right font-mono">{{ money(it.unit_cost) }}</td>
+              <td class="py-2 pl-2 text-right font-mono font-medium">{{ money(it.line_total) }}</td>
             </tr>
           </tbody>
         </table>
@@ -68,13 +66,13 @@
         <div class="flex justify-end">
           <div class="w-64 space-y-2 text-xs font-mono">
             <div class="flex justify-between text-neutral-500">
-              <span>Subtotal:</span><span>${{ money(po.subtotal_amount) }}</span>
+              <span>Subtotal:</span><span>{{ money(po.subtotal_amount) }}</span>
             </div>
             <div class="flex justify-between text-neutral-500">
-              <span>Estimated Tax:</span><span>${{ money(po.tax_amount) }}</span>
+              <span>Estimated Tax:</span><span>{{ money(po.tax_amount) }}</span>
             </div>
             <div class="border-t border-neutral-200 dark:border-neutral-800 pt-2 flex justify-between text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              <span>Total:</span><span class="text-primary">${{ money(po.total_amount) }}</span>
+              <span>Total:</span><span class="text-primary">{{ money(po.total_amount) }}</span>
             </div>
           </div>
         </div>
@@ -103,8 +101,10 @@
 
 <script setup lang="ts">
 import type { PODetail } from './PoDetailDrawer.vue'
+import DocumentBrand from '~/components/common/DocumentBrand.vue'
+import { useBrandingStore } from '~/stores/branding'
 
-defineProps<{
+const props = defineProps<{
   modelValue: boolean
   po: PODetail | null
 }>()
@@ -113,24 +113,17 @@ defineEmits<{
   (e: 'update:modelValue', v: boolean): void
 }>()
 
+const branding = useBrandingStore()
+
 function money(val?: string | number) {
-  return Number(val || 0).toFixed(2)
+  return branding.formatMoney(val, props.po?.currency_code)
 }
 
 function formatDate(d?: string) {
-  if (!d) return '-'
-  return new Date(d).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
+  return branding.formatDate(d)
 }
 
 function printDoc() {
   if (typeof window !== 'undefined') window.print()
 }
 </script>
-
-<style>
-@media print {
-  body:has(#po-print) * { visibility: hidden; }
-  #po-print, #po-print * { visibility: visible; }
-  #po-print { position: absolute; inset: 0; max-height: none; overflow: visible; }
-}
-</style>

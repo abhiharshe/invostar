@@ -80,7 +80,7 @@ func TestCashierZReportSettlement(t *testing.T) {
 	}
 
 	// Test thermal slip generation
-	slip := svc.GenerateThermalZReport(zrep, "Invostar Test Branch")
+	slip := svc.GenerateThermalZReport(zrep, "Invostar Test Branch", "USD")
 	if !strings.Contains(slip, "CASHIER SHIFT Z-REPORT") {
 		t.Fatalf("thermal slip missing title header")
 	}

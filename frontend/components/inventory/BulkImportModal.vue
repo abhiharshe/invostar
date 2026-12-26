@@ -220,7 +220,7 @@ async function executeImport() {
       <!-- Top Helper Bar & Template Download -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-200 dark:border-neutral-800">
         <div class="flex items-center gap-2">
-          <i class="ri-file-info-line text-lg text-[#766a7a] dark:text-[#a093a4]" />
+          <i class="ri-file-info-line text-lg text-primary dark:text-primary-soft" />
           <div>
             <p class="text-xs font-medium text-neutral-800 dark:text-neutral-200">
               Need the official CSV format?
@@ -245,10 +245,10 @@ async function executeImport() {
         :class="[
           'border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer',
           isDragging
-            ? 'border-[#766a7a] bg-[#766a7a]/5'
+            ? 'border-primary bg-primary/5'
             : selectedFile
               ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/20 dark:bg-emerald-950/20'
-              : 'border-neutral-300 dark:border-neutral-700 hover:border-[#766a7a] dark:hover:border-[#766a7a] bg-neutral-50/50 dark:bg-neutral-900/50',
+              : 'border-neutral-300 dark:border-neutral-700 hover:border-primary dark:hover:border-primary bg-neutral-50/50 dark:bg-neutral-900/50',
         ]"
         @dragover="onDragOver"
         @dragleave="onDragLeave"
@@ -264,11 +264,11 @@ async function executeImport() {
         />
 
         <div v-if="!selectedFile" class="space-y-2">
-          <div class="w-12 h-12 mx-auto rounded-full bg-[#766a7a]/10 dark:bg-[#766a7a]/20 flex items-center justify-center text-[#766a7a] dark:text-[#a093a4]">
+          <div class="w-12 h-12 mx-auto rounded-full bg-primary/10 dark:bg-primary/20 flex items-center justify-center text-primary dark:text-primary-soft">
             <i class="ri-upload-cloud-2-line text-2xl" />
           </div>
           <div>
-            <span class="text-xs font-semibold text-[#766a7a] dark:text-[#a093a4]">Click to upload</span>
+            <span class="text-xs font-semibold text-primary dark:text-primary-soft">Click to upload</span>
             <span class="text-xs text-neutral-600 dark:text-neutral-400"> or drag and drop your CSV file</span>
           </div>
           <p class="text-[11px] text-neutral-400">
@@ -414,7 +414,7 @@ async function executeImport() {
           <input
             v-model="isDryRun"
             type="checkbox"
-            class="rounded border-neutral-300 text-[#766a7a] focus:ring-[#766a7a]"
+            class="rounded border-neutral-300 text-primary focus:ring-primary"
           />
           <span class="text-xs text-neutral-700 dark:text-neutral-300">Dry run only (validate without saving)</span>
         </label>

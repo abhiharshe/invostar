@@ -88,10 +88,10 @@ func insertOrg(q querier) (Org, error) {
 			return o, fmt.Errorf("account %s: %w", a.Number, err)
 		}
 	}
-	if err := q.QueryRow(ctx, `INSERT INTO branches (organization_id, name, code) VALUES ($1,'Main','BR1') RETURNING id`, o.ID).Scan(&o.BranchID); err != nil {
+	if err := q.QueryRow(ctx, `INSERT INTO branches (organization_id, name, code, is_primary) VALUES ($1,'Main','BR1',TRUE) RETURNING id`, o.ID).Scan(&o.BranchID); err != nil {
 		return o, fmt.Errorf("branch: %w", err)
 	}
-	if err := q.QueryRow(ctx, `INSERT INTO warehouses (organization_id, name, code) VALUES ($1,'Warehouse','WH1') RETURNING id`, o.ID).Scan(&o.WarehouseID); err != nil {
+	if err := q.QueryRow(ctx, `INSERT INTO warehouses (organization_id, name, code, is_primary) VALUES ($1,'Warehouse','WH1',TRUE) RETURNING id`, o.ID).Scan(&o.WarehouseID); err != nil {
 		return o, fmt.Errorf("warehouse: %w", err)
 	}
 	if err := q.QueryRow(ctx, `INSERT INTO registers (organization_id, branch_id, warehouse_id, name, code) VALUES ($1,$2,$3,'Till 1','REG-01') RETURNING id`,
@@ -177,7 +177,6 @@ var deleteOrder = []string{
 	"goods_received_notes",
 	"purchase_orders",
 	"support_tickets",
-	"chat_channels",
 	"stock_adjustments",
 	"stock_transfers",
 	"product_group_items",

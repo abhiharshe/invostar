@@ -227,7 +227,7 @@ test.describe('Inventory & Stock Synchronization with Session, Branch Switcher &
       await page.fill('input[placeholder="Search by product, SKU, or barcode..."]', testSku)
       await expect(page.locator(`table button:has-text("${testProdName}")`)).toBeVisible({ timeout: 5000 })
       await page.locator('button[title="Delete"]').first().click()
-      await expect(page.locator('h4:has-text("Archive Product")')).toBeVisible()
+      await expect(page.locator('h3:has-text("Archive Product")')).toBeVisible()
       await page.click('button:has-text("Confirm")')
       await expect(page.locator(`text=Product "${testProdName}" archived.`)).toBeVisible({ timeout: 5000 })
 

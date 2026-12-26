@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { allocateCents, percentOfCents, proportionCents, roundMoney, sumCents, toCents } from '../../utils/money'
+import { allocateCents, currencySymbolOf, formatMoneyIn, percentOfCents, proportionCents, roundMoney, sumCents, toCents } from '../../utils/money'
 import { priceCart } from '../../utils/cartPricing'
 
 describe('money', () => {
@@ -49,5 +49,29 @@ describe('priceCart', () => {
   it('never discounts below zero', () => {
     const p = priceCart([line(5, 10, 1, 50)], 50, 100)
     expect(p).toMatchObject({ discountCents: 500, taxCents: 0, totalCents: 0 })
+  })
+})
+
+describe('formatMoneyIn', () => {
+  it('uses the symbol and grouping of the currency', () => {
+    expect(formatMoneyIn('1234567.5', 'INR')).toBe('₹12,34,567.50')
+    expect(formatMoneyIn(1234567.5, 'USD')).toBe('$1,234,567.50')
+    expect(formatMoneyIn(10, 'eur')).toBe('€10.00')
+    expect(formatMoneyIn(10, 'CAD')).toBe('CA$10.00')
+  })
+
+  it("follows the currency's own decimals", () => {
+    expect(formatMoneyIn('1500.00', 'JPY')).toBe('¥1,500')
+  })
+
+  it('gives the symbol on its own for labels', () => {
+    expect(currencySymbolOf('INR')).toBe('₹')
+    expect(currencySymbolOf('CAD')).toBe('CA$')
+    expect(currencySymbolOf('')).toBe('')
+  })
+
+  it('prints a bare number when the currency is unknown', () => {
+    expect(formatMoneyIn('1234.5', '')).toBe('1,234.50')
+    expect(formatMoneyIn(undefined)).toBe('0.00')
   })
 })

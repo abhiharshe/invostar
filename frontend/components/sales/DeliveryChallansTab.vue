@@ -56,7 +56,7 @@
                 <button
                   v-if="dc.status === 'draft'"
                   type="button"
-                  class="px-2 py-1 rounded bg-primary-tint text-primary hover:bg-primary hover:text-white text-xs font-medium transition-colors"
+                  class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
                   @click="dispatchChallan(dc)"
                 >
                   Dispatch
@@ -107,7 +107,7 @@
             <select v-model="form.invoice_id" :class="inputClass">
               <option value="">None (manual items)</option>
               <option v-for="inv in customerInvoices" :key="inv.id" :value="inv.id">
-                {{ inv.invoice_number }} (${{ Number(inv.total_amount).toFixed(2) }})
+                {{ inv.invoice_number }} ({{ money(inv.total_amount, inv.currency_code) }})
               </option>
             </select>
           </label>
@@ -190,9 +190,12 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
+
+const money = useBrandingStore().formatMoney
 
 interface ChallanRow {
   id: string

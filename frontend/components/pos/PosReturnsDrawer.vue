@@ -31,8 +31,8 @@
           <span class="text-neutral-500 dark:text-neutral-400">{{ o.customer_name }} · {{ new Date(o.created_at).toLocaleString() }}</span>
         </span>
         <span class="flex flex-col items-end gap-2 font-mono">
-          <span class="text-neutral-900 dark:text-neutral-100">${{ Number(o.total_amount).toFixed(2) }}</span>
-          <span v-if="Number(o.returned_amount) > 0" class="text-status-danger">-${{ Number(o.returned_amount).toFixed(2) }}</span>
+          <span class="text-neutral-900 dark:text-neutral-100">{{ money(o.total_amount) }}</span>
+          <span v-if="Number(o.returned_amount) > 0" class="text-status-danger">-{{ money(o.returned_amount) }}</span>
         </span>
       </button>
     </template>
@@ -41,7 +41,6 @@
     <template v-else>
       <div class="flex items-center justify-between gap-2">
         <BaseButton variant="ghost" size="sm" icon="ri-arrow-left-line" @click="order = null">All receipts</BaseButton>
-        <BaseButton variant="secondary" size="sm" icon="ri-chat-3-line" @click="discussOpen = true">Discuss Order</BaseButton>
       </div>
 
       <div
@@ -51,7 +50,7 @@
       >
         <div class="flex justify-between gap-4">
           <span class="font-medium text-neutral-900 dark:text-neutral-100">{{ line.product_name }}</span>
-          <span class="font-mono text-neutral-900 dark:text-neutral-100">${{ Number(line.charged_total).toFixed(2) }}</span>
+          <span class="font-mono text-neutral-900 dark:text-neutral-100">{{ money(line.charged_total) }}</span>
         </div>
         <span class="text-neutral-500 dark:text-neutral-400">
           Sold {{ Number(line.quantity) }} {{ line.uom_code }}<template v-if="Number(line.returned_quantity) > 0"> · returned {{ Number(line.returned_quantity) }}</template>
@@ -71,35 +70,29 @@
 
     <template v-if="anyReturnable" #footer>
       <span class="mr-auto text-xs font-medium text-neutral-700 dark:text-neutral-300">
-        Refund <span class="font-mono">${{ refundEstimate.toFixed(2) }}</span>
+        Refund <span class="font-mono">{{ money(refundEstimate) }}</span>
       </span>
       <BaseButton :disabled="!canSubmit" :loading="isSubmitting" icon="ri-refund-2-line" @click="submitReturn">Refund</BaseButton>
     </template>
-
-    <DiscussTransactionDrawer
-      v-if="order"
-      v-model="discussOpen"
-      reference-type="pos_order"
-      :reference-id="order.id"
-      :title="order.order_number"
-    />
   </BaseDrawer>
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { computed, ref, watch } from 'vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
 import BaseInput from '~/components/common/BaseInput.vue'
 import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
-import DiscussTransactionDrawer from '~/components/support/DiscussTransactionDrawer.vue'
 import { useApi } from '~/composables/useApi'
 import { usePermissions } from '~/composables/usePermissions'
 import { useToast } from '~/composables/useToast'
 import { useRegisterStore } from '~/stores/register'
 import { fromCents, proportionCents, toCents } from '~/utils/money'
 import { newUuid } from '~/utils/posApi'
+
+const money = useBrandingStore().formatMoney
 
 interface OrderSummary {
   id: string
@@ -149,7 +142,6 @@ const refundOptions: SelectOption[] = [
 ]
 
 const search = ref('')
-const discussOpen = ref(false)
 const orders = ref<OrderSummary[]>([])
 const order = ref<OrderDetail | null>(null)
 const isLoading = ref(false)
@@ -232,7 +224,7 @@ async function submitReturn(): Promise<void> {
     error.value = res.error?.message ?? 'The return was not recorded.'
     return
   }
-  toast.success(`Refunded $${Number(res.data.refund_amount).toFixed(2)} (${res.data.return_number}).`)
+  toast.success(`Refunded ${money(res.data.refund_amount)} (${res.data.return_number}).`)
   emit('returned')
   await register.loadActiveSession()
   await openOrder(orderId)

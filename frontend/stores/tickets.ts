@@ -63,7 +63,49 @@ export const useTicketsStore = defineStore('tickets', () => {
     if (kIdx !== -1) kpiTickets.value[kIdx].status = payload.status
   }
 
+  // Live ticket status changes pushed by the server.
+  let socket: WebSocket | null = null
+  let shouldReconnect = false
+
+  function handleWSEvent(raw: string) {
+    try {
+      const ev = JSON.parse(raw) as { type: string, payload?: { id?: string, status?: string } }
+      if (ev.type === 'ticket:status:changed' && ev.payload) applyStatusEvent(ev.payload)
+    } catch {
+      // Ignore malformed WebSocket frames.
+    }
+  }
+
+  function connectWS(token: string) {
+    if (typeof window === 'undefined' || !token) return
+    shouldReconnect = true
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/support/ws?token=${encodeURIComponent(token)}`)
+    socket = ws
+    ws.onmessage = msg => handleWSEvent(String(msg.data))
+    ws.onclose = () => {
+      // A socket closed by disconnectWS may report late, after a newer one has opened.
+      if (socket !== ws) return
+      socket = null
+      if (shouldReconnect) {
+        setTimeout(() => {
+          if (shouldReconnect) connectWS(token)
+        }, 5000)
+      }
+    }
+  }
+
+  function disconnectWS() {
+    shouldReconnect = false
+    socket?.close()
+    socket = null
+  }
+
   return {
+    handleWSEvent,
+    connectWS,
+    disconnectWS,
     tickets,
     kpiTickets,
     assignees,

@@ -56,8 +56,9 @@
             >
               <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
                 <div class="flex items-center gap-2">
-                  <i class="ri-archive-line text-[#766a7a]" />
+                  <i class="ri-archive-line text-primary" />
                   <span>{{ wh.name }}</span>
+                  <BaseBadge v-if="wh.is_primary" variant="neutral" size="sm">Main</BaseBadge>
                 </div>
               </td>
               <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono text-[11px]">
@@ -81,6 +82,7 @@
                   <i class="ri-edit-line text-sm" />
                 </button>
                 <button
+                  v-if="!wh.is_primary"
                   type="button"
                   class="p-1 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
                   title="Deactivate Warehouse"
@@ -129,7 +131,7 @@
           </label>
           <select
             v-model="modalForm.branch_id"
-            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-[#766a7a]"
+            class="w-full text-sm font-normal bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 border border-neutral-300 dark:border-neutral-700 rounded-md py-2 px-3 focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="">Unassigned / Central Hub</option>
             <option v-for="b in branches" :key="b.id" :value="b.id">
@@ -138,12 +140,12 @@
           </select>
         </div>
 
-        <div v-if="isEditing" class="pt-2">
+        <div v-if="isEditing && !isPrimary" class="pt-2">
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input
               v-model="modalForm.is_active"
               type="checkbox"
-              class="w-4 h-4 rounded text-[#766a7a] focus:ring-[#766a7a]"
+              class="w-4 h-4 rounded text-primary focus:ring-primary"
             />
             <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Warehouse is active</span>
           </label>
@@ -196,6 +198,7 @@ const isModalOpen = ref(false)
 const isEditing = ref(false)
 const selectedWhId = ref('')
 const feedbackMsg = ref('')
+const isPrimary = ref(false)
 
 const showDeleteDialog = ref(false)
 const itemToDelete = ref<any>(null)
@@ -258,6 +261,7 @@ async function fetchBranches() {
 
 function openCreateModal() {
   isEditing.value = false
+  isPrimary.value = false
   selectedWhId.value = ''
   modalForm.name = ''
   modalForm.code = ''
@@ -268,6 +272,7 @@ function openCreateModal() {
 
 function openEditModal(wh: any) {
   isEditing.value = true
+  isPrimary.value = Boolean(wh.is_primary)
   selectedWhId.value = wh.id
   modalForm.name = wh.name
   modalForm.code = wh.code

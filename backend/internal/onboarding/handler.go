@@ -251,8 +251,8 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 
 			// 4. Insert Primary Branch
 			err = tx.QueryRow(ctx, `
-				INSERT INTO branches (organization_id, name, code, address)
-				VALUES ($1, $2, $3, '{"status": "active", "is_headquarters": true}'::jsonb)
+				INSERT INTO branches (organization_id, name, code, address, is_primary)
+				VALUES ($1, $2, $3, '{"status": "active", "is_headquarters": true}'::jsonb, TRUE)
 				RETURNING id
 			`, orgID, req.BranchName, req.BranchCode).Scan(&branchID)
 			if err != nil {
@@ -261,8 +261,8 @@ func (h *Handler) Setup(w http.ResponseWriter, r *http.Request) {
 
 			// 5. Insert Central Warehouse
 			err = tx.QueryRow(ctx, `
-				INSERT INTO warehouses (organization_id, branch_id, name, code, address)
-				VALUES ($1, $2, $3, 'WH-01', '{"status": "active", "is_default": true}'::jsonb)
+				INSERT INTO warehouses (organization_id, branch_id, name, code, address, is_primary)
+				VALUES ($1, $2, $3, 'WH-01', '{"status": "active", "is_default": true}'::jsonb, TRUE)
 				RETURNING id
 			`, orgID, branchID, req.WarehouseName).Scan(&whID)
 			if err != nil {

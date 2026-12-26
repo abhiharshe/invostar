@@ -119,7 +119,7 @@
               <div class="relative flex items-center">
                 <select
                   v-model="form.currency_code"
-                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-[#766a7a] focus:ring-2 focus:ring-[#766a7a] transition-colors cursor-pointer"
+                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-primary focus:ring-2 focus:ring-primary transition-colors cursor-pointer"
                   @change="handleCurrencyChange"
                 >
                   <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" value="USD">USD — US Dollar ($)</option>
@@ -142,7 +142,7 @@
               label="Currency Symbol"
               placeholder="$"
               required
-              prefix-icon="ri-money-dollar-circle-line"
+              prefix-icon="ri-wallet-3-line"
               hint="Glyph used for display in checkout"
             />
 
@@ -153,7 +153,7 @@
               <div class="relative flex items-center">
                 <select
                   v-model.number="form.fiscal_year_start_month"
-                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-[#766a7a] focus:ring-2 focus:ring-[#766a7a] transition-colors cursor-pointer"
+                  class="w-full h-10 appearance-none rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 pr-10 text-sm text-neutral-900 dark:text-neutral-100 outline-none focus:border-primary focus:ring-2 focus:ring-primary transition-colors cursor-pointer"
                 >
                   <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="1">January (Calendar Year)</option>
                   <option class="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100" :value="4">April (Commonwealth/India Fiscal)</option>
@@ -328,7 +328,7 @@
                 :class="[
                   'p-4 rounded-lg border cursor-pointer transition-all',
                   form.tax_scheme === tax.id
-                    ? 'border-primary bg-primary-tint/50 dark:bg-primary/20 text-neutral-900 dark:text-neutral-100 ring-1 ring-primary'
+                    ? 'border-primary bg-primary-surface/50 dark:bg-primary/20 text-neutral-900 dark:text-neutral-100 ring-1 ring-primary'
                     : 'border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700',
                 ]"
                 @click="form.tax_scheme = tax.id"
@@ -356,7 +356,7 @@
                 :class="[
                   'p-4 rounded-lg border cursor-pointer transition-all',
                   form.catalog_template === cat.id
-                    ? 'border-primary bg-primary-tint/50 dark:bg-primary/20 text-neutral-900 dark:text-neutral-100 ring-1 ring-primary'
+                    ? 'border-primary bg-primary-surface/50 dark:bg-primary/20 text-neutral-900 dark:text-neutral-100 ring-1 ring-primary'
                     : 'border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700',
                 ]"
                 @click="form.catalog_template = cat.id"
@@ -450,7 +450,8 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive } from 'vue'
-import { useRouter, useColorMode } from '#imports'
+import { useRouter } from '#imports'
+import { useThemeMode } from '~/composables/useThemeMode'
 import { useAuthStore } from '~/stores/auth'
 import { useApi } from '~/composables/useApi'
 import BaseCard from '~/components/common/BaseCard.vue'
@@ -464,7 +465,7 @@ definePageMeta({
 })
 
 const router = useRouter()
-const colorMode = useColorMode()
+const { colorMode, chooseMode } = useThemeMode()
 const authStore = useAuthStore()
 const api = useApi()
 
@@ -541,7 +542,7 @@ function handleCurrencyChange() {
 }
 
 function cycleColorMode() {
-  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark'
+  chooseMode(colorMode.value === 'dark' ? 'light' : 'dark')
 }
 
 const passwordMismatch = computed(() => {

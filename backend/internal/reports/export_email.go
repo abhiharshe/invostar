@@ -128,7 +128,11 @@ func (h *Handler) EmailReportExport(w http.ResponseWriter, r *http.Request) {
 			htmlRows.WriteString("<li>No active expiring batches found.</li>")
 		}
 	case "abc":
-		items := h.getTopProductsDB(ctx, orgID)
+		items, err := h.loadTopProducts(ctx, orgID)
+		if err != nil {
+			reportDBError(w, "querying ABC export", err, orgID)
+			return
+		}
 		for _, it := range items {
 			fmt.Fprintf(&textBuf, "- %s (%s): grade %s, sold %v, value %s\n", it.SKU, it.ProductName, it.ABCGrade, it.AnnualUnitsSold, it.AnnualConsumptionValue.StringFixed(2))
 			fmt.Fprintf(&htmlRows, "<li><strong>%s</strong> (%s): grade %s, value %s</li>", html.EscapeString(it.SKU), html.EscapeString(it.ProductName), it.ABCGrade, it.AnnualConsumptionValue.StringFixed(2))

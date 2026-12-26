@@ -175,7 +175,7 @@ test.describe('POS High-Speed Checkout, Discounts, Cart Parking & Receipts (E2E)
 
     // Thermal Receipt Slip Preview Modal opens
     await expect(page.locator('text=80mm Thermal Receipt Preview')).toBeVisible({ timeout: 10000 })
-    await expect(page.locator('text=INVOSTAR RETAIL GROUP')).toBeVisible()
+    await expect(page.locator('#receipt-print')).toContainText(/Invostar (Commercial Group|Global Enterprise)/)
     await expect(page.locator('text=TOTAL DUE:')).toBeVisible()
     await expect(page.locator('text=HASH:')).toBeVisible()
     // The number comes from the server (POS-YYYYMMDD-XXXXXX); the old client-side fake started with ORD-.

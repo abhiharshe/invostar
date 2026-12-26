@@ -33,16 +33,16 @@ BEGIN
     ON CONFLICT (organization_id, code) DO NOTHING;
 
     -- 3. Create Primary Branch
-    INSERT INTO branches (organization_id, name, code, phone, email, address)
+    INSERT INTO branches (organization_id, name, code, phone, email, address, is_primary)
     VALUES (v_org_id, 'Downtown Flagship Store', 'BR-DT01', '+1-555-0199', 'store01@invostar.local', 
-            '{"street": "100 Market St", "city": "Metropolis", "country": "USA"}'::jsonb)
+            '{"street": "100 Market St", "city": "Metropolis", "country": "USA"}'::jsonb, TRUE)
     ON CONFLICT (organization_id, code) DO UPDATE SET name = EXCLUDED.name
     RETURNING id INTO v_branch_id;
 
     -- 4. Create Main Central Warehouse
-    INSERT INTO warehouses (organization_id, branch_id, name, code, address)
+    INSERT INTO warehouses (organization_id, branch_id, name, code, address, is_primary)
     VALUES (v_org_id, v_branch_id, 'Main Central Warehouse', 'WH-MAIN01', 
-            '{"street": "500 Logistics Blvd", "city": "Metropolis", "country": "USA"}'::jsonb)
+            '{"street": "500 Logistics Blvd", "city": "Metropolis", "country": "USA"}'::jsonb, TRUE)
     ON CONFLICT (organization_id, code) DO UPDATE SET name = EXCLUDED.name
     RETURNING id INTO v_wh_id;
 
@@ -189,10 +189,6 @@ BEGIN
         ('Store Manager', 'tax:rate:view'),
         ('Store Manager', 'reports:analytics:view'),
         ('Store Manager', 'audit:log:view'),
-        ('Store Manager', 'chat:channel:create'),
-        ('Store Manager', 'chat:broadcast:send'),
-        ('Store Manager', 'chat:message:view'),
-        ('Store Manager', 'chat:message:send'),
         ('Store Manager', 'tickets:ticket:view'),
         ('Store Manager', 'tickets:ticket:manage'),
         ('Cashier', 'pos:cart:view'),
@@ -210,8 +206,6 @@ BEGIN
         ('Cashier', 'inventory:stock:view'),
         ('Cashier', 'tax:rate:view'),
         ('Cashier', 'crm:customer:view'),
-        ('Cashier', 'chat:message:view'),
-        ('Cashier', 'chat:message:send'),
         ('Warehouse Supervisor', 'inventory:stock:view'),
         ('Warehouse Supervisor', 'inventory:transfer:create'),
         ('Warehouse Supervisor', 'inventory:transfer:approve'),
@@ -228,8 +222,6 @@ BEGIN
         ('Warehouse Supervisor', 'procurement:po:create'),
         ('Warehouse Supervisor', 'procurement:grn:view'),
         ('Warehouse Supervisor', 'procurement:grn:create'),
-        ('Warehouse Supervisor', 'chat:message:view'),
-        ('Warehouse Supervisor', 'chat:message:send'),
         ('Warehouse Supervisor', 'tickets:ticket:view'),
         ('Staff Accountant', 'accounting:journal:view'),
         ('Staff Accountant', 'accounting:journal:post'),
@@ -257,9 +249,7 @@ BEGIN
         ('Staff Accountant', 'catalog:price:view_cost'),
         ('Staff Accountant', 'inventory:stock:view'),
         ('Staff Accountant', 'inventory:ledger:view'),
-        ('Staff Accountant', 'crm:customer:view'),
-        ('Staff Accountant', 'chat:message:view'),
-        ('Staff Accountant', 'chat:message:send')
+        ('Staff Accountant', 'crm:customer:view')
     ) AS g(role_name, code)
     JOIN roles r ON r.organization_id = v_org_id AND r.name = g.role_name AND r.is_system = TRUE
     JOIN permissions p ON p.code = g.code

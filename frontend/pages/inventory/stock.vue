@@ -463,7 +463,7 @@
                 {{ batch.quantity_on_hand }}
               </td>
               <td class="py-2 px-4 text-right text-neutral-700 dark:text-neutral-300">
-                {{ batch.unit_cost }}
+                {{ money(batch.unit_cost) }}
               </td>
               <td class="py-2 px-4">
                 <BaseBadge
@@ -489,6 +489,7 @@
 </template>
 
 <script setup lang="ts">
+import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
@@ -503,6 +504,8 @@ import BaseToggle from '~/components/common/BaseToggle.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
+
+const money = useBrandingStore().formatMoney
 
 interface StockBatchDto {
   id: string

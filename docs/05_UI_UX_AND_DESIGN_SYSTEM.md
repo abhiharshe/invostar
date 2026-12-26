@@ -29,6 +29,9 @@ graph LR
 ```
 
 ### 2.2 Brand Palette Tokens
+
+**Colour schemes.** The plum values below are the system preset. Settings → System Preferences → Appearance lets a settings manager pick a preset (plum, blue, teal, indigo, slate, navy, violet, berry, cyan, bronze, graphite) or a custom primary colour, plus a default light/dark/system mode, stored per organization in `organizations.settings` through `/settings/branding`. The scheme is applied as `data-theme` on `<html>` and remembered in the `invostar_theme` cookie for server rendering and the sign-in pages. A person's own light/dark choice wins over the default. A custom colour must give white text at least 4.5:1 contrast. Adding a preset means editing `main.css`, `utils/theme.ts` and the allowlist in `internal/settings/branding.go`. Status colours and printed receipts do not change.
+
 All brand colors are integrated with Tailwind CSS v4 variables:
 
 | Token Name | Hex Code | Purpose & Usage |
