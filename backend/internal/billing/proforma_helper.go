@@ -78,6 +78,13 @@ func IssueInvoiceFromQuotationTx(
 		return nil, &refError{Status: http.StatusConflict, Code: "ALREADY_CONVERTED", Message: "This quotation has already been converted to an invoice"}
 	}
 
+	// A proforma was made while the quotation was valid; only a direct conversion checks the date.
+	if proformaID == nil {
+		if err := CheckQuotationValidityTx(ctx, tx, orgID, qID); err != nil {
+			return nil, err
+		}
+	}
+
 	if err := requireUninvoiced(ctx, tx, orgID, qID); err != nil {
 		return nil, err
 	}

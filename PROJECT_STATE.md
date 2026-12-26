@@ -13,6 +13,12 @@
 - Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
+## Quotation fixes and proforma print (2026-12-26)
+- A draft or sent quotation past `valid_until` cannot be accepted or converted (409 `QUOTATION_EXPIRED`); an accepted one still can. Dates compare against the database's `CURRENT_DATE`.
+- The list reads `/crm/quotations` (keeps each currency), "Active" counts open ones only, and action buttons follow permissions.
+- Proforma view/print (`SalesDocumentPreview.vue`); `GET /crm/proforma/{id}` returns the quotation's lines, discount and notes.
+- OPEN: email, cancel, duplicate, filters, advance history and refund.
+
 ## Separate procurement pages (2026-12-26)
 - `/procurement` (purchase orders), `/procurement/{grns,bills,debit-notes,vendors}`, all rendered by `components/procurement/ProcurementWorkspace.vue`.
 - Removed the sample POs, GRNs, bills, vendors, warehouses and products shown when the API returned nothing, and the fake payment success on a failed request.

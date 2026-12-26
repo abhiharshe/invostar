@@ -15,6 +15,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/invostar/invostar/internal/accounting"
+	"github.com/invostar/invostar/internal/billing"
 	"github.com/invostar/invostar/pkg/authctx"
 	"github.com/invostar/invostar/pkg/response"
 )
@@ -293,6 +294,13 @@ func (h *Handler) UpdateQuotationStatus(w http.ResponseWriter, r *http.Request) 
 		response.Error(w, http.StatusConflict, "INVALID_TRANSITION", "A "+current+" quotation cannot become "+req.Status)
 		return
 	}
+	// Accepting after the date would get around the validity check on conversion.
+	if req.Status == "accepted" {
+		if err := billing.CheckQuotationValidityTx(ctx, tx, orgID, qid); err != nil {
+			writeValidityError(w, err, "quotation_id", qid, "organization_id", orgID)
+			return
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE quotations SET status = $3 WHERE id = $1 AND organization_id = $2`, qid, orgID, req.Status); err != nil {
 		writeQuoteError(w, err, "changing quotation status", "quotation_id", qid, "organization_id", orgID)
 		return
@@ -311,4 +319,38 @@ func canMoveQuotation(from, to string) bool {
 		}
 	}
 	return false
+}
+
+// quotationItems reads a quotation's lines, scoped to its organization.
+func (h *Handler) quotationItems(ctx context.Context, orgID, quotationID uuid.UUID) ([]QuotationItem, error) {
+	rows, err := h.db.Query(ctx, `
+		SELECT qi.id, qi.quotation_id, qi.variant_id, pv.sku, pv.variant_name, p.name,
+		       qi.uom_id, u.code, qi.uom_conversion_factor,
+		       qi.quantity, qi.unit_price, qi.discount_amount, qi.tax_amount, qi.line_total
+		FROM quotation_items qi
+		JOIN quotations q ON q.id = qi.quotation_id AND q.organization_id = $1
+		JOIN product_variants pv ON qi.variant_id = pv.id
+		JOIN products p ON p.id = pv.product_id
+		JOIN uoms u ON qi.uom_id = u.id
+		WHERE qi.quotation_id = $2
+		ORDER BY qi.created_at ASC
+	`, orgID, quotationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]QuotationItem, 0)
+	for rows.Next() {
+		var it QuotationItem
+		if err := rows.Scan(
+			&it.ID, &it.QuotationID, &it.VariantID, &it.SKU, &it.VariantName, &it.ProductName,
+			&it.UOMID, &it.UOMCode, &it.UOMConversionFactor,
+			&it.Quantity, &it.UnitPrice, &it.DiscountAmount, &it.TaxAmount, &it.LineTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
 }

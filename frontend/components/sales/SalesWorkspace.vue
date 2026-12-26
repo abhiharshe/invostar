@@ -12,6 +12,7 @@
       </div>
       <div class="flex items-center gap-2">
         <BaseButton
+          v-can="'invoicing:quote:create'"
           v-if="isQuotations"
           variant="primary"
           size="sm"
@@ -109,7 +110,7 @@
           <i class="ri-draft-line text-lg text-primary" />
         </div>
         <div class="text-2xl font-semibold font-mono text-neutral-900 dark:text-neutral-100">
-          {{ quotations.length }}
+          {{ quotations.filter((q) => isActive(q)).length }}
         </div>
         <span class="text-xs text-neutral-400 mt-2">Sales proposals in pipeline</span>
       </BaseCard>
@@ -211,6 +212,16 @@
                 <td class="py-4 px-4 text-right">
                   <div class="flex items-center justify-end gap-2">
                     <button
+                      type="button"
+                      data-testid="print-proforma"
+                      class="px-2 py-1 rounded-md text-neutral-500 hover:text-primary transition-colors"
+                      title="View & Print Proforma"
+                      @click="openProformaPreview(p)"
+                    >
+                      <i class="ri-printer-line text-base" />
+                    </button>
+                    <button
+                      v-can="'invoicing:proforma:manage'"
                       v-if="p.status !== 'finalized' && parseFloat(p.balance_due) > 0 && p.quotation_id"
                       type="button"
                       class="px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400 text-xs font-medium transition-colors"
@@ -220,6 +231,7 @@
                       Advance
                     </button>
                     <button
+                      v-can="'invoicing:proforma:manage'"
                       v-if="p.status !== 'finalized' && p.quotation_id"
                       type="button"
                       class="px-2 py-1 rounded bg-primary-surface text-primary hover:bg-primary hover:text-white dark:bg-primary/20 dark:hover:bg-primary text-xs font-medium transition-colors"
@@ -264,10 +276,12 @@
                   >
                     {{ q.status }}
                   </BaseBadge>
+                  <span v-if="isLapsed(q)" class="block text-xs text-status-danger mt-2">Past valid date</span>
                 </td>
                 <td class="py-4 px-4 text-right">
                   <div class="flex items-center justify-end gap-1.5 flex-wrap">
                     <button
+                      v-can="'invoicing:quote:update'"
                       v-if="q.status === 'draft'"
                       type="button"
                       class="px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-2xs font-medium transition-colors"
@@ -277,7 +291,8 @@
                       Send
                     </button>
                     <button
-                      v-if="q.status === 'sent'"
+                      v-can="'invoicing:quote:update'"
+                      v-if="q.status === 'sent' && !isLapsed(q)"
                       type="button"
                       class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-medium transition-colors"
                       title="Mark Accepted by Client"
@@ -286,6 +301,7 @@
                       Accept
                     </button>
                     <button
+                      v-can="'invoicing:quote:update'"
                       v-if="q.status === 'draft' || q.status === 'sent'"
                       type="button"
                       data-testid="edit-quotation"
@@ -296,6 +312,7 @@
                       Edit
                     </button>
                     <button
+                      v-can="'invoicing:quote:update'"
                       v-if="q.status === 'draft' || q.status === 'sent'"
                       type="button"
                       data-testid="reject-quotation"
@@ -306,6 +323,7 @@
                       Reject
                     </button>
                     <button
+                      v-can="'invoicing:quote:update'"
                       v-if="q.status === 'draft' || q.status === 'sent'"
                       type="button"
                       data-testid="expire-quotation"
@@ -316,6 +334,7 @@
                       Expire
                     </button>
                     <button
+                      v-can="'invoicing:quote:update'"
                       v-if="q.status === 'rejected' || q.status === 'expired'"
                       type="button"
                       data-testid="reopen-quotation"
@@ -335,7 +354,8 @@
                       <i class="ri-printer-line text-base" />
                     </button>
                     <button
-                      v-if="canConvertQuote(q.status)"
+                      v-can="'invoicing:proforma:manage'"
+                      v-if="canConvertQuote(q)"
                       type="button"
                       class="px-2 py-1 rounded-md bg-neutral-200 dark:bg-neutral-700 hover:bg-neutral-300 dark:hover:bg-neutral-600 text-neutral-800 dark:text-neutral-200 text-2xs font-medium transition-colors"
                       title="Convert to Proforma Invoice"
@@ -344,7 +364,8 @@
                       To Proforma
                     </button>
                     <button
-                      v-if="canConvertQuote(q.status)"
+                      v-can="'invoicing:invoice:create'"
+                      v-if="canConvertQuote(q)"
                       type="button"
                       class="px-2 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-2xs font-medium transition-colors"
                       title="Convert to Commercial Tax Invoice"
@@ -1030,88 +1051,18 @@
       </template>
     </BaseDrawer>
 
-    <!-- Quotation preview / print -->
-    <div
-      v-if="quotationPreview"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/60 backdrop-blur-xs p-4"
-      @click.self="quotationPreview = null"
-    >
-      <div class="w-full max-w-2xl rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden flex flex-col">
-        <div class="px-4 py-2 bg-neutral-800 text-white flex items-center justify-between text-xs font-medium">
-          <span>Quotation Preview</span>
-          <button type="button" title="Close" @click="quotationPreview = null">
-            <i class="ri-close-line text-base" />
-          </button>
-        </div>
-        <div id="quotation-print" data-print-area data-testid="quotation-preview" class="p-8 overflow-y-auto max-h-[75vh] space-y-6 text-neutral-800 dark:text-neutral-200 bg-white dark:bg-neutral-950">
-          <div class="p-6 rounded-lg bg-primary text-white flex items-start justify-between">
-            <DocumentBrand />
-            <div class="text-right">
-              <span class="text-xs uppercase tracking-widest text-white/70 block">Quotation</span>
-              <span class="text-xl font-mono font-semibold">{{ quotationPreview.quotation_number }}</span>
-              <div class="text-xs text-white/80 mt-1">Valid until: {{ formatDate(quotationPreview.valid_until) }}</div>
-              <div class="text-xs text-white/80 capitalize">Status: {{ quotationPreview.status }}</div>
-            </div>
-          </div>
-          <div class="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 text-xs">
-            <span class="font-semibold text-neutral-500 uppercase tracking-wider block mb-1">Prepared For:</span>
-            <div class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{{ quotationPreview.customer_name }}</div>
-            <div v-if="quotationPreview.branch_name" class="text-neutral-500 mt-1">Branch: {{ quotationPreview.branch_name }}</div>
-          </div>
-          <div class="border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-neutral-100 dark:bg-neutral-800 border-b border-neutral-200 dark:border-neutral-700">
-                <tr>
-                  <th class="py-2 px-4 font-semibold text-neutral-600 dark:text-neutral-300">Description</th>
-                  <th class="py-2 px-4 font-semibold text-neutral-600 dark:text-neutral-300">SKU</th>
-                  <th class="py-2 px-4 font-semibold text-neutral-600 dark:text-neutral-300 text-center">Qty / UOM</th>
-                  <th class="py-2 px-4 font-semibold text-neutral-600 dark:text-neutral-300 text-right">Unit Price</th>
-                  <th class="py-2 px-4 font-semibold text-neutral-600 dark:text-neutral-300 text-right">Line Total</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-                <tr v-for="it in quotationPreview.items" :key="it.id">
-                  <td class="py-2 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ it.variant_name }}</td>
-                  <td class="py-2 px-4 font-mono text-neutral-500">{{ it.sku }}</td>
-                  <td class="py-2 px-4 text-center font-mono">{{ it.quantity }} ({{ it.uom_code }})</td>
-                  <td class="py-2 px-4 text-right font-mono">{{ money(it.unit_price, quotationPreview.currency_code) }}</td>
-                  <td class="py-2 px-4 text-right font-mono font-medium">{{ money(it.line_total, quotationPreview.currency_code) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="ml-auto max-w-xs space-y-2 text-xs">
-            <div class="flex justify-between text-neutral-500">
-              <span>Subtotal:</span>
-              <span class="font-mono">{{ money(quotationPreview.subtotal_amount, quotationPreview.currency_code) }}</span>
-            </div>
-            <div v-if="Number(quotationPreview.discount_amount) > 0" class="flex justify-between text-neutral-500">
-              <span>Discount:</span>
-              <span class="font-mono">-{{ money(quotationPreview.discount_amount, quotationPreview.currency_code) }}</span>
-            </div>
-            <div class="flex justify-between text-neutral-500">
-              <span>Tax:</span>
-              <span class="font-mono">{{ money(quotationPreview.tax_amount, quotationPreview.currency_code) }}</span>
-            </div>
-            <div class="flex justify-between text-base font-semibold text-primary pt-2 border-t border-neutral-200 dark:border-neutral-800">
-              <span>Total:</span>
-              <span class="font-mono">{{ money(quotationPreview.total_amount, quotationPreview.currency_code) }}</span>
-            </div>
-          </div>
-          <div v-if="quotationPreview.notes" class="text-xs text-neutral-500 border-t border-neutral-200 dark:border-neutral-800 pt-4">
-            <span class="font-semibold uppercase tracking-wider block mb-1">Terms &amp; Notes</span>
-            {{ quotationPreview.notes }}
-          </div>
-        </div>
-        <div class="px-4 py-2 bg-neutral-50 dark:bg-neutral-800/80 border-t border-neutral-200 dark:border-neutral-800 flex justify-end gap-2">
-          <BaseButton variant="secondary" size="sm" @click="quotationPreview = null">Close</BaseButton>
-          <BaseButton variant="primary" size="sm" data-testid="print-quotation-now" @click="printInvoice">
-            <i class="ri-printer-line mr-2" />
-            Print
-          </BaseButton>
-        </div>
-      </div>
-    </div>
+    <SalesDocumentPreview
+      :document="quotationDocument"
+      testid="quotation-preview"
+      print-testid="print-quotation-now"
+      @close="quotationPreview = null"
+    />
+    <SalesDocumentPreview
+      :document="proformaDocument"
+      testid="proforma-preview"
+      print-testid="print-proforma-now"
+      @close="proformaPreview = null"
+    />
 
     <!-- Quotation Creation Drawer -->
     <div
@@ -1304,6 +1255,8 @@
 import DocumentBrand from '~/components/common/DocumentBrand.vue'
 import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
+import SalesDocumentPreview, { type PreviewLine, type SalesDocument } from '~/components/sales/SalesDocumentPreview.vue'
+import { isActive, isLapsed } from '~/utils/quotations'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 import SalesLineEditor from '~/components/sales/SalesLineEditor.vue'
@@ -1356,6 +1309,7 @@ interface Invoice {
 }
 
 interface Quotation {
+  currency_code?: string
   id: string
   quotation_number: string
   customer_name: string
@@ -1379,7 +1333,17 @@ interface ProformaInvoice {
   created_at: string
 }
 
+interface ProformaDetail extends ProformaInvoice {
+  branch_name?: string
+  subtotal_amount: string
+  discount_amount: string
+  tax_amount: string
+  notes?: string | null
+  items?: PreviewLine[]
+}
+
 interface QuotationDetail {
+  currency_code?: string
   id: string
   quotation_number: string
   customer_id: string
@@ -1395,6 +1359,7 @@ interface QuotationDetail {
   notes?: string | null
   items: {
     id: string
+    product_name?: string
     variant_id: string
     sku: string
     variant_name: string
@@ -1449,6 +1414,7 @@ const isSubmittingInvoice = ref(false)
 const editingInvoice = ref<Invoice | null>(null)
 const editingQuotation = ref<Quotation | null>(null)
 const quotationPreview = ref<QuotationDetail | null>(null)
+const proformaPreview = ref<ProformaDetail | null>(null)
 const showAllocateDrawer = ref(false)
 const isSubmittingPayment = ref(false)
 const creditNoteRefresh = ref(0)
@@ -1927,33 +1893,12 @@ async function fetchLiveInvoices() {
 }
 
 async function fetchLiveQuotations() {
-  try {
-    const res = await api.get<any[]>('/billing/quotations')
-    if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-      quotations.value = res.data.map((q: any) => ({
-        id: q.id,
-        quotation_number: q.quotation_number,
-        customer_name: q.customer_name,
-        valid_until: q.valid_until,
-        total_amount: String(q.total_amount),
-        status: q.status,
-      }))
-    } else {
-      const crmRes = await api.get<any[]>('/crm/quotations')
-      if (crmRes?.success && Array.isArray(crmRes.data) && crmRes.data.length > 0) {
-        quotations.value = crmRes.data.map((q: any) => ({
-          id: q.id,
-          quotation_number: q.quotation_number,
-          customer_name: q.customer_name,
-          valid_until: q.valid_until,
-          total_amount: String(q.total_amount),
-          status: q.status,
-        }))
-      }
-    }
-  } catch (e) {
-    console.error('Failed to fetch quotations from live API', e)
+  const res = await api.get<Quotation[]>('/crm/quotations')
+  if (!res.success) {
+    pageError.value = res.error?.message || 'Could not load quotations'
+    return
   }
+  quotations.value = (res.data || []).map((q) => ({ ...q, total_amount: String(q.total_amount) }))
 }
 
 function resetQuoteForm() {
@@ -2009,6 +1954,70 @@ async function openQuotationPreview(q: Quotation) {
   }
   quotationPreview.value = { ...res.data, items: res.data.items || [] }
 }
+
+async function openProformaPreview(p: ProformaInvoice) {
+  pageError.value = ''
+  const res = await api.get<ProformaDetail>(`/crm/proforma/${p.id}`)
+  if (!res.success || !res.data) {
+    pageError.value = res.error?.message || 'Could not load the proforma invoice'
+    return
+  }
+  proformaPreview.value = res.data
+}
+
+function totalRows(doc: { subtotal_amount: number | string; discount_amount: number | string; tax_amount: number | string; total_amount: number | string }) {
+  return [
+    { label: 'Subtotal', amount: doc.subtotal_amount },
+    ...(Number(doc.discount_amount) > 0 ? [{ label: 'Discount', amount: -Number(doc.discount_amount) }] : []),
+    { label: 'Tax', amount: doc.tax_amount },
+    { label: 'Total', amount: doc.total_amount, strong: true },
+  ]
+}
+
+const quotationDocument = computed<SalesDocument | null>(() => {
+  const q = quotationPreview.value
+  if (!q) return null
+  return {
+    title: 'Quotation',
+    number: q.quotation_number,
+    meta: [`Valid until: ${formatDate(q.valid_until)}`, `Status: ${q.status}`],
+    customer: q.customer_name,
+    branch: q.branch_name,
+    currency: q.currency_code,
+    items: q.items,
+    totals: totalRows(q),
+    notes: q.notes,
+  }
+})
+
+const proformaDocument = computed<SalesDocument | null>(() => {
+  const p = proformaPreview.value
+  if (!p) return null
+  const paid = Number(p.advance_paid_amount) > 0
+  return {
+    title: 'Proforma Invoice',
+    number: p.proforma_number,
+    meta: [
+      `Date: ${formatDate(p.created_at)}`,
+      ...(p.quotation_number ? [`Quotation: ${p.quotation_number}`] : []),
+    ],
+    customer: p.customer_name || '-',
+    branch: p.branch_name,
+    currency: p.currency_code,
+    items: p.items || [],
+    totals: [
+      ...totalRows(p),
+      ...(paid
+        ? [
+            { label: 'Advance received', amount: p.advance_paid_amount },
+            { label: 'Balance due', amount: p.balance_due, strong: true },
+          ]
+        : []),
+    ],
+    notes: p.notes,
+    footnote: 'This is a proforma invoice, not a tax invoice.',
+  }
+})
 
 async function submitCreateQuotation() {
   formError.value = ''
@@ -2069,8 +2078,8 @@ async function updateQuoteStatus(quoteId: string, status: string) {
   if (q) q.status = status
 }
 
-function canConvertQuote(status: string) {
-  return status === 'draft' || status === 'sent' || status === 'accepted'
+function canConvertQuote(q: Quotation) {
+  return isActive(q)
 }
 
 async function convertQuoteToProforma(quoteId: string) {
