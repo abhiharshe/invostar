@@ -97,6 +97,9 @@ func (h *Handler) Routes() http.Handler {
 	r.With(edit).Post("/products/{id}/uoms", h.UpsertProductUOM)
 	r.With(edit).Delete("/products/{id}/uoms/{uomId}", h.DeleteProductUOM)
 	r.With(del).Delete("/products/{id}", h.DeleteProduct)
+	r.With(create).Post("/products/{id}/variants", h.CreateVariants)
+	r.With(edit).Put("/products/{id}/variants/{variantId}", h.UpdateVariant)
+	r.With(del).Delete("/products/{id}/variants/{variantId}", h.DeactivateVariant)
 
 	r.With(create).Post("/groups", h.CreateProductGroup)
 	r.With(edit).Put("/groups/{id}", h.UpdateProductGroup)
@@ -214,6 +217,7 @@ type VariantDetail struct {
 	Attributes      map[string]any  `json:"attributes"`
 	Barcodes        []string        `json:"barcodes"`
 	StockOnHand     decimal.Decimal `json:"stock_on_hand"`
+	Inactive        bool            `json:"inactive"` // taken off sale; kept for past documents
 }
 
 // PackagingUOMDetail defines alternate packaging units for cashier or purchasing.
@@ -242,6 +246,8 @@ type BarcodeLookupResult struct {
 	WholesalePrice   decimal.Decimal `json:"wholesale_price"`
 	CostPrice        decimal.Decimal `json:"cost_price"`
 	AvailableStock   decimal.Decimal `json:"available_stock"`
+	// NeedsVariant marks a pack barcode shared by several variants: the cashier has to choose one.
+	NeedsVariant bool `json:"needs_variant,omitempty"`
 }
 
 // CreateProductRequest is the payload for creating a product and initial variant.
@@ -1870,13 +1876,16 @@ func (h *Handler) LookupBarcode(w http.ResponseWriter, r *http.Request) {
 			JOIN product_variants v ON v.id = b.variant_id AND v.organization_id = b.organization_id
 			JOIN products p ON p.id = v.product_id AND p.organization_id = b.organization_id
 			JOIN uoms u ON u.id = p.base_uom_id
-			LEFT JOIN stock_levels s ON s.variant_id = v.id AND s.organization_id = b.organization_id
-			LEFT JOIN warehouses w ON w.id = s.warehouse_id
+			LEFT JOIN (
+				stock_levels s
+				JOIN warehouses w ON w.id = s.warehouse_id
+					AND ($3::uuid IS NULL OR w.id = $3)
+					AND ($4::uuid IS NULL OR w.branch_id = $4)
+			) ON s.variant_id = v.id AND s.organization_id = b.organization_id
 			WHERE b.organization_id = $1
 			  AND b.barcode = $2
 			  AND p.is_active = TRUE
-			  AND ($3::uuid IS NULL OR w.id = $3)
-			  AND ($4::uuid IS NULL OR w.branch_id = $4)
+			  AND v.is_active = TRUE
 			GROUP BY p.id, v.id, p.name, v.variant_name, v.sku, b.barcode, u.code,
 			         v.retail_price, v.wholesale_price, v.cost_price
 			LIMIT 1
@@ -1896,26 +1905,29 @@ func (h *Handler) LookupBarcode(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Check packaging UOM barcodes (Case / Box / Carton)
-		var packRetail *decimal.Decimal
 		err = h.db.QueryRow(ctx, `
 			SELECT p.id, v.id, p.name, v.variant_name, v.sku, puc.barcode, bu.code, pu.code,
 			       puc.conversion_factor, COALESCE(puc.custom_retail_price, v.retail_price * puc.conversion_factor),
 			       COALESCE(puc.custom_wholesale_price, v.wholesale_price * puc.conversion_factor),
 			       v.cost_price * puc.conversion_factor,
-			       puc.custom_retail_price,
+			       (SELECT COUNT(*) FROM product_variants x
+			        WHERE x.product_id = p.id AND x.organization_id = $1 AND x.is_active) > 1,
 			       COALESCE(SUM(s.quantity_on_hand - s.quantity_reserved), 0.0000)
 			FROM product_uom_conversions puc
 			JOIN products p ON p.id = puc.product_id AND p.organization_id = puc.organization_id
 			JOIN product_variants v ON v.product_id = p.id AND v.organization_id = puc.organization_id
 			JOIN uoms bu ON bu.id = p.base_uom_id
 			JOIN uoms pu ON pu.id = puc.uom_id
-			LEFT JOIN stock_levels s ON s.variant_id = v.id AND s.organization_id = puc.organization_id
-			LEFT JOIN warehouses w ON w.id = s.warehouse_id
+			LEFT JOIN (
+				stock_levels s
+				JOIN warehouses w ON w.id = s.warehouse_id
+					AND ($3::uuid IS NULL OR w.id = $3)
+					AND ($4::uuid IS NULL OR w.branch_id = $4)
+			) ON s.variant_id = v.id AND s.organization_id = puc.organization_id
 			WHERE puc.organization_id = $1
 			  AND puc.barcode = $2
 			  AND p.is_active = TRUE
-			  AND ($3::uuid IS NULL OR w.id = $3)
-			  AND ($4::uuid IS NULL OR w.branch_id = $4)
+			  AND v.is_active = TRUE
 			GROUP BY p.id, v.id, p.name, v.variant_name, v.sku, puc.barcode, bu.code, pu.code,
 			         puc.conversion_factor, puc.custom_retail_price, puc.custom_wholesale_price,
 			         v.retail_price, v.wholesale_price, v.cost_price, v.created_at
@@ -1924,7 +1936,7 @@ func (h *Handler) LookupBarcode(w http.ResponseWriter, r *http.Request) {
 		`, orgID, code, warehouseUUID, branchUUID).Scan(
 			&result.ProductID, &result.VariantID, &result.ProductName, &result.VariantName, &result.SKU,
 			&result.ScannedBarcode, &result.BaseUOM, &result.TransactionUOM, &result.ConversionFactor,
-			&result.RetailPrice, &result.WholesalePrice, &result.CostPrice, &packRetail, &result.AvailableStock,
+			&result.RetailPrice, &result.WholesalePrice, &result.CostPrice, &result.NeedsVariant, &result.AvailableStock,
 		)
 		if err == nil {
 			if result.ConversionFactor.IsPositive() {
@@ -1999,10 +2011,10 @@ func (h *Handler) hydrateProductsRelations(
 ) error {
 	// 1. Load Variants
 	vRows, err := h.db.Query(ctx, `
-		SELECT id, product_id, sku, variant_name, retail_price, wholesale_price, cost_price, min_selling_price, COALESCE(attributes, '{}'::jsonb)
+		SELECT id, product_id, sku, variant_name, retail_price, wholesale_price, cost_price, min_selling_price, COALESCE(attributes, '{}'::jsonb), NOT is_active
 		FROM product_variants
 		WHERE organization_id = $1 AND product_id = ANY($2)
-		ORDER BY created_at ASC
+		ORDER BY is_active DESC, created_at ASC, sku ASC
 	`, orgID, productIDs)
 	if err != nil {
 		return err
@@ -2018,7 +2030,7 @@ func (h *Handler) hydrateProductsRelations(
 		var attrRaw []byte
 		if err := vRows.Scan(
 			&v.ID, &pID, &v.SKU, &v.VariantName,
-			&v.RetailPrice, &v.WholesalePrice, &v.CostPrice, &v.MinSellingPrice, &attrRaw,
+			&v.RetailPrice, &v.WholesalePrice, &v.CostPrice, &v.MinSellingPrice, &attrRaw, &v.Inactive,
 		); err == nil {
 			v.Barcodes = []string{}
 			v.Attributes = make(map[string]any)

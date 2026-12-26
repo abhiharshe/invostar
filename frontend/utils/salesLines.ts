@@ -5,6 +5,7 @@ import { fromCents, percentOfCents, toCents } from './money'
 export const DEFAULT_TAX_RATE = 10
 
 export interface CatalogVariant {
+  inactive?: boolean
   id: string
   sku: string
   variant_name: string

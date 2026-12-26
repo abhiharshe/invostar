@@ -1323,11 +1323,11 @@ async function fetchDependencies() {
       const prods: CatalogProductOption[] = []
       catRes.value.data.forEach((p: any) => {
         if (Array.isArray(p.variants) && p.variants.length > 0) {
-          p.variants.forEach((v: any) => {
+          p.variants.filter((v: any) => !v.inactive).forEach((v: any) => {
             prods.push({
               id: p.id,
               variant_id: v.id,
-              name: `${p.name} - ${v.name || v.sku || 'Std'}`,
+              name: `${p.name} - ${v.variant_name || v.sku || 'Std'}`,
               sku: v.sku || p.sku || 'SKU',
               price: parseFloat(v.retail_price || p.retail_price || '0'),
               cost_price: parseFloat(v.purchase_price || p.purchase_price || '0'),
