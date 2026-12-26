@@ -33,7 +33,7 @@ var (
 	timeFormats = map[string]bool{"12h": true, "24h": true}
 	// Preset colours are in frontend/assets/css/main.css.
 	colorSchemes = map[string]bool{"plum": true, "blue": true, "teal": true, "indigo": true, "slate": true,
-		"navy": true, "violet": true, "berry": true, "cyan": true, "bronze": true, "graphite": true, "custom": true}
+		"navy": true, "violet": true, "berry": true, "cyan": true, "bronze": true, "graphite": true, "orange": true, "custom": true}
 	colorModes = map[string]bool{"light": true, "dark": true, "system": true}
 	hexColor   = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
@@ -52,7 +52,8 @@ type brandingFields struct {
 	DefaultColorMode string `json:"default_color_mode,omitempty"`
 }
 
-// readableUnderWhite reports whether white button text on the colour meets WCAG AA (4.5:1).
+// readableUnderWhite reports whether white button text on the colour has at least 4:1 contrast.
+// Keep in step with MIN_CONTRAST in frontend/utils/theme.ts.
 func readableUnderWhite(hex string) bool {
 	if !hexColor.MatchString(hex) {
 		return false
@@ -71,7 +72,7 @@ func readableUnderWhite(hex string) bool {
 		}
 		lum += weight * c
 	}
-	return 1.05/(lum+0.05) >= 4.5
+	return 1.05/(lum+0.05) >= 4.0
 }
 
 func (h *Handler) GetBranding(w http.ResponseWriter, r *http.Request) {

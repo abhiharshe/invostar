@@ -1,5 +1,8 @@
 # Project State & Implementation Specification
 
+## Orange colour scheme (2026-12-26)
+- Added the `orange` preset. The white-text contrast limit for presets and custom colours is now 4:1 (was 4.5:1, WCAG AA).
+
 ## Fiscal year creation fixed (2026-12-26)
 - `POST` and `GET /settings/fiscal-years` used a nonexistent `is_closed` column and omitted the required `code`, so both always failed; the page hid the error. Now uses `status`, refuses overlapping or non-12-month years, and shows errors.
 

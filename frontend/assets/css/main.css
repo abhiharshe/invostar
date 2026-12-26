@@ -55,6 +55,7 @@ select {
 [data-theme='cyan'] { --color-primary: #0e7490; }
 [data-theme='bronze'] { --color-primary: #8a5a2b; }
 [data-theme='graphite'] { --color-primary: #4b5563; }
+[data-theme='orange'] { --color-primary: #d54b01; }
 
 :root[data-theme]:not([data-theme='plum']) {
   --color-primary-hover: color-mix(in srgb, var(--color-primary), black 18%);

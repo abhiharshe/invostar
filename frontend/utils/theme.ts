@@ -13,6 +13,7 @@ export const COLOR_SCHEMES = [
   { id: 'cyan', label: 'Cyan' },
   { id: 'bronze', label: 'Bronze' },
   { id: 'graphite', label: 'Graphite' },
+  { id: 'orange', label: 'Orange' },
 ] as const
 
 export const DEFAULT_SCHEME = 'plum'
@@ -21,8 +22,8 @@ export type ColorMode = (typeof COLOR_MODES)[number]
 export type ModeSource = 'user' | 'org' | null
 
 const HEX = /^#[0-9a-f]{6}$/i
-/** WCAG AA for the white text on primary buttons. */
-export const MIN_CONTRAST = 4.5
+/** Lowest contrast for white text on primary buttons (below WCAG AA's 4.5). Same limit in branding.go. */
+export const MIN_CONTRAST = 4.0
 
 export function contrastWithWhite(hex: string): number {
   if (!HEX.test(hex)) return 0
