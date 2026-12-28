@@ -3,7 +3,9 @@
 ## Report totals net of returns, and closed years (2026-12-27)
 - Net sales, tax, gross profit and margin (dashboard, daily sales, sales CSV) and the weekly chart now deduct POS returns and credit notes, on the day of the return and in base currency. `returns_amount` is new in the summary. Average basket and units per basket still describe the sales as made.
 - P&L and the cost of sales in the sales summary leave out `year_end_close` entries, so a closed year keeps its figures.
-- OPEN: the tax liability report still does not deduct credit or debit notes; product ranking and hourly figures ignore returns; the home page card "Today's Gross Sales" shows the all-time figure; P&L has no fiscal year filter.
+- The tax liability report deducts tax on POS returns, credit notes and debit notes. Product ranking takes returned units off at the line's price; hourly sales take a refund off the hour of the original sale.
+- The home card "Today's Gross Sales" reads `/reports/sales/daily`; it showed the all-time figure.
+- OPEN: debit notes are created with a total only (no `debit_note_items`), so they reduce no input tax yet, in the report or the ledger; the home card "POS Register Orders" counts invoices too and is all-time; P&L has no fiscal year filter.
 
 ## List tables match the Products page (2026-12-26)
 - List tables (sales, procurement, accounting, CRM, support, categories, groups, promotions, variants, settings) use the Products table layout: flush card, toolbar on top, `py-4 px-6` cells, table-row skeleton, icon empty state. Reference: `pages/inventory/index.vue`.

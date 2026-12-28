@@ -268,7 +268,7 @@
       <!-- Hourly Sales Traffic Heatmap -->
       <BaseCard class="p-6">
         <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-4">
-          POS Sales by Hour of Day (all time)
+          POS Sales by Hour of Day (all time, less refunds)
         </h4>
         <p v-if="!hourly.length" class="py-6 text-center text-xs text-neutral-500">No POS sales yet.</p>
         <div v-else class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12 gap-2">
@@ -549,7 +549,7 @@
               <thead class="bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
                 <tr>
                   <th class="py-2 px-4 font-medium">SKU / Item</th>
-                  <th class="py-2 px-4 font-medium text-right">POS Sales (all time)</th>
+                  <th class="py-2 px-4 font-medium text-right">POS Sales less returns (all time)</th>
                   <th class="py-2 px-4 font-medium text-right">Cumul. %</th>
                   <th class="py-2 px-4 font-medium text-center">Grade</th>
                 </tr>
@@ -650,6 +650,10 @@
                 <span class="text-neutral-500 font-sans">B2B Tax Invoiced:</span>
                 <span>{{ money(tax.output_tax_invoices) }}</span>
               </div>
+              <div class="flex justify-between">
+                <span class="text-neutral-500 font-sans">Returns &amp; Credit Notes:</span>
+                <span>{{ money(0 - Number(tax.output_tax_reversals)) }}</span>
+              </div>
               <div class="border-t border-neutral-200 dark:border-neutral-700 pt-2 flex justify-between font-semibold text-sm text-neutral-900 dark:text-neutral-100">
                 <span class="font-sans">Total Output Tax:</span>
                 <span>{{ money(tax.total_output_tax) }}</span>
@@ -668,6 +672,10 @@
                 <span class="text-neutral-500 font-sans">Tax on Purchase Orders:</span>
                 <span>{{ money(tax.input_tax_purchases) }}</span>
               </div>
+              <div class="flex justify-between">
+                <span class="text-neutral-500 font-sans">Debit Notes:</span>
+                <span>{{ money(0 - Number(tax.input_tax_reversals)) }}</span>
+              </div>
               <div class="border-t border-neutral-200 dark:border-neutral-700 pt-2 flex justify-between font-semibold text-sm text-neutral-900 dark:text-neutral-100">
                 <span class="font-sans">Total Input Tax Credit:</span>
                 <span>{{ money(tax.total_input_tax_credit) }}</span>
@@ -683,7 +691,7 @@
             </div>
             <div class="space-y-2 text-xs font-mono">
               <div class="text-xs text-neutral-600 dark:text-neutral-400 font-sans">
-                All time. Credit and debit notes are not deducted.
+                All time. Only tax recorded on a note is deducted; a note entered as a single amount has none.
               </div>
               <div class="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 pt-2">
                 {{ money(tax.net_tax_payable) }}
@@ -922,8 +930,10 @@ interface BatchRow {
 interface TaxLiability {
   output_tax_sales: Amount
   output_tax_invoices: Amount
+  output_tax_reversals: Amount
   total_output_tax: Amount
   input_tax_purchases: Amount
+  input_tax_reversals: Amount
   total_input_tax_credit: Amount
   net_tax_payable: Amount
 }

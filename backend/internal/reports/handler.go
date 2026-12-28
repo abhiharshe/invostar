@@ -715,7 +715,8 @@ func (h *Handler) GetReturnsReport(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, returns)
 }
 
-// GetHourlyHeatmap returns sales by hour of day.
+// GetHourlyHeatmap returns POS sales by hour of day. A refund reduces the hour of the original sale, so
+// the figures show which hours bring in sales that last; the count is still the sales made.
 func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
@@ -723,11 +724,17 @@ func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, `
 			SELECT 
-				TO_CHAR(created_at, 'HH24:00') AS hr,
-				COALESCE(SUM(total_amount), 0) AS total_sales,
+				TO_CHAR(o.created_at, 'HH24:00') AS hr,
+				COALESCE(SUM(o.total_amount - COALESCE(r.refunded, 0)), 0) AS total_sales,
 				COUNT(*) AS tx_count
-			FROM pos_orders
-			WHERE organization_id = $1 AND status = 'completed'
+			FROM pos_orders o
+			LEFT JOIN (
+				SELECT original_pos_order_id, SUM(total_refund_amount) AS refunded
+				FROM pos_returns
+				WHERE organization_id = $1
+				GROUP BY original_pos_order_id
+			) r ON r.original_pos_order_id = o.id
+			WHERE o.organization_id = $1 AND o.status = 'completed'
 			GROUP BY hr
 			ORDER BY hr ASC
 		`, orgID)
@@ -1220,13 +1227,17 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
-		var outPosTax, outInvTax, inTax decimal.Decimal
+		var outPosTax, outInvTax, outReversed, inTax, inReversed decimal.Decimal
 		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM pos_orders WHERE organization_id = $1 AND status = 'completed'`, orgID).Scan(&outPosTax); err != nil {
 			reportDBError(w, "summing POS tax", err, orgID)
 			return
 		}
 		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax); err != nil {
 			reportDBError(w, "summing invoice tax", err, orgID)
+			return
+		}
+		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(r.tax), 0) FROM (`+returnsSQL+`) r`, orgID).Scan(&outReversed); err != nil {
+			reportDBError(w, "summing refunded tax", err, orgID)
 			return
 		}
 		// Input tax: tax on purchase orders that are approved or received (not drafts or cancelled).
@@ -1238,9 +1249,25 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 			reportDBError(w, "summing input tax", err, orgID)
 			return
 		}
+		// Only tax recorded on a debit note's lines is reversed. An amount-only note has no tax split,
+		// and its journal entry posts none, so none is estimated here.
+		if err := h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(ROUND(n.tax * vb.exchange_rate, 2)), 0)
+			FROM (
+				SELECT dn.vendor_bill_id, SUM(i.tax_amount) AS tax
+				FROM debit_notes dn
+				JOIN debit_note_items i ON i.debit_note_id = dn.id
+				WHERE dn.organization_id = $1
+				GROUP BY dn.id, dn.vendor_bill_id
+			) n
+			JOIN vendor_bills vb ON vb.id = n.vendor_bill_id AND vb.organization_id = $1
+		`, orgID).Scan(&inReversed); err != nil {
+			reportDBError(w, "summing debit note tax", err, orgID)
+			return
+		}
 
 		response.JSON(w, http.StatusOK, h.service.CalculateNetTaxLiability(
-			"All time", outPosTax, outInvTax, decimal.Zero, inTax, decimal.Zero))
+			"All time", outPosTax, outInvTax, outReversed, inTax, inReversed))
 		return
 	}
 

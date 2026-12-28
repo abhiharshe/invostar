@@ -70,18 +70,33 @@ func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOn
 	return h.service.CalculateSalesMetrics(gross, discount, returned, tax, cogs, units, count), nil
 }
 
-// loadTopProducts ranks the variants sold at the POS by sales value, with Pareto grades. A product
+// loadTopProducts ranks the variants sold at the POS by sales value, with Pareto grades. Returned units
+// come off at the line's own price, and a product returned in full is left out. A product
 // is grade A while the value ranked above it is under 80% of the total, B under 95%, then C.
 func (h *Handler) loadTopProducts(ctx context.Context, orgID uuid.UUID) ([]ABCClassificationRow, error) {
 	rows, err := h.db.Query(ctx, `
+		WITH returned AS (
+			SELECT ri.original_order_item_id AS item_id, SUM(ri.quantity_returned) AS quantity
+			FROM pos_return_items ri
+			JOIN pos_returns pr ON pr.id = ri.pos_return_id
+			WHERE pr.organization_id = $1
+			GROUP BY ri.original_order_item_id
+		), kept AS (
+			SELECT i.pos_order_id, i.variant_id, i.quantity - COALESCE(r.quantity, 0) AS quantity,
+			       ROUND(i.line_total * (1 - COALESCE(r.quantity / NULLIF(i.quantity, 0), 0)), 2) AS line_total
+			FROM pos_order_items i
+			JOIN pos_orders o ON o.id = i.pos_order_id AND o.organization_id = $1
+			LEFT JOIN returned r ON r.item_id = i.id
+		)
 		SELECT pv.sku, p.name, SUM(i.quantity), COALESCE(pv.retail_price, 0), SUM(i.line_total) AS total_value,
 		       SUM(SUM(i.line_total)) OVER () AS all_value
-		FROM pos_order_items i
+		FROM kept i
 		JOIN pos_orders o ON o.id = i.pos_order_id
 		JOIN product_variants pv ON pv.id = i.variant_id
 		JOIN products p ON p.id = pv.product_id
 		WHERE o.organization_id = $1 AND o.status = 'completed' AND p.organization_id = $1
 		GROUP BY pv.id, pv.sku, p.name, pv.retail_price
+		HAVING SUM(i.quantity) > 0
 		ORDER BY total_value DESC, p.name
 		LIMIT 10
 	`, orgID)

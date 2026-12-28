@@ -517,3 +517,107 @@ func TestReportsKeepAClosedYearsFigures(t *testing.T) {
 	must(json.Unmarshal(f.get(org, "/dashboard"), &d))
 	wantDec(t, "dashboard COGS", dec(t, d.Summary, "cogs_amount"), "100")
 }
+
+func TestTaxRankingAndHoursDeductReturns(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org := testdb.NewOrg(t, f.pool)
+	other := testdb.NewOrg(t, f.pool)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(sql string, args ...any) uuid.UUID {
+		t.Helper()
+		var v uuid.UUID
+		if err := f.pool.QueryRow(ctx, sql, args...).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	// Two units sold for 200 + 20 tax at 09:00; one is returned at 15:00.
+	f.sale(org)
+	f.sale(other)
+	exec(`UPDATE pos_orders SET tax_amount = 20, total_amount = 220, paid_amount = 220, created_at = CURRENT_DATE + TIME '09:10' WHERE organization_id = $1`, org.ID)
+	refund := func(number string) {
+		t.Helper()
+		ret := id(`INSERT INTO pos_returns (organization_id, branch_id, warehouse_id, session_id, return_number, original_pos_order_id, total_refund_amount, refund_method, reason, created_at)
+			SELECT organization_id, branch_id, warehouse_id, session_id, $2, id, 110, 'cash', 'test', CURRENT_DATE + TIME '15:10' FROM pos_orders WHERE organization_id = $1 RETURNING id`, org.ID, number)
+		exec(`INSERT INTO pos_return_items (pos_return_id, original_order_item_id, variant_id, uom_id, quantity_returned, base_quantity_returned, refund_unit_price, refund_tax_amount, refund_line_total)
+			SELECT $1, i.id, i.variant_id, i.uom_id, 1, 1, 110, 10, 110 FROM pos_order_items i JOIN pos_orders o ON o.id = i.pos_order_id WHERE o.organization_id = $2`, ret, org.ID)
+	}
+	refund("RET-1")
+
+	// Invoice tax 10 at a rate of 2, credited by 2 of tax; a cancelled invoice's note does not count.
+	customer := org.NewCustomer(t)
+	credit := func(number, status string) {
+		t.Helper()
+		inv := f.invoice(org, customer, "INV-"+number, status, "110", "110", 10)
+		exec(`UPDATE invoices SET currency_code = 'EUR', exchange_rate = 2, subtotal_amount = 100, tax_amount = 10 WHERE id = $1`, inv)
+		note := id(`INSERT INTO credit_notes (organization_id, invoice_id, customer_id, credit_note_number, total_amount) VALUES ($1,$2,$3,$4,22) RETURNING id`, org.ID, inv, customer, "CRN-"+number)
+		exec(`INSERT INTO credit_note_items (credit_note_id, variant_id, quantity, unit_price, tax_amount, line_total)
+			SELECT $1, id, 1, 20, 2, 22 FROM product_variants WHERE organization_id = $2 LIMIT 1`, note, org.ID)
+	}
+	credit("1", "issued")
+	credit("2", "cancelled")
+
+	// Purchase tax 30 at a rate of 2; one debit note records 3 of tax, the other only an amount.
+	vendor := id(`INSERT INTO vendors (organization_id, name) VALUES ($1,'Supplier') RETURNING id`, org.ID)
+	exec(`INSERT INTO purchase_orders (organization_id, warehouse_id, vendor_id, po_number, subtotal_amount, tax_amount, total_amount, status, currency_code, exchange_rate)
+		VALUES ($1,$2,$3,'PO-1',300,30,330,'received','EUR',2)`, org.ID, org.WarehouseID, vendor)
+	bill := id(`INSERT INTO vendor_bills (organization_id, vendor_id, bill_number, due_date, total_amount, currency_code, exchange_rate)
+		VALUES ($1,$2,'BILL-1',CURRENT_DATE,330,'EUR',2) RETURNING id`, org.ID, vendor)
+	debit := func(number string) uuid.UUID {
+		t.Helper()
+		return id(`INSERT INTO debit_notes (organization_id, vendor_bill_id, vendor_id, debit_note_number, total_amount) VALUES ($1,$2,$3,$4,33) RETURNING id`, org.ID, bill, vendor, number)
+	}
+	itemised := debit("DBN-1")
+	debit("DBN-2")
+	exec(`INSERT INTO debit_note_items (debit_note_id, variant_id, quantity, unit_cost, tax_amount, line_total)
+		SELECT $1, id, 1, 30, 3, 33 FROM product_variants WHERE organization_id = $2 LIMIT 1`, itemised, org.ID)
+
+	tax := f.get(org, "/tax/net-liability")
+	wantDec(t, "output reversals", dec(t, tax, "output_tax_reversals"), "14") // 10 + 2*2
+	wantDec(t, "total output tax", dec(t, tax, "total_output_tax"), "26")     // 20 + 20 - 14
+	wantDec(t, "input reversals", dec(t, tax, "input_tax_reversals"), "6")
+	wantDec(t, "total input tax", dec(t, tax, "total_input_tax_credit"), "54")
+	wantDec(t, "net tax", dec(t, tax, "net_tax_payable"), "-28")
+	otherTax := f.get(other, "/tax/net-liability")
+	wantDec(t, "other tenant output reversals", dec(t, otherTax, "output_tax_reversals"), "0")
+	wantDec(t, "other tenant input reversals", dec(t, otherTax, "input_tax_reversals"), "0")
+
+	list := func(o testdb.Org, path string) []json.RawMessage {
+		t.Helper()
+		var rows []json.RawMessage
+		if err := json.Unmarshal(f.get(o, path), &rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	one := func(o testdb.Org, path string) json.RawMessage {
+		t.Helper()
+		rows := list(o, path)
+		if len(rows) != 1 {
+			t.Fatalf("%s: %d rows, want 1", path, len(rows))
+		}
+		return rows[0]
+	}
+	hour := one(org, "/sales/hourly-heatmap") // the refund adds no 15:00 row
+	wantDec(t, "hourly sales", dec(t, hour, "sales"), "110")
+	wantDec(t, "hourly count", dec(t, hour, "count"), "1")
+	if !strings.Contains(string(hour), `"09:00"`) {
+		t.Errorf("hour = %s", hour)
+	}
+	ranked := one(org, "/inventory/abc")
+	wantDec(t, "units kept", dec(t, ranked, "annual_units_sold"), "1")
+	wantDec(t, "value kept", dec(t, ranked, "annual_consumption_value"), "100")
+	wantDec(t, "other tenant value", dec(t, one(other, "/inventory/abc"), "annual_consumption_value"), "200")
+
+	refund("RET-2")
+	if rows := list(org, "/inventory/abc"); len(rows) != 0 {
+		t.Errorf("a fully returned product is still ranked: %s", rows)
+	}
+}
