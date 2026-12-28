@@ -16,6 +16,7 @@ import (
 type SalesSummary struct {
 	GrossSales              decimal.Decimal `json:"gross_sales"`
 	DiscountAmount          decimal.Decimal `json:"discount_amount"`
+	ReturnsAmount           decimal.Decimal `json:"returns_amount"` // refunds and credit notes, before tax
 	NetSales                decimal.Decimal `json:"net_sales"`
 	TaxAmount               decimal.Decimal `json:"tax_amount"`
 	TotalRevenue            decimal.Decimal `json:"total_revenue"`
@@ -242,12 +243,14 @@ func NewService() *Service {
 	return &Service{}
 }
 
-// CalculateSalesMetrics computes net sales, margin %, ATV, and UPT.
+// CalculateSalesMetrics computes net sales, margin %, ATV, and UPT. returns is before tax, and tax is
+// already net of the tax refunded. ATV and UPT describe the sales as made, so returns leave them alone.
 func (s *Service) CalculateSalesMetrics(
-	grossSales, discounts, tax, cogs, unitsSold decimal.Decimal,
+	grossSales, discounts, returns, tax, cogs, unitsSold decimal.Decimal,
 	txCount int64,
 ) SalesSummary {
-	netSales := grossSales.Sub(discounts)
+	sold := grossSales.Sub(discounts)
+	netSales := sold.Sub(returns)
 	totalRevenue := netSales.Add(tax)
 	grossProfit := netSales.Sub(cogs)
 
@@ -260,13 +263,14 @@ func (s *Service) CalculateSalesMetrics(
 	var upt decimal.Decimal
 	if txCount > 0 {
 		countDec := decimal.NewFromInt(txCount)
-		atv = netSales.Div(countDec).Round(2)
+		atv = sold.Div(countDec).Round(2)
 		upt = unitsSold.Div(countDec).Round(2)
 	}
 
 	return SalesSummary{
 		GrossSales:              grossSales.Round(2),
 		DiscountAmount:          discounts.Round(2),
+		ReturnsAmount:           returns.Round(2),
 		NetSales:                netSales.Round(2),
 		TaxAmount:               tax.Round(2),
 		TotalRevenue:            totalRevenue.Round(2),

@@ -120,6 +120,7 @@ func (h *Handler) seedMockAnalytics() {
 	h.salesSummary = h.service.CalculateSalesMetrics(
 		decimal.NewFromFloat(148500.00),
 		decimal.NewFromFloat(3200.00),
+		decimal.Zero,
 		decimal.NewFromFloat(7265.00),
 		decimal.NewFromFloat(89400.00),
 		decimal.NewFromFloat(2840.00),
@@ -483,16 +484,18 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Last 7 days, POS and invoices together.
+		// Last 7 days, POS and invoices together, less what was refunded or credited on the day.
 		rows, err := h.db.Query(ctx, `
-			SELECT TO_CHAR(d.day, 'Dy'), COALESCE(SUM(s.total), 0), COUNT(s.total)
+			SELECT TO_CHAR(d.day, 'Dy'), COALESCE(SUM(s.total), 0), COUNT(s.total) FILTER (WHERE s.is_sale)
 			FROM generate_series(CURRENT_DATE - 6, CURRENT_DATE, '1 day'::interval) AS d(day)
 			LEFT JOIN (
-				SELECT created_at::date AS day, total_amount AS total
+				SELECT created_at::date AS day, total_amount AS total, TRUE AS is_sale
 				FROM pos_orders WHERE organization_id = $1 AND status = 'completed'
 				UNION ALL
-				SELECT created_at::date, ROUND(total_amount * exchange_rate, 2)
+				SELECT created_at::date, ROUND(total_amount * exchange_rate, 2), TRUE
 				FROM invoices WHERE organization_id = $1 AND status != 'cancelled'
+				UNION ALL
+				SELECT r.day, -r.total, FALSE FROM (`+returnsSQL+`) r
 			) s ON s.day = d.day::date
 			GROUP BY d.day
 			ORDER BY d.day
@@ -1247,7 +1250,8 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, h.taxLiability)
 }
 
-// GetProfitAndLoss returns income statement report.
+// GetProfitAndLoss returns income statement report. Year-end closing entries are left out: they move
+// a year's profit to retained earnings and would bring every closed year to zero.
 func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
@@ -1258,8 +1262,9 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_type = 'revenue'
-		`, orgID).Scan(&rev); err != nil {
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'revenue'
+		`, orgID, accounting.RefTypeYearEndClose).Scan(&rev); err != nil {
 			reportDBError(w, "summing revenue", err, orgID)
 			return
 		}
@@ -1267,8 +1272,9 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT COALESCE(SUM(jl.debit - jl.credit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_number LIKE '5%'
-		`, orgID).Scan(&cogs); err != nil {
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_number LIKE '5%'
+		`, orgID, accounting.RefTypeYearEndClose).Scan(&cogs); err != nil {
 			reportDBError(w, "summing COGS", err, orgID)
 			return
 		}
@@ -1278,9 +1284,10 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT a.name, COALESCE(SUM(jl.debit - jl.credit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
 			GROUP BY a.name
-		`, orgID)
+		`, orgID, accounting.RefTypeYearEndClose)
 		if err != nil {
 			reportDBError(w, "summing operating expenses", err, orgID)
 			return
@@ -1542,6 +1549,7 @@ func (h *Handler) ExportReport(w http.ResponseWriter, r *http.Request) {
 		rows = [][]string{
 			{"Gross Sales", sum.GrossSales.StringFixed(2)},
 			{"Discounts", sum.DiscountAmount.StringFixed(2)},
+			{"Returns and Credit Notes", sum.ReturnsAmount.StringFixed(2)},
 			{"Net Sales", sum.NetSales.StringFixed(2)},
 			{"Tax Collected", sum.TaxAmount.StringFixed(2)},
 			{"Total Revenue", sum.TotalRevenue.StringFixed(2)},

@@ -381,3 +381,139 @@ func TestThreeWayMatchListsBillsWithTheirOrderAndReceipt(t *testing.T) {
 		}
 	}
 }
+
+// Net sales are what was sold less what was refunded or credited, in base currency and before tax.
+func TestSalesTotalsDeductReturnsAndCreditNotes(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org := testdb.NewOrg(t, f.pool)
+	other := testdb.NewOrg(t, f.pool)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(sql string, args ...any) uuid.UUID {
+		t.Helper()
+		var v uuid.UUID
+		if err := f.pool.QueryRow(ctx, sql, args...).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	// POS: 200 + 20 tax sold, half of it refunded (100 + 10 tax).
+	f.sale(org)
+	exec(`UPDATE pos_orders SET tax_amount = 20, total_amount = 220, paid_amount = 220 WHERE organization_id = $1`, org.ID)
+	ret := id(`INSERT INTO pos_returns (organization_id, branch_id, warehouse_id, session_id, return_number, original_pos_order_id, total_refund_amount, refund_method, reason)
+		SELECT organization_id, branch_id, warehouse_id, session_id, 'RET-1', id, 110, 'cash', 'test' FROM pos_orders WHERE organization_id = $1 RETURNING id`, org.ID)
+	exec(`INSERT INTO pos_return_items (pos_return_id, variant_id, uom_id, quantity_returned, base_quantity_returned, refund_unit_price, refund_tax_amount, refund_line_total)
+		SELECT $1, i.variant_id, i.uom_id, 1, 1, 110, 10, 110 FROM pos_order_items i JOIN pos_orders o ON o.id = i.pos_order_id WHERE o.organization_id = $2`, ret, org.ID)
+
+	// Invoice of 100 + 10 tax at a rate of 2, with one itemised credit note (20 + 2 tax) and one
+	// amount-only note of 5, which carries no tax.
+	customer := org.NewCustomer(t)
+	inv := f.invoice(org, customer, "EUR-1", "issued", "100", "100", 10)
+	exec(`UPDATE invoices SET currency_code = 'EUR', exchange_rate = 2, tax_amount = 10, total_amount = 110 WHERE id = $1`, inv)
+	note := func(number, total string) uuid.UUID {
+		return id(`INSERT INTO credit_notes (organization_id, invoice_id, customer_id, credit_note_number, total_amount) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+			org.ID, inv, customer, number, total)
+	}
+	itemised := note("CRN-1", "22")
+	exec(`INSERT INTO credit_note_items (credit_note_id, variant_id, quantity, unit_price, tax_amount, line_total)
+		SELECT $1, id, 1, 20, 2, 22 FROM product_variants WHERE organization_id = $2 LIMIT 1`, itemised, org.ID)
+	note("CRN-2", "5")
+
+	// Sold 200 + 100*2 = 400; returned 100 + 20*2 + 5*2 = 150; tax 20 + 20 - 10 - 4 = 26.
+	check := func(when string, s json.RawMessage, returned, net, tax string) {
+		t.Helper()
+		wantDec(t, when+" gross", dec(t, s, "gross_sales"), "400")
+		wantDec(t, when+" returns", dec(t, s, "returns_amount"), returned)
+		wantDec(t, when+" net", dec(t, s, "net_sales"), net)
+		wantDec(t, when+" tax", dec(t, s, "tax_amount"), tax)
+		wantDec(t, when+" transactions", dec(t, s, "transaction_count"), "2")
+		wantDec(t, when+" average basket", dec(t, s, "average_transaction_value"), "200")
+	}
+	dashboard := func() (summary json.RawMessage, sales float64, tx int) {
+		t.Helper()
+		var d struct {
+			Summary json.RawMessage `json:"summary"`
+			Days    []struct {
+				Sales float64 `json:"sales"`
+				Tx    int     `json:"tx"`
+			} `json:"sparkline_sales"`
+		}
+		if err := json.Unmarshal(f.get(org, "/dashboard"), &d); err != nil || len(d.Days) != 7 {
+			t.Fatalf("dashboard: %v, %d days", err, len(d.Days))
+		}
+		return d.Summary, d.Days[6].Sales, d.Days[6].Tx
+	}
+	check("today", f.get(org, "/sales/daily"), "150", "250", "26")
+	summary, sales, tx := dashboard()
+	check("all time", summary, "150", "250", "26")
+	if sales != 276 || tx != 2 { // 220 + 220 sold less 110 + 44 + 10 given back
+		t.Errorf("today on the chart = %v in %d sales, want 276 in 2", sales, tx)
+	}
+	if csv := f.raw(org, "/export?type=sales-summary&format=csv"); !strings.Contains(csv, "Returns and Credit Notes,150.00") || !strings.Contains(csv, "Net Sales,250.00") {
+		t.Errorf("sales CSV = %s", csv)
+	}
+
+	// A refund counts on the day it was made, not on the day of the sale.
+	exec(`UPDATE pos_returns SET created_at = NOW() - INTERVAL '30 days' WHERE id = $1`, ret)
+	check("today without the old refund", f.get(org, "/sales/daily"), "50", "350", "36")
+
+	wantDec(t, "other tenant returns", dec(t, f.get(other, "/sales/daily"), "returns_amount"), "0")
+}
+
+// Closing a year moves its profit to retained earnings; the reports must still show what was earned.
+func TestReportsKeepAClosedYearsFigures(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org := testdb.NewOrg(t, f.pool)
+	svc := accounting.NewService()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var year uuid.UUID
+	must(tx.QueryRow(ctx, `INSERT INTO fiscal_years (organization_id, name, code, start_date, end_date, status)
+		VALUES ($1,'FY2020','FY2020','2020-01-01','2020-12-31','open') RETURNING id`, org.ID).Scan(&year))
+	day, branch := time.Date(2020, 6, 1, 0, 0, 0, 0, time.UTC), org.BranchID
+	line := func(account, debit, credit string) accounting.JournalLine {
+		return accounting.JournalLine{AccountID: org.AccountID(t, account), Debit: decimal.RequireFromString(debit), Credit: decimal.RequireFromString(credit)}
+	}
+	post := func(ref string, lines ...accounting.JournalLine) {
+		t.Helper()
+		_, err := svc.PostJournalEntryAtTx(ctx, tx, org.ID, ref, uuid.New(), ref, &branch, lines, day, accounting.PostOptions{})
+		must(err)
+	}
+	post("invoice", line(accounting.AcctReceivable, "250", "0"), line(accounting.AcctB2BRevenue, "0", "250"))
+	post("invoice_cogs", line(accounting.AcctCOGS, "100", "0"), line(accounting.AcctInventory, "0", "100"))
+	post("expense", line(accounting.AcctRent, "40", "0"), line(accounting.AcctCash, "0", "40"))
+	closed, err := svc.CloseFiscalYearTx(ctx, tx, org.ID, year, org.UserID)
+	must(err)
+	if closed.ClosingJournalEntryID == nil {
+		t.Fatal("closing the year posted no entry, so this test proves nothing")
+	}
+	must(tx.Commit(ctx))
+
+	pnl := f.get(org, "/financial/pnl")
+	wantDec(t, "revenue", dec(t, pnl, "net_sales_revenue"), "250")
+	wantDec(t, "COGS", dec(t, pnl, "total_cogs"), "100")
+	wantDec(t, "operating expenses", dec(t, pnl, "total_opex"), "40")
+	wantDec(t, "net profit", dec(t, pnl, "net_profit"), "110")
+
+	var d struct {
+		Summary json.RawMessage `json:"summary"`
+	}
+	must(json.Unmarshal(f.get(org, "/dashboard"), &d))
+	wantDec(t, "dashboard COGS", dec(t, d.Summary, "cogs_amount"), "100")
+}

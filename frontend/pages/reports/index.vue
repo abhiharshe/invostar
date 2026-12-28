@@ -108,7 +108,7 @@
             Weekly Sales Volume & Transaction Velocity
           </h3>
           <p class="text-xs text-neutral-500">
-            Last 7 days, POS counters and B2B invoices
+            Last 7 days, POS counters and B2B invoices, less refunds and credit notes
           </p>
         </div>
         <div class="flex items-center gap-4 text-xs font-medium">
@@ -138,7 +138,7 @@
           <div class="w-full max-w-12 bg-neutral-100 dark:bg-neutral-800 rounded-t-sm overflow-hidden flex flex-col justify-end h-36">
             <div
               class="w-full bg-primary hover:bg-primary-hover transition-all rounded-t-sm"
-              :style="{ height: `${(bar.sales / weeklyMax) * 100}%` }"
+              :style="{ height: `${(Math.max(0, bar.sales) / weeklyMax) * 100}%` }"
             />
           </div>
           <!-- Day Label -->
@@ -208,6 +208,12 @@
               <span class="text-xs text-neutral-600 dark:text-neutral-400">Discounts Allowed</span>
               <span class="text-sm font-semibold font-mono text-rose-600 dark:text-rose-400">
                 -{{ money(summary.discount_amount) }}
+              </span>
+            </div>
+            <div class="flex items-center justify-between pt-4">
+              <span class="text-xs text-neutral-600 dark:text-neutral-400">Returns & Credit Notes</span>
+              <span class="text-sm font-semibold font-mono text-rose-600 dark:text-rose-400">
+                -{{ money(summary.returns_amount) }}
               </span>
             </div>
             <div class="flex items-center justify-between pt-4">
@@ -829,6 +835,7 @@ type Amount = string | number
 interface SalesSummary {
   gross_sales: Amount
   discount_amount: Amount
+  returns_amount: Amount
   net_sales: Amount
   tax_amount: Amount
   cogs_amount: Amount
@@ -990,7 +997,7 @@ const marginLabel = computed(() =>
 )
 const weekly = computed(() => (dashboard.value?.sparkline_sales ?? []).map((d) => ({ day: d.date, sales: d.sales, tx: d.tx })))
 const weeklyMax = computed(() => Math.max(1, ...weekly.value.map((d) => d.sales)))
-const hasWeeklySales = computed(() => weekly.value.some((d) => d.tx > 0))
+const hasWeeklySales = computed(() => weekly.value.some((d) => d.tx > 0 || d.sales !== 0))
 const tenderRows = computed(() => {
   const entries = Object.entries(tenders.value)
   const total = entries.reduce((sum, [, amount]) => sum + Number(amount), 0)

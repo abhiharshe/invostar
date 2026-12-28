@@ -1,5 +1,10 @@
 # Project State & Implementation Specification
 
+## Report totals net of returns, and closed years (2026-12-27)
+- Net sales, tax, gross profit and margin (dashboard, daily sales, sales CSV) and the weekly chart now deduct POS returns and credit notes, on the day of the return and in base currency. `returns_amount` is new in the summary. Average basket and units per basket still describe the sales as made.
+- P&L and the cost of sales in the sales summary leave out `year_end_close` entries, so a closed year keeps its figures.
+- OPEN: the tax liability report still does not deduct credit or debit notes; product ranking and hourly figures ignore returns; the home page card "Today's Gross Sales" shows the all-time figure; P&L has no fiscal year filter.
+
 ## List tables match the Products page (2026-12-26)
 - List tables (sales, procurement, accounting, CRM, support, categories, groups, promotions, variants, settings) use the Products table layout: flush card, toolbar on top, `py-4 px-6` cells, table-row skeleton, icon empty state. Reference: `pages/inventory/index.vue`.
 - OPEN: reports tables and drawer/print line-item tables are unchanged; settings pages keep their own page headers; no shared table component. Checked in a browser at 1440px in light mode.
@@ -8,7 +13,7 @@
 - A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
 - The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).
 - The accounting page no longer shows a refused reversal as done.
-- OPEN: P&L still includes closing entries, so a closed year nets to zero; balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
+- OPEN: balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
 
 ## Database backup download (2026-12-26)
 - System Settings > Database Backup (superadmin only). `GET/POST /api/v1/settings/database/backup` returns a `pg_dump` custom-format file and writes a `database.backup` audit row. Restore with `pg_restore --no-owner`.
@@ -78,7 +83,7 @@
 - Every report endpoint and CSV/thermal export reads the organization's records; no rows gives an empty result and a failed query a 500. The 60% COGS estimate is gone (COGS is what the journal holds). The built-in samples remain only for `db == nil` (old unit tests).
 - Fixed: the Z-report query (`users.name` does not exist) and the 3-way match query (wrong columns, no `vendor_bill_items` table) always failed and returned samples. The match is now per bill: ordered, received, billed and the flag set at bill entry. The Z-report uses the POS shift-close arithmetic. ABC lists sold items only and grades a single product A.
 - Reports page: removed the filter drawer (no report accepts filters), invented trend and status badges, the FIFO column and rows that were always zero. The Z-slip is the latest shift; CSV export sends the sign-in token (also on the dashboard, whose average basket now shows).
-- OPEN: no date/branch/cashier filters; sales totals do not deduct POS refunds or credit notes, and tax does not deduct credit or debit notes; product ranking and hourly figures are POS only; hourly and "today" figures use the database's time zone; manager overrides and cash drawer openings are not recorded, so those logs are empty; balance sheet equity is still assets less liabilities; no per-line billed quantities.
+- OPEN: no date/branch/cashier filters; the tax liability report does not deduct credit or debit notes; product ranking and hourly figures are POS only; hourly and "today" figures use the database's time zone; manager overrides and cash drawer openings are not recorded, so those logs are empty; balance sheet equity is still assets less liabilities; no per-line billed quantities.
 
 ## Branding, locale and printing (2026-12-25, `feat/primary-branch-warehouse`, uncommitted)
 - Migration `000027_organization_logos`: app, document and POS receipt logos (PNG/JPEG/WebP, 512 KB, stored in Postgres). `GET /settings/branding` is open to signed-in users; changes need `settings:general:manage`.
