@@ -1020,7 +1020,7 @@
           <BaseButton
             variant="primary"
             size="sm"
-            :loading="isSubmittingInvoice"
+            :loading="isSubmittingInvoice || pendingProducts > 0"
             :disabled="invoiceForm.items.length === 0"
             @click="submitCreateInvoice"
           >
@@ -1211,7 +1211,7 @@
           <BaseButton
             variant="primary"
             size="sm"
-            :loading="savingQuote"
+            :loading="savingQuote || pendingProducts > 0"
             @click="submitCreateQuotation"
           >
             <i class="ri-check-line mr-2" />
