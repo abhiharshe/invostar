@@ -11,14 +11,31 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/invostar/invostar/internal/accounting"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 )
 
-// loadSalesSummary totals completed POS orders and non-cancelled invoices, for all time or for
-// today. Cost of goods sold is what the journal holds, so it is zero until a cost is posted.
+// returnsSQL lists the organization's ($1) POS returns and credit notes in base currency: the day, the
+// total including tax, and the tax. Rounding matches the credit note's journal entry. An amount-only
+// credit note has no lines and so no tax, as in the journal.
+const returnsSQL = `
+	SELECT pr.created_at::date AS day, pr.total_refund_amount AS total,
+	       COALESCE((SELECT SUM(i.refund_tax_amount) FROM pos_return_items i WHERE i.pos_return_id = pr.id), 0) AS tax
+	FROM pos_returns pr
+	WHERE pr.organization_id = $1
+	UNION ALL
+	SELECT cn.created_at::date, ROUND(cn.total_amount * inv.exchange_rate, 2),
+	       ROUND(COALESCE((SELECT SUM(i.tax_amount) FROM credit_note_items i WHERE i.credit_note_id = cn.id), 0) * inv.exchange_rate, 2)
+	FROM credit_notes cn
+	JOIN invoices inv ON inv.id = cn.invoice_id AND inv.organization_id = $1
+	WHERE cn.organization_id = $1 AND inv.status != 'cancelled'`
+
+// loadSalesSummary totals completed POS orders and non-cancelled invoices, less POS returns and
+// credit notes, for all time or for today. A return counts on the day it is made, as in the journal.
+// Cost of goods sold is what the journal holds, so it is zero until a cost is posted.
 func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOnly bool) (SalesSummary, error) {
-	var gross, discount, tax, units, cogs decimal.Decimal
+	var gross, discount, returned, tax, units, cogs decimal.Decimal
 	var count int64
 	err := h.db.QueryRow(ctx, `
 		WITH sales AS (
@@ -30,8 +47,10 @@ func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOn
 			       ROUND(tax_amount * exchange_rate, 2)
 			FROM invoices
 			WHERE organization_id = $1 AND status != 'cancelled' AND (NOT $2 OR created_at::date = CURRENT_DATE)
-		)
-		SELECT COALESCE(SUM(gross), 0), COALESCE(SUM(discount), 0), COALESCE(SUM(tax), 0), COUNT(*),
+		), returns AS (`+returnsSQL+`)
+		SELECT COALESCE(SUM(gross), 0), COALESCE(SUM(discount), 0),
+		       COALESCE((SELECT SUM(total - tax) FROM returns WHERE NOT $2 OR day = CURRENT_DATE), 0),
+		       COALESCE(SUM(tax), 0) - COALESCE((SELECT SUM(tax) FROM returns WHERE NOT $2 OR day = CURRENT_DATE), 0), COUNT(*),
 		       COALESCE((SELECT SUM(i.quantity) FROM pos_order_items i JOIN sales s ON s.source = 'pos' AND s.id = i.pos_order_id), 0)
 		     + COALESCE((SELECT SUM(i.quantity) FROM invoice_items i JOIN sales s ON s.source = 'invoice' AND s.id = i.invoice_id), 0),
 		       COALESCE((
@@ -40,28 +59,44 @@ func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOn
 		           JOIN accounts a ON a.id = jl.account_id
 		           JOIN journal_entries je ON je.id = jl.journal_entry_id
 		           WHERE a.organization_id = $1 AND je.organization_id = $1 AND a.account_number = '5010'
+		             AND je.reference_type <> $3
 		             AND (NOT $2 OR je.entry_date = CURRENT_DATE)
 		       ), 0)
 		FROM sales
-	`, orgID, todayOnly).Scan(&gross, &discount, &tax, &count, &units, &cogs)
+	`, orgID, todayOnly, accounting.RefTypeYearEndClose).Scan(&gross, &discount, &returned, &tax, &count, &units, &cogs)
 	if err != nil {
 		return SalesSummary{}, fmt.Errorf("summing sales: %w", err)
 	}
-	return h.service.CalculateSalesMetrics(gross, discount, tax, cogs, units, count), nil
+	return h.service.CalculateSalesMetrics(gross, discount, returned, tax, cogs, units, count), nil
 }
 
-// loadTopProducts ranks the variants sold at the POS by sales value, with Pareto grades. A product
+// loadTopProducts ranks the variants sold at the POS by sales value, with Pareto grades. Returned units
+// come off at the line's own price, and a product returned in full is left out. A product
 // is grade A while the value ranked above it is under 80% of the total, B under 95%, then C.
 func (h *Handler) loadTopProducts(ctx context.Context, orgID uuid.UUID) ([]ABCClassificationRow, error) {
 	rows, err := h.db.Query(ctx, `
+		WITH returned AS (
+			SELECT ri.original_order_item_id AS item_id, SUM(ri.quantity_returned) AS quantity
+			FROM pos_return_items ri
+			JOIN pos_returns pr ON pr.id = ri.pos_return_id
+			WHERE pr.organization_id = $1
+			GROUP BY ri.original_order_item_id
+		), kept AS (
+			SELECT i.pos_order_id, i.variant_id, i.quantity - COALESCE(r.quantity, 0) AS quantity,
+			       ROUND(i.line_total * (1 - COALESCE(r.quantity / NULLIF(i.quantity, 0), 0)), 2) AS line_total
+			FROM pos_order_items i
+			JOIN pos_orders o ON o.id = i.pos_order_id AND o.organization_id = $1
+			LEFT JOIN returned r ON r.item_id = i.id
+		)
 		SELECT pv.sku, p.name, SUM(i.quantity), COALESCE(pv.retail_price, 0), SUM(i.line_total) AS total_value,
 		       SUM(SUM(i.line_total)) OVER () AS all_value
-		FROM pos_order_items i
+		FROM kept i
 		JOIN pos_orders o ON o.id = i.pos_order_id
 		JOIN product_variants pv ON pv.id = i.variant_id
 		JOIN products p ON p.id = pv.product_id
 		WHERE o.organization_id = $1 AND o.status = 'completed' AND p.organization_id = $1
 		GROUP BY pv.id, pv.sku, p.name, pv.retail_price
+		HAVING SUM(i.quantity) > 0
 		ORDER BY total_value DESC, p.name
 		LIMIT 10
 	`, orgID)

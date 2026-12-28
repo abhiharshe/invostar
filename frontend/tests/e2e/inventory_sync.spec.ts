@@ -141,11 +141,11 @@ test.describe('Inventory & Stock Synchronization with Session, Branch Switcher &
       await page.locator('button:has-text("Save Changes")').click()
       await expect(page.locator(`text=Updated "${testProdName}".`)).toBeVisible({ timeout: 5000 })
 
-      // Print Barcode Preview modal
+      // Label print drawer
       await page.locator('button[title="Print"]').first().click()
-      await expect(page.locator('h3:has-text("Barcode Label Preview")')).toBeVisible()
+      await expect(page.locator('h3:has-text("Print Labels")')).toBeVisible()
       await page.locator('button:has-text("Close")').click()
-      await expect(page.locator('h3:has-text("Barcode Label Preview")')).toBeHidden()
+      await expect(page.locator('h3:has-text("Print Labels")')).toBeHidden()
 
       // 7. Record Stock Adjustment on our newly created item & verify persistence after reload
       await mainSidebar.locator('a:has-text("Stock Balances")').click()

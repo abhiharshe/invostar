@@ -246,9 +246,28 @@ const navSections: NavSection[] = [
         permissionsAny: ['invoicing:invoice:view', 'invoicing:invoice:create', 'invoicing:invoice:approve'],
       },
       {
+        label: 'Delivery Challans',
+        to: '/challans',
+        icon: 'ri-send-plane-line',
+        permissionsAny: ['invoicing:invoice:view'],
+      },
+      {
+        label: 'Credit Notes',
+        to: '/credit-notes',
+        icon: 'ri-arrow-go-back-line',
+        permissionsAny: ['invoicing:invoice:view'],
+      },
+      {
         label: 'Procurement & GRN',
         to: '/procurement',
         icon: 'ri-truck-line',
+        children: [
+          { label: 'Purchase Orders', to: '/procurement', icon: 'ri-file-paper-2-line', permissionsAny: ['procurement:po:view', 'procurement:po:create'] },
+          { label: 'Goods Received', to: '/procurement/grns', icon: 'ri-inbox-archive-line', permissionsAny: ['procurement:grn:view', 'procurement:grn:create'] },
+          { label: 'Vendor Bills', to: '/procurement/bills', icon: 'ri-bill-line', permissionsAny: ['procurement:bill:view', 'procurement:bill:record'] },
+          { label: 'Debit Notes', to: '/procurement/debit-notes', icon: 'ri-refund-2-line', permissionsAny: ['procurement:bill:view', 'procurement:debit_note:create'] },
+          { label: 'Vendors', to: '/procurement/vendors', icon: 'ri-store-2-line', permissionsAny: ['procurement:vendor:view'] },
+        ],
         permissionsAny: ['procurement:po:view', 'procurement:po:create', 'procurement:grn:view', 'procurement:grn:create', 'procurement:bill:view', 'procurement:bill:record', 'procurement:vendor:view'],
       },
       {
@@ -335,6 +354,9 @@ function isChildActive(path: string): boolean {
   }
   if (path === '/settings') {
     return $route.path === '/settings' || $route.path === '/settings/'
+  }
+  if (path === '/procurement') {
+    return $route.path === '/procurement' || $route.path === '/procurement/'
   }
   return $route.path === path || $route.path.startsWith(`${path}/`)
 }

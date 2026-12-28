@@ -97,75 +97,22 @@ func (h *Handler) UpdatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		warehouseID = curWareID
 	}
 
-	var refOK bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vendors WHERE id = $1 AND organization_id = $2)`, vendorID, orgID).Scan(&refOK); err != nil || !refOK {
-		response.Error(w, http.StatusUnprocessableEntity, "VENDOR_NOT_FOUND", "The selected vendor does not exist")
-		return
-	}
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM warehouses WHERE id = $1 AND organization_id = $2 AND is_active = TRUE)`, warehouseID, orgID).Scan(&refOK); err != nil || !refOK {
-		response.Error(w, http.StatusUnprocessableEntity, "WAREHOUSE_NOT_FOUND", "The selected warehouse does not exist or is inactive")
+	if err := checkPOParties(ctx, tx, orgID, vendorID, warehouseID); err != nil {
+		writePOError(w, err, orgID)
 		return
 	}
 
 	subtotal := decimal.Zero
 	items := make([]PurchaseOrderItem, len(req.Items))
 	for i, it := range req.Items {
-		if it.QuantityOrdered.LessThanOrEqual(decimal.Zero) {
-			response.Error(w, http.StatusBadRequest, "INVALID_QUANTITY", "Ordered quantity must be greater than zero")
-			return
-		}
-		if it.UnitCost.IsNegative() {
-			response.Error(w, http.StatusBadRequest, "INVALID_COST", "Unit cost cannot be negative")
-			return
-		}
-		if it.VariantID == uuid.Nil {
-			response.Error(w, http.StatusUnprocessableEntity, "VARIANT_REQUIRED", "Every PO line item requires a product variant")
-			return
-		}
-
-		var baseUOM uuid.UUID
-		var sku, prodName string
-		err := tx.QueryRow(ctx, `
-			SELECT p.base_uom_id, pv.sku, p.name
-			FROM product_variants pv
-			JOIN products p ON p.id = pv.product_id AND p.organization_id = pv.organization_id
-			WHERE pv.id = $1 AND pv.organization_id = $2
-		`, it.VariantID, orgID).Scan(&baseUOM, &sku, &prodName)
-		if errors.Is(err, pgx.ErrNoRows) {
-			response.Error(w, http.StatusUnprocessableEntity, "VARIANT_NOT_FOUND", "A selected product variant does not exist")
-			return
-		}
+		line, err := resolvePOLine(ctx, tx, orgID, poID, it)
 		if err != nil {
-			slog.Error("validating PO variant", "error", err, "variant_id", it.VariantID, "organization_id", orgID)
-			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to validate product variant")
+			writePOError(w, err, orgID)
 			return
 		}
-
-		uomID := it.UOMID
-		if uomID == uuid.Nil {
-			uomID = baseUOM
-		}
-		convFactor := it.UOMConversionFactor
-		if convFactor.LessThanOrEqual(decimal.Zero) {
-			convFactor = decimal.NewFromInt(1)
-		}
-		lineTotal := it.UnitCost.Mul(it.QuantityOrdered).Round(2)
-		subtotal = subtotal.Add(lineTotal)
-
-		items[i] = PurchaseOrderItem{
-			ID:                  uuid.New(),
-			PurchaseOrderID:     poID,
-			VariantID:           it.VariantID,
-			SKU:                 sku,
-			ProductName:         prodName,
-			UOMID:               uomID,
-			UOMCode:             it.UOMCode,
-			UOMConversionFactor: convFactor,
-			QuantityOrdered:     it.QuantityOrdered,
-			QuantityReceived:    decimal.Zero,
-			UnitCost:            it.UnitCost,
-			LineTotal:           lineTotal,
-		}
+		line.LineTotal = line.UnitCost.Mul(line.QuantityOrdered).Round(2)
+		subtotal = subtotal.Add(line.LineTotal)
+		items[i] = line
 	}
 
 	tax := subtotal.Mul(decimal.NewFromFloat(0.10)).Round(2)

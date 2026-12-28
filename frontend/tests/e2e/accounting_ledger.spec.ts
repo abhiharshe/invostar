@@ -62,11 +62,12 @@ test.describe('Accounting ledger: quotation to cash', () => {
     await picker.getByRole('button', { name: 'Search products...' }).click()
     await picker.locator('input[placeholder="Search..."]').waitFor()
     await picker.locator('button:has(span)').nth(1).click()
+    // Saving is refused until the product's price has loaded.
+    await expect(page.getByLabel(/^Unit Price/).first()).not.toHaveValue(/^0?$/)
     await page.click('button:has-text("Create Quotation")')
     await expect(page.locator('h3:has-text("Create Sales Quotation")')).not.toBeVisible({ timeout: 8000 })
 
     // 2. Send, accept, convert (the newest quotation is the first row)
-    await page.click('button:has-text("Quotations")')
     const quoteRow = page.locator('tbody tr', { hasText: 'QT-' }).first()
     await expect(quoteRow).toBeVisible({ timeout: 10000 })
     for (const label of ['Send to Client', 'Mark Accepted']) {

@@ -1,10 +1,21 @@
 # Project State & Implementation Specification
 
+## Report totals net of returns, and closed years (2026-12-27)
+- Net sales, tax, gross profit and margin (dashboard, daily sales, sales CSV) and the weekly chart now deduct POS returns and credit notes, on the day of the return and in base currency. `returns_amount` is new in the summary. Average basket and units per basket still describe the sales as made.
+- P&L and the cost of sales in the sales summary leave out `year_end_close` entries, so a closed year keeps its figures.
+- The tax liability report deducts tax on POS returns, credit notes and debit notes. Product ranking takes returned units off at the line's price; hourly sales take a refund off the hour of the original sale.
+- The home card "Today's Gross Sales" reads `/reports/sales/daily`; it showed the all-time figure.
+- OPEN: debit notes are created with a total only (no `debit_note_items`), so they reduce no input tax yet, in the report or the ledger; the home card "POS Register Orders" counts invoices too and is all-time; P&L has no fiscal year filter.
+
+## List tables match the Products page (2026-12-26)
+- List tables (sales, procurement, accounting, CRM, support, categories, groups, promotions, variants, settings) use the Products table layout: flush card, toolbar on top, `py-4 px-6` cells, table-row skeleton, icon empty state. Reference: `pages/inventory/index.vue`.
+- OPEN: reports tables and drawer/print line-item tables are unchanged; settings pages keep their own page headers; no shared table component. Checked in a browser at 1440px in light mode.
+
 ## Year-end close guards (2026-12-26)
 - A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
 - The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).
 - The accounting page no longer shows a refused reversal as done.
-- OPEN: P&L still includes closing entries, so a closed year nets to zero; balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
+- OPEN: balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
 
 ## Database backup download (2026-12-26)
 - System Settings > Database Backup (superadmin only). `GET/POST /api/v1/settings/database/backup` returns a `pg_dump` custom-format file and writes a `database.backup` audit row. Restore with `pg_restore --no-owner`.
@@ -13,8 +24,33 @@
 - Fixed: `POST /settings/users` let anyone with `rbac:user:manage` create a superadmin.
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
+## Searchable, paginated record dropdowns (2026-12-26)
+- One dropdown service: `GET /api/v1/lookups/{resource}?q=&page=&per_page=&exclude=` (`internal/lookups`, 18 resources, tenant-scoped, permission per resource), plus `?ids=` / `?codes=` to label a stored value. Add a source by adding a row in `resources.go`.
+- Frontend: `BaseLookupSelect` (search and paging on the server) over `useLookup`; `useLookupApi` for defaults. `BaseSelect` is only for fixed choices; its menu is now `position: fixed`, so tables and drawers do not clip it.
+- All record pickers in sales, procurement, inventory, support, settings, accounting and the POS register prompt use it. The old pickers stopped at the first 100 products.
+- Creating a purchase order no longer fills a missing vendor, warehouse, variant or unit from the first row of any organization. Create and edit share `po_validation.go`: ids must belong to the organization (422), a missing unit means the product's base unit, quantity must be positive. Not audited: orders created earlier may carry another organization's ids.
+- Product lines, the challan customer and transfer lines start blank instead of on the first record. PO lines take the product's own unit and cost (they used the retail price and PCS before).
+- OPEN: the POS customer search window still loads the full customer list; `.env` line 43 has an inline comment that pads `DB_SSLMODE` under `make` and fails `TestDatabaseBackupPostgres`.
+
+## Quotation fixes and proforma print (2026-12-26)
+- A draft or sent quotation past `valid_until` cannot be accepted or converted (409 `QUOTATION_EXPIRED`); an accepted one still can. Dates compare against the database's `CURRENT_DATE`.
+- The list reads `/crm/quotations` (keeps each currency), "Active" counts open ones only, and action buttons follow permissions.
+- Proforma view/print (`SalesDocumentPreview.vue`); `GET /crm/proforma/{id}` returns the quotation's lines, discount and notes.
+- OPEN: email, cancel, duplicate, filters, advance history and refund.
+
+## Separate procurement pages (2026-12-26)
+- `/procurement` (purchase orders), `/procurement/{grns,bills,debit-notes,vendors}`, all rendered by `components/procurement/ProcurementWorkspace.vue`.
+- Removed the sample POs, GRNs, bills, vendors, warehouses and products shown when the API returned nothing, and the fake payment success on a failed request.
+- OPEN: the 3-way match window repeats the bill amount as the PO and GRN figures.
+
+## Product variants page (2026-12-26)
+- A product with more than one variant opens `/inventory/products/{id}` (search, status, stock and option filters; label printing and ledger link). Single-variant products keep the detail drawer.
+- Labels (`LabelPrintDrawer.vue`, `JsBarcode`): 50x25 mm, EAN-13 or Code 128, a quantity per label, thermal roll (one per page) or A4 (4x11, chosen start position), 1000 per print.
+- OPEN: not yet checked on a physical printer or scanner; A4 geometry assumes no gaps between stickers; long codes print narrow bars; no printing from a GRN.
+
 ## Separate Quotations and Invoices menus (2026-12-26)
-- `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices, delivery challans, credit notes), both rendered by `components/sales/SalesWorkspace.vue`.
+- `/quotations`, `/proformas` (own page since 2026-12-26) and `/sales` (invoices), `/challans` (delivery challans) and `/credit-notes` (each its own sidebar entry since 2026-12-26), all rendered by `components/sales/SalesWorkspace.vue`.
+- Fixed (2026-12-26): the invoice list dropped `currency_code` and `exchange_rate`, so summary cards added foreign invoices unconverted and the Record Payment dialog defaulted the settlement rate to 1. OPEN: payments recorded that way may carry a wrong FX gain or loss; not audited.
 
 ## Product variants and POS variant picker (2026-12-26)
 - Inventory > Products > Manage Variants: generate combinations from options (Colour, Size), edit SKU/price/cost/barcodes, deactivate or reactivate. API: `POST/PUT/DELETE /catalog/products/{id}/variants`.
@@ -49,7 +85,7 @@
 - Every report endpoint and CSV/thermal export reads the organization's records; no rows gives an empty result and a failed query a 500. The 60% COGS estimate is gone (COGS is what the journal holds). The built-in samples remain only for `db == nil` (old unit tests).
 - Fixed: the Z-report query (`users.name` does not exist) and the 3-way match query (wrong columns, no `vendor_bill_items` table) always failed and returned samples. The match is now per bill: ordered, received, billed and the flag set at bill entry. The Z-report uses the POS shift-close arithmetic. ABC lists sold items only and grades a single product A.
 - Reports page: removed the filter drawer (no report accepts filters), invented trend and status badges, the FIFO column and rows that were always zero. The Z-slip is the latest shift; CSV export sends the sign-in token (also on the dashboard, whose average basket now shows).
-- OPEN: no date/branch/cashier filters; sales totals do not deduct POS refunds or credit notes, and tax does not deduct credit or debit notes; product ranking and hourly figures are POS only; hourly and "today" figures use the database's time zone; manager overrides and cash drawer openings are not recorded, so those logs are empty; balance sheet equity is still assets less liabilities; no per-line billed quantities.
+- OPEN: no date/branch/cashier filters; the tax liability report does not deduct credit or debit notes; product ranking and hourly figures are POS only; hourly and "today" figures use the database's time zone; manager overrides and cash drawer openings are not recorded, so those logs are empty; balance sheet equity is still assets less liabilities; no per-line billed quantities.
 
 ## Branding, locale and printing (2026-12-25, `feat/primary-branch-warehouse`, uncommitted)
 - Migration `000027_organization_logos`: app, document and POS receipt logos (PNG/JPEG/WebP, 512 KB, stored in Postgres). `GET /settings/branding` is open to signed-in users; changes need `settings:general:manage`.

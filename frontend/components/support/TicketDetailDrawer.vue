@@ -24,15 +24,14 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">Assigned To</label>
-          <select
-            :value="ticket.assigned_user_id || ''"
+          <BaseLookupSelect
+            :model-value="ticket.assigned_user_id"
+            resource="assignees"
+            :static-options="[{ value: '', label: 'Unassigned' }]"
+            :fallback-label="ticket.assigned_to"
             :disabled="busy"
-            class="w-full text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none"
-            @change="onAssign($event)"
-          >
-            <option value="">Unassigned</option>
-            <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.full_name }}</option>
-          </select>
+            @update:model-value="(id) => $emit('assign', id || null)"
+          />
         </div>
         <div>
           <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-2">Status</label>
@@ -104,13 +103,12 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { TICKET_STATUSES, type Assignee, type Ticket, type TicketComment } from '~/utils/supportTypes'
+import { TICKET_STATUSES, type Ticket, type TicketComment } from '~/utils/supportTypes'
 
 defineProps<{
   modelValue: boolean
   ticket: Ticket | null
   comments: TicketComment[]
-  assignees: Assignee[]
   busy?: boolean
   posting?: boolean
   error?: string
@@ -126,7 +124,6 @@ const emit = defineEmits<{
 const text = ref('')
 const isInternal = ref(false)
 
-const onAssign = (e: Event) => emit('assign', (e.target as HTMLSelectElement).value || null)
 const onStatus = (e: Event) => emit('status', (e.target as HTMLSelectElement).value)
 
 function postComment() {

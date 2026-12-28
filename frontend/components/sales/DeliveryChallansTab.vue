@@ -1,6 +1,6 @@
 <template>
-  <div class="space-y-4">
-    <div class="flex items-center justify-between">
+  <div>
+    <div class="p-4 flex items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
       <p class="text-xs text-neutral-500">
         Track physical goods dispatch, driver/vehicle details, and recipient delivery acknowledgements.
       </p>
@@ -11,47 +11,50 @@
     </div>
 
     <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse">
-        <thead>
-          <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-            <th class="py-2 px-4">Challan #</th>
-            <th class="py-2 px-4">Customer</th>
-            <th class="py-2 px-4">Invoice #</th>
-            <th class="py-2 px-4">Driver / Vehicle</th>
-            <th class="py-2 px-4">Dispatch Date</th>
-            <th class="py-2 px-4 text-center">Status</th>
-            <th class="py-2 px-4 text-right">Actions</th>
+      <table class="w-full text-left text-xs">
+        <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+          <tr>
+            <th class="py-4 px-6 font-medium">Challan #</th>
+            <th class="py-4 px-6 font-medium">Customer</th>
+            <th class="py-4 px-6 font-medium">Invoice #</th>
+            <th class="py-4 px-6 font-medium">Driver / Vehicle</th>
+            <th class="py-4 px-6 font-medium">Dispatch Date</th>
+            <th class="py-4 px-6 font-medium">Status</th>
+            <th class="py-4 px-6 font-medium text-right">Actions</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+        <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
           <tr v-if="loading">
-            <td colspan="7" class="py-6 text-center text-neutral-400">Loading delivery challans...</td>
+            <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
           </tr>
           <tr v-else-if="filtered.length === 0">
-            <td colspan="7" class="py-8 text-center text-neutral-400">No delivery challans found.</td>
+            <td colspan="7" class="py-8 text-center text-neutral-400">
+                <i class="ri-truck-line text-3xl mb-2 block" />
+                <span>No delivery challans found.</span>
+              </td>
           </tr>
           <tr
             v-for="dc in filtered"
             :key="dc.id"
-            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+            class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
           >
-            <td class="py-4 px-4 font-mono font-medium text-primary">{{ dc.challan_number }}</td>
-            <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ dc.customer_name }}</td>
-            <td class="py-4 px-4 font-mono text-neutral-500">{{ dc.invoice_number || '-' }}</td>
-            <td class="py-4 px-4 text-neutral-600 dark:text-neutral-400">
+            <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">{{ dc.challan_number }}</td>
+            <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ dc.customer_name }}</td>
+            <td class="py-4 px-6 font-mono text-neutral-500">{{ dc.invoice_number || '-' }}</td>
+            <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400">
               <span v-if="dc.driver_name || dc.vehicle_number">
                 {{ dc.driver_name || '-' }} <span v-if="dc.vehicle_number" class="font-mono">({{ dc.vehicle_number }})</span>
               </span>
               <span v-else class="text-neutral-400">-</span>
             </td>
-            <td class="py-4 px-4 text-neutral-500">{{ formatDate(dc.dispatch_date) }}</td>
-            <td class="py-4 px-4 text-center">
-              <BaseBadge :variant="badgeVariant(dc.status)" size="sm">{{ dc.status }}</BaseBadge>
+            <td class="py-4 px-6 text-neutral-500">{{ formatDate(dc.dispatch_date) }}</td>
+            <td class="py-4 px-6">
+              <BaseBadge :variant="badgeVariant(dc.status)" size="sm" dot>{{ dc.status }}</BaseBadge>
               <span v-if="dc.recipient_name" class="block text-xs text-neutral-400 mt-1">
                 Rcvd: {{ dc.recipient_name }}
               </span>
             </td>
-            <td class="py-4 px-4 text-right">
+            <td class="py-4 px-6 text-right">
               <div class="flex items-center justify-end gap-2">
                 <button
                   v-if="dc.status === 'draft'"
@@ -95,22 +98,26 @@
         <p v-if="formError" role="alert" class="text-xs text-status-danger">{{ formError }}</p>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label class="block">
+          <div>
             <span :class="labelClass">Customer *</span>
-            <select v-model="form.customer_id" required :class="inputClass">
-              <option value="" disabled>Select customer...</option>
-              <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</option>
-            </select>
-          </label>
-          <label class="block">
+            <!-- An invoice belongs to one customer, so switching customer drops the linked one. -->
+            <BaseLookupSelect
+              v-model="form.customer_id"
+              resource="customers"
+              placeholder="Select customer..."
+              required
+              @select="form.invoice_id = ''"
+            />
+          </div>
+          <div>
             <span :class="labelClass">Link Commercial Invoice (Optional)</span>
-            <select v-model="form.invoice_id" :class="inputClass">
-              <option value="">None (manual items)</option>
-              <option v-for="inv in customerInvoices" :key="inv.id" :value="inv.id">
-                {{ inv.invoice_number }} ({{ money(inv.total_amount, inv.currency_code) }})
-              </option>
-            </select>
-          </label>
+            <BaseLookupSelect
+              v-model="form.invoice_id"
+              resource="invoices"
+              :filters="{ customer_id: form.customer_id }"
+              :static-options="[{ value: '', label: 'None (manual items)' }]"
+            />
+          </div>
           <label class="block">
             <span :class="labelClass">Driver Name</span>
             <input v-model="form.driver_name" type="text" placeholder="e.g. Alex Driver" :class="inputClass">
@@ -137,10 +144,9 @@
             </BaseButton>
           </div>
           <div v-for="(it, idx) in form.items" :key="idx" class="grid grid-cols-12 gap-2 items-center">
-            <select v-model="it.variant_id" class="col-span-7" :class="inputClass">
-              <option value="" disabled>Select product...</option>
-              <option v-for="p in productChoices" :key="p.value" :value="p.value">{{ p.label }}</option>
-            </select>
+            <div class="col-span-7">
+              <BaseLookupSelect v-model="it.variant_id" resource="variants" placeholder="Select product..." required />
+            </div>
             <input v-model.number="it.quantity" type="number" min="1" step="1" class="col-span-3 text-right" :class="inputClass">
             <button v-if="form.items.length > 1" type="button" class="col-span-2 text-rose-500" @click="form.items.splice(idx, 1)">
               <i class="ri-delete-bin-line" />
@@ -190,12 +196,10 @@
 </template>
 
 <script setup lang="ts">
-import { useBrandingStore } from '~/stores/branding'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useApi } from '~/composables/useApi'
 import { useToast } from '~/composables/useToast'
 
-const money = useBrandingStore().formatMoney
 
 interface ChallanRow {
   id: string
@@ -210,12 +214,7 @@ interface ChallanRow {
   status: string
 }
 
-const props = defineProps<{
-  search: string
-  customers: { id: string; name: string }[]
-  invoices: { id: string; invoice_number: string; customer_id?: string; total_amount: string; status: string }[]
-  productChoices: { value: string; label: string }[]
-}>()
+const props = defineProps<{ search: string }>()
 
 const api = useApi()
 const toast = useToast()
@@ -246,10 +245,6 @@ const deliverForm = reactive({
   acknowledgement_notes: '',
 })
 
-const customerInvoices = computed(() =>
-  props.invoices.filter(i => i.status !== 'cancelled' && (!form.customer_id || i.customer_id === form.customer_id)),
-)
-
 const filtered = computed(() => {
   const q = props.search.toLowerCase().trim()
   return challans.value.filter(
@@ -269,21 +264,29 @@ async function fetchChallans() {
 
 function openCreate() {
   formError.value = ''
-  form.customer_id = props.customers[0]?.id || ''
+  form.customer_id = ''
   form.invoice_id = ''
   form.driver_name = ''
   form.vehicle_number = ''
   form.notes = ''
-  form.items = [{ variant_id: props.productChoices[0]?.value || '', quantity: 1 }]
+  form.items = [{ variant_id: '', quantity: 1 }]
   showCreate.value = true
 }
 
 function addLine() {
-  form.items.push({ variant_id: props.productChoices[0]?.value || '', quantity: 1 })
+  form.items.push({ variant_id: '', quantity: 1 })
 }
 
 async function submitCreate() {
   formError.value = ''
+  if (!form.customer_id) {
+    formError.value = 'Choose a customer'
+    return
+  }
+  if (!form.invoice_id && form.items.some(it => !it.variant_id)) {
+    formError.value = 'Choose a product on every line'
+    return
+  }
   saving.value = true
   try {
     const payload: Record<string, any> = {

@@ -50,3 +50,44 @@ export function suggestSku(base: string, combination: Combination): string {
   const parts = Object.values(combination.attributes).map((v) => v.toUpperCase().replace(/[^\p{L}\p{N}]+/gu, ''))
   return [base, ...parts].filter(Boolean).join('-').slice(0, 100)
 }
+
+export interface FilterableVariant {
+  variant_name: string
+  sku: string
+  barcodes?: string[]
+  attributes?: Record<string, string>
+  stock_on_hand: string
+  inactive: boolean
+}
+
+export interface VariantFilter {
+  search: string
+  /** 'all' | 'active' | 'inactive' */
+  status: string
+  /** 'all' | 'in' | 'out' */
+  stock: string
+  /** Option name to chosen value; an empty value means any. */
+  attributes: Record<string, string>
+}
+
+export function filterVariants<T extends FilterableVariant>(variants: T[], filter: VariantFilter): T[] {
+  const query = filter.search.trim().toLowerCase()
+  return variants.filter((v) =>
+    (!query || [v.variant_name, v.sku, ...(v.barcodes ?? [])].some((text) => text.toLowerCase().includes(query)))
+    && (filter.status === 'all' || v.inactive === (filter.status === 'inactive'))
+    && (filter.stock === 'all' || (Number(v.stock_on_hand) > 0) === (filter.stock === 'in'))
+    && Object.entries(filter.attributes).every(([name, value]) => !value || v.attributes?.[name] === value),
+  )
+}
+
+/** The option names these variants use, each with its values in first-seen order. */
+export function variantAttributes(variants: FilterableVariant[]): Record<string, string[]> {
+  const found: Record<string, string[]> = {}
+  for (const variant of variants) {
+    for (const [name, value] of Object.entries(variant.attributes ?? {})) {
+      const values = (found[name] ??= [])
+      if (!values.includes(value)) values.push(value)
+    }
+  }
+  return found
+}

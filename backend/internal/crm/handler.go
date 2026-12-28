@@ -139,8 +139,8 @@ type Quotation struct {
 	SubtotalAmount  float64         `json:"subtotal_amount"`
 	DiscountAmount  float64         `json:"discount_amount"`
 	TaxAmount       float64         `json:"tax_amount"`
-	CurrencyCode         string             `json:"currency_code,omitempty"`
-	ExchangeRate         decimal.Decimal    `json:"exchange_rate,omitempty"`
+	CurrencyCode    string          `json:"currency_code,omitempty"`
+	ExchangeRate    decimal.Decimal `json:"exchange_rate,omitempty"`
 	TotalAmount     float64         `json:"total_amount"`
 	Status          string          `json:"status"` // 'draft', 'sent', 'accepted', 'rejected', 'converted'
 	Notes           *string         `json:"notes,omitempty"`
@@ -154,6 +154,7 @@ type QuotationItem struct {
 	VariantID           uuid.UUID `json:"variant_id"`
 	SKU                 string    `json:"sku,omitempty"`
 	VariantName         string    `json:"variant_name,omitempty"`
+	ProductName         string    `json:"product_name,omitempty"`
 	UOMID               uuid.UUID `json:"uom_id"`
 	UOMCode             string    `json:"uom_code,omitempty"`
 	UOMConversionFactor float64   `json:"uom_conversion_factor"`
@@ -169,16 +170,16 @@ type CreateQuotationRequest struct {
 	CustomerID     uuid.UUID                    `json:"customer_id"`
 	ValidUntil     string                       `json:"valid_until"` // YYYY-MM-DD
 	Notes          *string                      `json:"notes,omitempty"`
-	DiscountAmount  decimal.Decimal              `json:"discount_amount"`
-	TaxAmount       decimal.Decimal              `json:"tax_amount"`
-	CurrencyCode    string                       `json:"currency_code,omitempty"`
-	ExchangeRate    decimal.Decimal              `json:"exchange_rate,omitempty"`
-	Items           []CreateQuotationItemRequest `json:"items"`
+	DiscountAmount decimal.Decimal              `json:"discount_amount"`
+	TaxAmount      decimal.Decimal              `json:"tax_amount"`
+	CurrencyCode   string                       `json:"currency_code,omitempty"`
+	ExchangeRate   decimal.Decimal              `json:"exchange_rate,omitempty"`
+	Items          []CreateQuotationItemRequest `json:"items"`
 }
 
 type CreateQuotationItemRequest struct {
-	VariantID           uuid.UUID `json:"variant_id"`
-	UOMID               uuid.UUID `json:"uom_id"`
+	VariantID           uuid.UUID       `json:"variant_id"`
+	UOMID               uuid.UUID       `json:"uom_id"`
 	UOMConversionFactor decimal.Decimal `json:"uom_conversion_factor"`
 	Quantity            decimal.Decimal `json:"quantity"`
 	UnitPrice           decimal.Decimal `json:"unit_price"`
@@ -766,30 +767,11 @@ func (h *Handler) GetQuotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch items
-	rows, err := h.db.Query(r.Context(), `
-		SELECT qi.id, qi.quotation_id, qi.variant_id, pv.sku, pv.variant_name,
-		       qi.uom_id, u.code, qi.uom_conversion_factor,
-		       qi.quantity, qi.unit_price, qi.discount_amount, qi.tax_amount, qi.line_total
-		FROM quotation_items qi
-		JOIN product_variants pv ON qi.variant_id = pv.id
-		JOIN uoms u ON qi.uom_id = u.id
-		WHERE qi.quotation_id = $1
-		ORDER BY qi.created_at ASC
-	`, q.ID)
-	if err == nil {
-		defer rows.Close()
-		q.Items = make([]QuotationItem, 0)
-		for rows.Next() {
-			var qi QuotationItem
-			if err := rows.Scan(
-				&qi.ID, &qi.QuotationID, &qi.VariantID, &qi.SKU, &qi.VariantName,
-				&qi.UOMID, &qi.UOMCode, &qi.UOMConversionFactor,
-				&qi.Quantity, &qi.UnitPrice, &qi.DiscountAmount, &qi.TaxAmount, &qi.LineTotal,
-			); err == nil {
-				q.Items = append(q.Items, qi)
-			}
-		}
+	q.Items, err = h.quotationItems(r.Context(), orgID, q.ID)
+	if err != nil {
+		slog.Error("loading quotation lines", "error", err, "quotation_id", q.ID, "organization_id", orgID)
+		response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to load quotation")
+		return
 	}
 
 	response.JSON(w, http.StatusOK, q)

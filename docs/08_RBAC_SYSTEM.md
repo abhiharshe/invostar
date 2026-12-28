@@ -206,6 +206,7 @@ The canonical permission registry lives in `backend/pkg/rbac/permissions.go` (mi
 | `/api/v1/settings/fiscal-periods/{id}/lock` | `PATCH` | `accounting:period:lock` | Lock or unlock accounting period (`open`, `soft_closed`, `hard_closed`) |
 | `/api/v1/settings/system` | `GET`, `PUT` | `settings:general:manage` | Read or update 4-tier configuration parameters |
 | `/api/v1/settings/audit-logs` | `GET` | `audit:log:view` | View security mutation ledger & configuration audit trail |
+| `/api/v1/lookups/{resource}` | `GET` | Any of the permissions listed for the resource in `internal/lookups/resources.go` | One page of dropdown options (id, label and the few fields forms need) |
 
 ---
 

@@ -120,6 +120,7 @@ func (h *Handler) seedMockAnalytics() {
 	h.salesSummary = h.service.CalculateSalesMetrics(
 		decimal.NewFromFloat(148500.00),
 		decimal.NewFromFloat(3200.00),
+		decimal.Zero,
 		decimal.NewFromFloat(7265.00),
 		decimal.NewFromFloat(89400.00),
 		decimal.NewFromFloat(2840.00),
@@ -483,16 +484,18 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Last 7 days, POS and invoices together.
+		// Last 7 days, POS and invoices together, less what was refunded or credited on the day.
 		rows, err := h.db.Query(ctx, `
-			SELECT TO_CHAR(d.day, 'Dy'), COALESCE(SUM(s.total), 0), COUNT(s.total)
+			SELECT TO_CHAR(d.day, 'Dy'), COALESCE(SUM(s.total), 0), COUNT(s.total) FILTER (WHERE s.is_sale)
 			FROM generate_series(CURRENT_DATE - 6, CURRENT_DATE, '1 day'::interval) AS d(day)
 			LEFT JOIN (
-				SELECT created_at::date AS day, total_amount AS total
+				SELECT created_at::date AS day, total_amount AS total, TRUE AS is_sale
 				FROM pos_orders WHERE organization_id = $1 AND status = 'completed'
 				UNION ALL
-				SELECT created_at::date, ROUND(total_amount * exchange_rate, 2)
+				SELECT created_at::date, ROUND(total_amount * exchange_rate, 2), TRUE
 				FROM invoices WHERE organization_id = $1 AND status != 'cancelled'
+				UNION ALL
+				SELECT r.day, -r.total, FALSE FROM (`+returnsSQL+`) r
 			) s ON s.day = d.day::date
 			GROUP BY d.day
 			ORDER BY d.day
@@ -712,7 +715,8 @@ func (h *Handler) GetReturnsReport(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, returns)
 }
 
-// GetHourlyHeatmap returns sales by hour of day.
+// GetHourlyHeatmap returns POS sales by hour of day. A refund reduces the hour of the original sale, so
+// the figures show which hours bring in sales that last; the count is still the sales made.
 func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
@@ -720,11 +724,17 @@ func (h *Handler) GetHourlyHeatmap(w http.ResponseWriter, r *http.Request) {
 
 		rows, err := h.db.Query(ctx, `
 			SELECT 
-				TO_CHAR(created_at, 'HH24:00') AS hr,
-				COALESCE(SUM(total_amount), 0) AS total_sales,
+				TO_CHAR(o.created_at, 'HH24:00') AS hr,
+				COALESCE(SUM(o.total_amount - COALESCE(r.refunded, 0)), 0) AS total_sales,
 				COUNT(*) AS tx_count
-			FROM pos_orders
-			WHERE organization_id = $1 AND status = 'completed'
+			FROM pos_orders o
+			LEFT JOIN (
+				SELECT original_pos_order_id, SUM(total_refund_amount) AS refunded
+				FROM pos_returns
+				WHERE organization_id = $1
+				GROUP BY original_pos_order_id
+			) r ON r.original_pos_order_id = o.id
+			WHERE o.organization_id = $1 AND o.status = 'completed'
 			GROUP BY hr
 			ORDER BY hr ASC
 		`, orgID)
@@ -1217,13 +1227,17 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
 
-		var outPosTax, outInvTax, inTax decimal.Decimal
+		var outPosTax, outInvTax, outReversed, inTax, inReversed decimal.Decimal
 		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(tax_amount), 0) FROM pos_orders WHERE organization_id = $1 AND status = 'completed'`, orgID).Scan(&outPosTax); err != nil {
 			reportDBError(w, "summing POS tax", err, orgID)
 			return
 		}
 		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(ROUND(tax_amount * exchange_rate, 2)), 0) FROM invoices WHERE organization_id = $1 AND status != 'cancelled'`, orgID).Scan(&outInvTax); err != nil {
 			reportDBError(w, "summing invoice tax", err, orgID)
+			return
+		}
+		if err := h.db.QueryRow(ctx, `SELECT COALESCE(SUM(r.tax), 0) FROM (`+returnsSQL+`) r`, orgID).Scan(&outReversed); err != nil {
+			reportDBError(w, "summing refunded tax", err, orgID)
 			return
 		}
 		// Input tax: tax on purchase orders that are approved or received (not drafts or cancelled).
@@ -1235,9 +1249,25 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 			reportDBError(w, "summing input tax", err, orgID)
 			return
 		}
+		// Only tax recorded on a debit note's lines is reversed. An amount-only note has no tax split,
+		// and its journal entry posts none, so none is estimated here.
+		if err := h.db.QueryRow(ctx, `
+			SELECT COALESCE(SUM(ROUND(n.tax * vb.exchange_rate, 2)), 0)
+			FROM (
+				SELECT dn.vendor_bill_id, SUM(i.tax_amount) AS tax
+				FROM debit_notes dn
+				JOIN debit_note_items i ON i.debit_note_id = dn.id
+				WHERE dn.organization_id = $1
+				GROUP BY dn.id, dn.vendor_bill_id
+			) n
+			JOIN vendor_bills vb ON vb.id = n.vendor_bill_id AND vb.organization_id = $1
+		`, orgID).Scan(&inReversed); err != nil {
+			reportDBError(w, "summing debit note tax", err, orgID)
+			return
+		}
 
 		response.JSON(w, http.StatusOK, h.service.CalculateNetTaxLiability(
-			"All time", outPosTax, outInvTax, decimal.Zero, inTax, decimal.Zero))
+			"All time", outPosTax, outInvTax, outReversed, inTax, inReversed))
 		return
 	}
 
@@ -1247,7 +1277,8 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, h.taxLiability)
 }
 
-// GetProfitAndLoss returns income statement report.
+// GetProfitAndLoss returns income statement report. Year-end closing entries are left out: they move
+// a year's profit to retained earnings and would bring every closed year to zero.
 func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
@@ -1258,8 +1289,9 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT COALESCE(SUM(jl.credit - jl.debit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_type = 'revenue'
-		`, orgID).Scan(&rev); err != nil {
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'revenue'
+		`, orgID, accounting.RefTypeYearEndClose).Scan(&rev); err != nil {
 			reportDBError(w, "summing revenue", err, orgID)
 			return
 		}
@@ -1267,8 +1299,9 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT COALESCE(SUM(jl.debit - jl.credit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_number LIKE '5%'
-		`, orgID).Scan(&cogs); err != nil {
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_number LIKE '5%'
+		`, orgID, accounting.RefTypeYearEndClose).Scan(&cogs); err != nil {
 			reportDBError(w, "summing COGS", err, orgID)
 			return
 		}
@@ -1278,9 +1311,10 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			SELECT a.name, COALESCE(SUM(jl.debit - jl.credit), 0)
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
-			WHERE a.organization_id = $1 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
+			JOIN journal_entries je ON je.id = jl.journal_entry_id
+			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
 			GROUP BY a.name
-		`, orgID)
+		`, orgID, accounting.RefTypeYearEndClose)
 		if err != nil {
 			reportDBError(w, "summing operating expenses", err, orgID)
 			return
@@ -1542,6 +1576,7 @@ func (h *Handler) ExportReport(w http.ResponseWriter, r *http.Request) {
 		rows = [][]string{
 			{"Gross Sales", sum.GrossSales.StringFixed(2)},
 			{"Discounts", sum.DiscountAmount.StringFixed(2)},
+			{"Returns and Credit Notes", sum.ReturnsAmount.StringFixed(2)},
 			{"Net Sales", sum.NetSales.StringFixed(2)},
 			{"Tax Collected", sum.TaxAmount.StringFixed(2)},
 			{"Total Revenue", sum.TotalRevenue.StringFixed(2)},

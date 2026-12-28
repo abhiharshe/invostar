@@ -89,8 +89,8 @@
     </p>
 
     <!-- Navigation Tabs & Content Section -->
-    <BaseCard class="p-4 space-y-4">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+    <BaseCard :padded="false">
+      <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
         <!-- Tab Navigation -->
         <div class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
           <button
@@ -112,53 +112,41 @@
 
         <!-- Search & Refresh -->
         <div class="flex items-center gap-2 w-full sm:w-auto">
-          <div class="relative w-full sm:w-64">
-            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="Search tax rules or codes..."
-              class="w-full pl-8 pr-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
-            />
+          <div class="w-full sm:w-64">
+            <BaseInput v-model="searchQuery" placeholder="Search tax rules or codes..." prefix-icon="ri-search-line" />
           </div>
-          <button
-            type="button"
-            class="p-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-            title="Refresh tax configurations"
-            @click="refreshActiveTabData"
-          >
-            <i class="ri-refresh-line text-sm" :class="{ 'animate-spin': isRefreshing }" />
-          </button>
+          <BaseButton variant="outline" size="sm" icon="ri-refresh-line" title="Refresh tax configurations" :loading="isRefreshing" @click="refreshActiveTabData">
+            Refresh
+          </BaseButton>
         </div>
       </div>
 
       <!-- Tab 1: Tax Groups & Bundles -->
       <div v-if="activeTab === 'groups'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Group Name</th>
-              <th class="py-2 px-4">Code</th>
-              <th class="py-2 px-4">Member Tax Rates</th>
-              <th class="py-2 px-4 text-center">Pricing Mode Default</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Group Name</th>
+              <th class="py-4 px-6 font-medium">Code</th>
+              <th class="py-4 px-6 font-medium">Member Tax Rates</th>
+              <th class="py-4 px-6 font-medium">Pricing Mode Default</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
             <template v-if="isLoadingGroups">
-              <tr v-for="n in 3" :key="'skel-g-' + n" class="animate-pulse">
-                <td colspan="6" class="py-4 px-4">
-                  <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                </td>
+              <tr>
+                <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
               </tr>
             </template>
 
             <!-- Empty State -->
             <tr v-else-if="filteredGroups.length === 0">
               <td colspan="6" class="py-8 text-center text-neutral-400">
-                No tax groups found. Click "New Tax Group" to bundle statutory rates.
+                <i class="ri-percent-line text-3xl mb-2 block" />
+                <span>No tax groups found. Click "New Tax Group" to bundle statutory rates.</span>
               </td>
             </tr>
 
@@ -167,15 +155,15 @@
               v-else
               v-for="g in filteredGroups"
               :key="g.id || g.code"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 {{ g.name }}
               </td>
-              <td class="py-4 px-4 font-mono text-primary font-medium">
+              <td class="py-4 px-6 font-mono text-neutral-700 dark:text-neutral-300">
                 {{ g.code }}
               </td>
-              <td class="py-4 px-4">
+              <td class="py-4 px-6">
                 <div class="flex flex-wrap gap-2">
                   <span
                     v-for="r in getGroupRates(g)"
@@ -186,30 +174,30 @@
                   </span>
                 </div>
               </td>
-              <td class="py-4 px-4 text-center">
+              <td class="py-4 px-6">
                 <BaseBadge :variant="g.is_inclusive || g.is_inclusive_default ? 'primary' : 'neutral'" size="sm">
                   {{ (g.is_inclusive || g.is_inclusive_default) ? 'Tax Inclusive' : 'Tax Exclusive' }}
                 </BaseBadge>
               </td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge variant="success" size="sm">Active</BaseBadge>
+              <td class="py-4 px-6">
+                <BaseBadge variant="success" size="sm" dot>Active</BaseBadge>
               </td>
-              <td class="py-4 px-4 text-right whitespace-nowrap">
+              <td class="py-4 px-6 text-right whitespace-nowrap">
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                   title="Edit Tax Group"
                   @click="openEditGroupModal(g)"
                 >
-                  <i class="ri-edit-line text-sm" />
+                  <i class="ri-edit-line text-base" />
                 </button>
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                   title="Delete Tax Group"
                   @click="confirmDelete('group', g)"
                 >
-                  <i class="ri-delete-bin-line text-sm" />
+                  <i class="ri-delete-bin-line text-base" />
                 </button>
               </td>
             </tr>
@@ -219,31 +207,30 @@
 
       <!-- Tab 2: Individual Statutory Rates -->
       <div v-else-if="activeTab === 'rates'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Rate Name</th>
-              <th class="py-2 px-4">Code</th>
-              <th class="py-2 px-4 text-right">Percentage Rate</th>
-              <th class="py-2 px-4 text-center">Compound Type</th>
-              <th class="py-2 px-4 text-center">Status</th>
-              <th class="py-2 px-4 text-right">Actions</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Rate Name</th>
+              <th class="py-4 px-6 font-medium">Code</th>
+              <th class="py-4 px-6 font-medium text-right">Percentage Rate</th>
+              <th class="py-4 px-6 font-medium">Compound Type</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
             <template v-if="isLoadingRates">
-              <tr v-for="n in 3" :key="'skel-r-' + n" class="animate-pulse">
-                <td colspan="6" class="py-4 px-4">
-                  <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                </td>
+              <tr>
+                <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
               </tr>
             </template>
 
             <!-- Empty State -->
             <tr v-else-if="filteredRates.length === 0">
               <td colspan="6" class="py-8 text-center text-neutral-400">
-                No statutory rates defined. Click "New Tax Rate" to configure one.
+                <i class="ri-percent-line text-3xl mb-2 block" />
+                <span>No statutory rates defined. Click "New Tax Rate" to configure one.</span>
               </td>
             </tr>
 
@@ -252,41 +239,41 @@
               v-else
               v-for="rate in filteredRates"
               :key="rate.id || rate.code"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 {{ rate.name }}
               </td>
-              <td class="py-4 px-4 font-mono text-primary font-medium">
+              <td class="py-4 px-6 font-mono text-neutral-700 dark:text-neutral-300">
                 {{ rate.code }}
               </td>
-              <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
+              <td class="py-4 px-6 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
                 {{ parseFloat(rate.rate?.toString() || '0').toFixed(2) }}%
               </td>
-              <td class="py-4 px-4 text-center">
+              <td class="py-4 px-6">
                 <BaseBadge :variant="rate.is_compound ? 'warning' : 'neutral'" size="sm">
                   {{ rate.is_compound ? 'Compound / Cascading' : 'Flat Component' }}
                 </BaseBadge>
               </td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge variant="success" size="sm">Active</BaseBadge>
+              <td class="py-4 px-6">
+                <BaseBadge variant="success" size="sm" dot>Active</BaseBadge>
               </td>
-              <td class="py-4 px-4 text-right whitespace-nowrap">
+              <td class="py-4 px-6 text-right whitespace-nowrap">
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                   title="Edit Tax Rate"
                   @click="openEditRateModal(rate)"
                 >
-                  <i class="ri-edit-line text-sm" />
+                  <i class="ri-edit-line text-base" />
                 </button>
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                   title="Delete Tax Rate"
                   @click="confirmDelete('rate', rate)"
                 >
-                  <i class="ri-delete-bin-line text-sm" />
+                  <i class="ri-delete-bin-line text-base" />
                 </button>
               </td>
             </tr>
@@ -296,29 +283,28 @@
 
       <!-- Tab 3: Categories & Brackets -->
       <div v-else-if="activeTab === 'categories'" class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-              <th class="py-2 px-4">Category Name</th>
-              <th class="py-2 px-4">Code</th>
-              <th class="py-2 px-4">Description</th>
-              <th class="py-2 px-4 text-center">Status</th>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+            <tr>
+              <th class="py-4 px-6 font-medium">Category Name</th>
+              <th class="py-4 px-6 font-medium">Code</th>
+              <th class="py-4 px-6 font-medium">Description</th>
+              <th class="py-4 px-6 font-medium">Status</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+          <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
             <template v-if="isLoadingCategories">
-              <tr v-for="n in 3" :key="'skel-c-' + n" class="animate-pulse">
-                <td colspan="4" class="py-4 px-4">
-                  <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                </td>
+              <tr>
+                <td colspan="4" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
               </tr>
             </template>
 
             <!-- Empty State -->
             <tr v-else-if="filteredCategories.length === 0">
               <td colspan="4" class="py-8 text-center text-neutral-400">
-                No tax categories defined.
+                <i class="ri-percent-line text-3xl mb-2 block" />
+                <span>No tax categories defined.</span>
               </td>
             </tr>
 
@@ -327,19 +313,19 @@
               v-else
               v-for="cat in filteredCategories"
               :key="cat.id || cat.code"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 {{ cat.name }}
               </td>
-              <td class="py-4 px-4 font-mono text-primary font-medium">
+              <td class="py-4 px-6 font-mono text-neutral-700 dark:text-neutral-300">
                 {{ cat.code }}
               </td>
-              <td class="py-4 px-4 text-neutral-500">
+              <td class="py-4 px-6 text-neutral-500">
                 {{ cat.description }}
               </td>
-              <td class="py-4 px-4 text-center">
-                <BaseBadge variant="success" size="sm">Active</BaseBadge>
+              <td class="py-4 px-6">
+                <BaseBadge variant="success" size="sm" dot>Active</BaseBadge>
               </td>
             </tr>
           </tbody>
@@ -347,7 +333,7 @@
       </div>
 
       <!-- Tab 4: Interactive Live Tax Sandbox -->
-      <div v-else-if="activeTab === 'sandbox'" class="space-y-6 pt-2">
+      <div v-else-if="activeTab === 'sandbox'" class="p-4 space-y-6">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
           <!-- Sandbox Inputs -->
           <div class="p-6 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 space-y-4">
@@ -398,14 +384,12 @@
 
             <div>
               <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-2">Select Tax Group / Jurisdiction</label>
-              <select
+              <BaseLookupSelect
                 v-model="selectedTaxGroupCode"
-                class="w-full px-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-              >
-                <option v-for="g in groups" :key="g.code" :value="g.code">
-                  {{ g.name }} ({{ g.code }})
-                </option>
-              </select>
+                resource="tax-groups"
+                value-field="code"
+                :fallback-label="groups.find((g) => g.code === selectedTaxGroupCode)?.name"
+              />
             </div>
 
             <div class="flex items-center gap-2 pt-2">
@@ -524,15 +508,12 @@
 
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Tax Bracket Category</label>
-          <select
+          <BaseLookupSelect
             v-model="newRateCategoryID"
-            class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary"
-          >
-            <option value="">Default Standard Category</option>
-            <option v-for="c in categories" :key="c.id" :value="c.id">
-              {{ c.name }} ({{ c.code }})
-            </option>
-          </select>
+            resource="tax-categories"
+            :static-options="[{ value: '', label: 'Default Standard Category' }]"
+            :fallback-label="categories.find((c) => c.id === newRateCategoryID)?.name"
+          />
         </div>
 
         <div class="flex items-center gap-2 pt-2">

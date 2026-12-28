@@ -98,8 +98,8 @@
     </div>
 
     <!-- Filter Tabs & Content Section -->
-    <BaseCard class="p-4 space-y-4">
-      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+    <BaseCard :padded="false">
+      <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800">
         <!-- Tab Navigation -->
         <div class="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
           <button
@@ -121,82 +121,70 @@
 
         <!-- Search Bar & Refresh -->
         <div class="flex items-center gap-2 w-full sm:w-auto">
-          <div class="relative w-full sm:w-64">
-            <i class="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="Search code, name, or memo..."
-              class="w-full pl-8 pr-4 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:border-primary"
-            />
+          <div class="w-full sm:w-64">
+            <BaseInput v-model="searchQuery" placeholder="Search code, name, or memo..." prefix-icon="ri-search-line" />
           </div>
-          <button
-            type="button"
-            class="p-2 rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-            title="Refresh accounting records"
-            @click="refreshActiveTabData"
-          >
-            <i class="ri-refresh-line text-sm" :class="{ 'animate-spin': isRefreshing }" />
-          </button>
+          <BaseButton variant="outline" size="sm" icon="ri-refresh-line" title="Refresh accounting records" :loading="isRefreshing" @click="refreshActiveTabData">
+            Refresh
+          </BaseButton>
         </div>
       </div>
 
       <!-- Tab 1: General Journal Entries -->
       <div v-if="activeTab === 'journals'" class="space-y-4">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-                <th class="py-2 px-4">Entry #</th>
-                <th class="py-2 px-4">Date</th>
-                <th class="py-2 px-4">Origin / Type</th>
-                <th class="py-2 px-4">Narration</th>
-                <th class="py-2 px-4 text-right">{{ withCurrency('Debit') }}</th>
-                <th class="py-2 px-4 text-right">{{ withCurrency('Credit') }}</th>
-                <th class="py-2 px-4 text-right">Action</th>
+          <table class="w-full text-left text-xs">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+              <tr>
+                <th class="py-4 px-6 font-medium">Entry #</th>
+                <th class="py-4 px-6 font-medium">Date</th>
+                <th class="py-4 px-6 font-medium">Origin / Type</th>
+                <th class="py-4 px-6 font-medium">Narration</th>
+                <th class="py-4 px-6 font-medium text-right">{{ withCurrency('Debit') }}</th>
+                <th class="py-4 px-6 font-medium text-right">{{ withCurrency('Credit') }}</th>
+                <th class="py-4 px-6 font-medium text-right">Action</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <!-- Loading Skeleton -->
               <template v-if="isLoadingJournals">
-                <tr v-for="n in 3" :key="'skel-j-' + n" class="animate-pulse">
-                  <td colspan="7" class="py-4 px-4">
-                    <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                  </td>
-                </tr>
+                <tr>
+                <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
               </template>
 
               <!-- Empty State -->
               <tr v-else-if="filteredJournalEntries.length === 0">
                 <td colspan="7" class="py-8 text-center text-neutral-400">
-                  No journal entries found. Click "Post Journal Entry" to record a balanced posting.
-                </td>
+                <i class="ri-book-2-line text-3xl mb-2 block" />
+                <span>No journal entries found. Click "Post Journal Entry" to record a balanced posting.</span>
+              </td>
               </tr>
 
               <!-- Journal Rows -->
               <template v-else v-for="entry in filteredJournalEntries" :key="entry.id">
-                <tr class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors font-medium">
-                  <td class="py-4 px-4 font-mono text-primary font-semibold">
+                <tr class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors font-medium">
+                  <td class="py-4 px-6 font-mono text-neutral-900 dark:text-neutral-100 font-semibold">
                     {{ entry.entry_number }}
                   </td>
-                  <td class="py-4 px-4 text-neutral-500">
+                  <td class="py-4 px-6 text-neutral-500">
                     {{ formatDate(entry.entry_date) }}
                   </td>
-                  <td class="py-4 px-4">
+                  <td class="py-4 px-6">
                     <BaseBadge variant="neutral" size="sm">
                       {{ entry.reference_type }}
                     </BaseBadge>
                   </td>
-                  <td class="py-4 px-4 text-neutral-700 dark:text-neutral-300 max-w-xs truncate">
+                  <td class="py-4 px-6 text-neutral-700 dark:text-neutral-300 max-w-xs truncate">
                     {{ entry.narration }}
                   </td>
-                  <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
+                  <td class="py-4 px-6 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
                     {{ money(entry.total_debit || '0') }}
                   </td>
-                  <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
+                  <td class="py-4 px-6 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
                     {{ money(entry.total_credit || '0') }}
                   </td>
-                  <td class="py-4 px-4 text-right">
+                  <td class="py-4 px-6 text-right">
                     <button
                       v-if="!entry.entry_number.startsWith('REV-') && entry.reference_type !== 'reversal'"
                       type="button"
@@ -237,46 +225,45 @@
       <!-- Tab 2: Chart of Accounts (COA) -->
       <div v-else-if="activeTab === 'accounts'" class="space-y-4">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-                <th class="py-2 px-4">Account #</th>
-                <th class="py-2 px-4">Account Name</th>
-                <th class="py-2 px-4 text-center">Type</th>
-                <th class="py-2 px-4 text-right">Current Ledger Balance</th>
-                <th class="py-2 px-4 text-center">Status</th>
+          <table class="w-full text-left text-xs">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+              <tr>
+                <th class="py-4 px-6 font-medium">Account #</th>
+                <th class="py-4 px-6 font-medium">Account Name</th>
+                <th class="py-4 px-6 font-medium">Type</th>
+                <th class="py-4 px-6 font-medium text-right">Current Ledger Balance</th>
+                <th class="py-4 px-6 font-medium">Status</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <!-- Loading Skeleton -->
               <template v-if="isLoadingAccounts">
-                <tr v-for="n in 3" :key="'skel-a-' + n" class="animate-pulse">
-                  <td colspan="5" class="py-4 px-4">
-                    <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                  </td>
-                </tr>
+                <tr>
+                <td colspan="5" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
               </template>
 
               <!-- Empty State -->
               <tr v-else-if="filteredAccounts.length === 0">
                 <td colspan="5" class="py-8 text-center text-neutral-400">
-                  No accounts found matching search criteria.
-                </td>
+                <i class="ri-book-2-line text-3xl mb-2 block" />
+                <span>No accounts found matching search criteria.</span>
+              </td>
               </tr>
 
               <!-- Accounts Rows -->
               <tr
                 v-for="acc in filteredAccounts"
                 :key="acc.id || acc.account_number"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100">
                   {{ acc.account_number }}
                 </td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                   {{ acc.name }}
                 </td>
-                <td class="py-4 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="
                       acc.account_type === 'asset'
@@ -292,11 +279,11 @@
                     {{ acc.account_type }}
                   </BaseBadge>
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
                   {{ money(acc.current_balance || '0') }}
                 </td>
-                <td class="py-4 px-4 text-center">
-                  <BaseBadge variant="success" size="sm">Active</BaseBadge>
+                <td class="py-4 px-6">
+                  <BaseBadge variant="success" size="sm" dot>Active</BaseBadge>
                 </td>
               </tr>
             </tbody>
@@ -306,49 +293,47 @@
 
       <!-- Tab 3: Trial Balance Statement -->
       <div v-else-if="activeTab === 'trial_balance'" class="space-y-4">
-        <div class="border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead class="bg-neutral-100 dark:bg-neutral-800 font-semibold text-neutral-700 dark:text-neutral-200">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
               <tr>
-                <th class="py-3 px-4">Account Code</th>
-                <th class="py-3 px-4">Account Title</th>
-                <th class="py-3 px-4 text-center">Classification</th>
-                <th class="py-3 px-4 text-right">{{ withCurrency('Debit Balance') }}</th>
-                <th class="py-3 px-4 text-right">{{ withCurrency('Credit Balance') }}</th>
+                <th class="py-4 px-6 font-medium">Account Code</th>
+                <th class="py-4 px-6 font-medium">Account Title</th>
+                <th class="py-4 px-6 font-medium">Classification</th>
+                <th class="py-4 px-6 font-medium text-right">{{ withCurrency('Debit Balance') }}</th>
+                <th class="py-4 px-6 font-medium text-right">{{ withCurrency('Credit Balance') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800 font-mono">
               <!-- Loading Skeleton -->
               <template v-if="isLoadingTrial">
-                <tr v-for="n in 3" :key="'skel-t-' + n" class="animate-pulse">
-                  <td colspan="5" class="py-3 px-4">
-                    <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                  </td>
-                </tr>
+                <tr>
+                <td colspan="5" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
               </template>
 
               <!-- Trial Items -->
               <tr v-else v-for="item in activeTrialBalanceList" :key="item.account_number">
-                <td class="py-2 px-4 text-primary font-medium">{{ item.account_number }}</td>
-                <td class="py-2 px-4 font-sans text-neutral-900 dark:text-neutral-100">{{ item.name }}</td>
-                <td class="py-2 px-4 text-center font-sans">
+                <td class="py-4 px-6 text-neutral-900 dark:text-neutral-100 font-semibold">{{ item.account_number }}</td>
+                <td class="py-4 px-6 font-sans text-neutral-900 dark:text-neutral-100">{{ item.name }}</td>
+                <td class="py-4 px-6 font-sans">
                   <span class="capitalize text-neutral-500">{{ item.account_type }}</span>
                 </td>
-                <td class="py-2 px-4 text-right font-medium">
+                <td class="py-4 px-6 text-right font-medium">
                   {{ item.debit > 0 ? `${money(item.debit)}` : '-' }}
                 </td>
-                <td class="py-2 px-4 text-right font-medium">
+                <td class="py-4 px-6 text-right font-medium">
                   {{ item.credit > 0 ? `${money(item.credit)}` : '-' }}
                 </td>
               </tr>
 
               <!-- Balanced Trial Summary Footer -->
               <tr class="bg-primary-surface dark:bg-neutral-900 font-semibold text-sm border-t-2 border-primary">
-                <td class="py-3 px-4 font-sans" colspan="3">Grand Trial Balance Totals:</td>
-                <td class="py-3 px-4 text-right text-neutral-900 dark:text-neutral-100 font-mono">
+                <td class="py-4 px-6 font-sans" colspan="3">Grand Trial Balance Totals:</td>
+                <td class="py-4 px-6 text-right text-neutral-900 dark:text-neutral-100 font-mono">
                   {{ money(totalTrialDebit) }}
                 </td>
-                <td class="py-3 px-4 text-right text-neutral-900 dark:text-neutral-100 font-mono">
+                <td class="py-4 px-6 text-right text-neutral-900 dark:text-neutral-100 font-mono">
                   {{ money(totalTrialCredit) }}
                 </td>
               </tr>
@@ -360,33 +345,32 @@
       <!-- Tab 4: Fixed Assets & Straight-Line Depreciation -->
       <div v-else-if="activeTab === 'assets'" class="space-y-4">
         <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="border-b border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-500 uppercase tracking-wider">
-                <th class="py-2 px-4">Asset Code</th>
-                <th class="py-2 px-4">Asset Name</th>
-                <th class="py-2 px-4">Purchase Date</th>
-                <th class="py-2 px-4 text-right">Cost</th>
-                <th class="py-2 px-4 text-right">Accumulated Depr</th>
-                <th class="py-2 px-4 text-right">Book Value</th>
-                <th class="py-2 px-4 text-right">Action</th>
+          <table class="w-full text-left text-xs">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
+              <tr>
+                <th class="py-4 px-6 font-medium">Asset Code</th>
+                <th class="py-4 px-6 font-medium">Asset Name</th>
+                <th class="py-4 px-6 font-medium">Purchase Date</th>
+                <th class="py-4 px-6 font-medium text-right">Cost</th>
+                <th class="py-4 px-6 font-medium text-right">Accumulated Depr</th>
+                <th class="py-4 px-6 font-medium text-right">Book Value</th>
+                <th class="py-4 px-6 font-medium text-right">Action</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+            <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
               <!-- Loading Skeleton -->
               <template v-if="isLoadingAssets">
-                <tr v-for="n in 3" :key="'skel-fa-' + n" class="animate-pulse">
-                  <td colspan="7" class="py-4 px-4">
-                    <div class="h-4 bg-neutral-200 dark:bg-neutral-800 rounded-sm w-full" />
-                  </td>
-                </tr>
+                <tr>
+                <td colspan="7" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
               </template>
 
               <!-- Empty State -->
               <tr v-else-if="filteredFixedAssets.length === 0">
                 <td colspan="7" class="py-8 text-center text-neutral-400">
-                  No fixed assets registered in the general ledger.
-                </td>
+                <i class="ri-book-2-line text-3xl mb-2 block" />
+                <span>No fixed assets registered in the general ledger.</span>
+              </td>
               </tr>
 
               <!-- Asset Rows -->
@@ -394,19 +378,19 @@
                 v-else
                 v-for="a in filteredFixedAssets"
                 :key="a.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
               >
-                <td class="py-4 px-4 font-mono font-medium text-primary">{{ a.asset_code }}</td>
-                <td class="py-4 px-4 font-medium text-neutral-900 dark:text-neutral-100">{{ a.name }}</td>
-                <td class="py-4 px-4 text-neutral-500">{{ formatDate(a.purchase_date) }}</td>
-                <td class="py-4 px-4 font-mono text-right">{{ money(a.purchase_cost || '0') }}</td>
-                <td class="py-4 px-4 font-mono text-right text-amber-600 dark:text-amber-400">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100">{{ a.asset_code }}</td>
+                <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">{{ a.name }}</td>
+                <td class="py-4 px-6 text-neutral-500">{{ formatDate(a.purchase_date) }}</td>
+                <td class="py-4 px-6 font-mono text-right">{{ money(a.purchase_cost || '0') }}</td>
+                <td class="py-4 px-6 font-mono text-right text-amber-600 dark:text-amber-400">
                   -{{ money(a.accumulated_depreciation || '0') }}
                 </td>
-                <td class="py-4 px-4 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
+                <td class="py-4 px-6 font-mono text-right font-semibold text-neutral-900 dark:text-neutral-100">
                   {{ money(a.current_book_value || '0') }}
                 </td>
-                <td class="py-4 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <button
                     v-if="a.status === 'active'"
                     type="button"
@@ -481,15 +465,16 @@
               :key="idx"
               class="flex items-center gap-2"
             >
-              <select
-                v-model="line.accountNumber"
-                class="flex-1 px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden"
-                @change="onLineAccountChange(idx)"
-              >
-                <option v-for="a in accounts" :key="a.account_number" :value="a.account_number">
-                  {{ a.account_number }} - {{ a.name }}
-                </option>
-              </select>
+              <div class="flex-1 min-w-0">
+                <BaseLookupSelect
+                  v-model="line.accountNumber"
+                  resource="accounts"
+                  value-field="code"
+                  placeholder="Select account..."
+                  :fallback-label="`${line.accountNumber} - ${getAccountName(line.accountNumber)}`"
+                  @select="(account) => (line.accountId = account?.id || '')"
+                />
+              </div>
 
               <div class="relative w-32">
                 <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 text-xs font-mono">{{ currencySymbol() }}</span>
@@ -686,17 +671,22 @@
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Asset Cost Account *</label>
-          <select v-model="assetForm.asset_account_id" required class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
-            <option value="" disabled>Select an asset account</option>
-            <option v-for="a in assetAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
-          </select>
+          <BaseLookupSelect
+            v-model="assetForm.asset_account_id"
+            resource="accounts"
+            :filters="{ type: 'asset' }"
+            placeholder="Select an asset account"
+            required
+          />
         </div>
         <div>
           <label class="text-xs font-medium text-neutral-700 dark:text-neutral-300 block mb-1">Paid From / Funding Account</label>
-          <select v-model="assetForm.funding_account_id" class="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-hidden focus:border-primary">
-            <option value="">None: register only, do not post a journal entry</option>
-            <option v-for="a in fundingAccounts" :key="a.id" :value="a.id">{{ a.account_number }} - {{ a.name }}</option>
-          </select>
+          <BaseLookupSelect
+            v-model="assetForm.funding_account_id"
+            resource="accounts"
+            :filters="{ type: 'asset,liability', exclude: assetForm.asset_account_id }"
+            :static-options="[{ value: '', label: 'None: register only, do not post a journal entry' }]"
+          />
           <p class="text-2xs text-neutral-500 mt-1">
             With a funding account, Dr Asset Cost / Cr Funding is posted for the purchase cost dated the purchase date.
             Without one, nothing is posted to the ledger.
@@ -866,10 +856,6 @@ const assetForm = reactive({
   asset_account_id: '',
   funding_account_id: '',
 })
-const assetAccounts = computed(() => accounts.value.filter((a) => a.account_type === 'asset'))
-const fundingAccounts = computed(() =>
-  accounts.value.filter((a) => (a.account_type === 'asset' || a.account_type === 'liability') && a.id !== assetForm.asset_account_id),
-)
 const canSubmitAsset = computed(
   () =>
     !!assetForm.asset_code.trim() &&
@@ -996,14 +982,6 @@ function onDebitInput(idx: number) {
 function onCreditInput(idx: number) {
   if (newLines.value[idx].credit > 0) {
     newLines.value[idx].debit = 0
-  }
-}
-
-function onLineAccountChange(idx: number) {
-  const line = newLines.value[idx]
-  const acc = accounts.value.find((a) => a.account_number === line.accountNumber)
-  if (acc) {
-    line.accountId = acc.id
   }
 }
 

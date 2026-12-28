@@ -407,7 +407,7 @@ func (h *Handler) PostJournalEntry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	refType := req.ReferenceType
-	if refType == refTypeYearEndClose {
+	if refType == RefTypeYearEndClose {
 		response.Error(w, http.StatusUnprocessableEntity, "REFERENCE_TYPE_RESERVED", "Year-end closing entries are created by closing the fiscal year")
 		return
 	}
@@ -530,7 +530,7 @@ func (h *Handler) ReverseJournalEntry(w http.ResponseWriter, r *http.Request) {
 
 		// The closing entry is what makes a closed year's figures; reversing it would leave the
 		// year marked closed with its profit moved back out of retained earnings.
-		if orig.ReferenceType == refTypeYearEndClose {
+		if orig.ReferenceType == RefTypeYearEndClose {
 			response.Error(w, http.StatusConflict, "CLOSING_ENTRY_LOCKED", "A year-end closing entry cannot be reversed")
 			return
 		}

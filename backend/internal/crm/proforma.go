@@ -36,6 +36,21 @@ type ProformaInvoice struct {
 	BalanceDue        decimal.Decimal `json:"balance_due"`
 	Status            string          `json:"status"` // 'issued', 'partially_paid', 'fully_paid', 'finalized'
 	CreatedAt         time.Time       `json:"created_at"`
+
+	// Only on the single-document read, taken from the linked quotation for printing.
+	DiscountAmount decimal.Decimal `json:"discount_amount"`
+	Notes          *string         `json:"notes,omitempty"`
+	Items          []QuotationItem `json:"items,omitempty"`
+}
+
+func writeValidityError(w http.ResponseWriter, err error, attrs ...any) {
+	var ce billing.ClientError
+	if errors.As(err, &ce) {
+		response.Error(w, ce.HTTPStatus(), ce.ErrorCode(), ce.Error())
+		return
+	}
+	slog.Error("checking quotation validity", append([]any{"error", err}, attrs...)...)
+	response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read quotation")
 }
 
 func (h *Handler) ConvertQuotationToProforma(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +101,11 @@ func (h *Handler) ConvertQuotationToProforma(w http.ResponseWriter, r *http.Requ
 	}
 	if status == "rejected" || status == "expired" {
 		response.Error(w, http.StatusConflict, "QUOTATION_CLOSED", "A "+status+" quotation cannot be converted; reopen it first")
+		return
+	}
+
+	if err := billing.CheckQuotationValidityTx(ctx, tx, orgID, qid); err != nil {
+		writeValidityError(w, err, "quotation_id", qid, "organization_id", orgID)
 		return
 	}
 
@@ -263,6 +283,10 @@ func (h *Handler) CreateProforma(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusConflict, "QUOTATION_CLOSED", "A "+status+" quotation cannot be converted; reopen it first")
 			return
 		}
+		if err := billing.CheckQuotationValidityTx(ctx, tx, orgID, *req.QuotationID); err != nil {
+			writeValidityError(w, err, "quotation_id", *req.QuotationID, "organization_id", orgID)
+			return
+		}
 		req.BranchID = branchID
 		if _, err := tx.Exec(ctx, `UPDATE quotations SET status = 'converted' WHERE id = $1 AND organization_id = $2`, *req.QuotationID, orgID); err != nil {
 			slog.Error("marking quotation converted", "error", err, "organization_id", orgID)
@@ -331,7 +355,8 @@ func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
 		       pi.customer_id, c.name,
 		       pi.subtotal_amount, pi.tax_amount, pi.total_amount, pi.advance_paid_amount,
 		       pi.status, pi.created_at,
-		       COALESCE(q.currency_code, (SELECT o.currency_code FROM organizations o WHERE o.id = pi.organization_id))
+		       COALESCE(q.currency_code, (SELECT o.currency_code FROM organizations o WHERE o.id = pi.organization_id)),
+		       COALESCE(q.discount_amount, 0), q.notes
 		FROM proforma_invoices pi
 		JOIN customers c ON pi.customer_id = c.id AND c.organization_id = pi.organization_id
 		JOIN branches b ON pi.branch_id = b.id AND b.organization_id = pi.organization_id
@@ -342,7 +367,7 @@ func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
 		&pi.QuotationID, &pi.QuotationNumber,
 		&pi.CustomerID, &pi.CustomerName,
 		&pi.SubtotalAmount, &pi.TaxAmount, &pi.TotalAmount, &pi.AdvancePaidAmount,
-		&pi.Status, &pi.CreatedAt, &pi.CurrencyCode,
+		&pi.Status, &pi.CreatedAt, &pi.CurrencyCode, &pi.DiscountAmount, &pi.Notes,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		response.Error(w, http.StatusNotFound, "NOT_FOUND", "Proforma invoice not found")
@@ -356,6 +381,14 @@ func (h *Handler) GetProforma(w http.ResponseWriter, r *http.Request) {
 	pi.BalanceDue = pi.TotalAmount.Sub(pi.AdvancePaidAmount)
 	if pi.BalanceDue.IsNegative() {
 		pi.BalanceDue = decimal.Zero
+	}
+	if pi.QuotationID != nil {
+		pi.Items, err = h.quotationItems(r.Context(), orgID, *pi.QuotationID)
+		if err != nil {
+			slog.Error("loading proforma lines", "error", err, "proforma_id", pid, "organization_id", orgID)
+			response.Error(w, http.StatusInternalServerError, "DB_ERROR", "Failed to get proforma invoice")
+			return
+		}
 	}
 	response.JSON(w, http.StatusOK, pi)
 }

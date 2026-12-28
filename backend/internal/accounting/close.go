@@ -11,8 +11,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// refTypeYearEndClose marks the entry CloseFiscalYearTx posts; users cannot post or reverse it.
-const refTypeYearEndClose = "year_end_close"
+// RefTypeYearEndClose marks the entry CloseFiscalYearTx posts; users cannot post or reverse it.
+// It moves the year's profit to retained earnings, so reports of revenue, cost and expenses leave it out.
+const RefTypeYearEndClose = "year_end_close"
 
 var (
 	// ErrFiscalYearNotFound: no such fiscal year for the organization.
@@ -120,7 +121,7 @@ func (s *Service) CloseFiscalYearTx(ctx context.Context, tx pgx.Tx, orgID, fyID,
 			return nil, err
 		}
 		lines := BuildClosingLines(ids, nets, retainedID)
-		entry, err := s.PostJournalEntryAtTx(ctx, tx, orgID, refTypeYearEndClose, fy.ID,
+		entry, err := s.PostJournalEntryAtTx(ctx, tx, orgID, RefTypeYearEndClose, fy.ID,
 			fmt.Sprintf("Year-end closing entry for %s", fy.Name), nil, lines, fy.EndDate,
 			PostOptions{bypassYearID: fy.ID})
 		if err != nil {

@@ -346,6 +346,18 @@ const peripherals = [
   },
 ]
 
+async function fetchTodaySales() {
+  if (!can('reports:analytics:view')) return
+  try {
+    const res = await api.get<any>('/reports/sales/daily')
+    if (res?.success && res.data?.gross_sales !== undefined) {
+      kpis.value[0].value = money(res.data.gross_sales)
+    }
+  } catch (err) {
+    console.warn("Today's sales fetch error:", err)
+  }
+}
+
 async function fetchDashboardData() {
   if (!can('reports:analytics:view')) return
   try {
@@ -353,9 +365,6 @@ async function fetchDashboardData() {
     if (res?.success && res.data) {
       const d = res.data
       const summary = d.summary || {}
-      if (summary.gross_sales !== undefined) {
-        kpis.value[0].value = money(summary.gross_sales)
-      }
       if (summary.transaction_count !== undefined) {
         kpis.value[1].value = `${summary.transaction_count} Checkouts`
         if (Number(summary.average_transaction_value) > 0) {
@@ -441,6 +450,7 @@ function handleVoidTx(tx: any) {
 
 onMounted(async () => {
   await useBrandingStore().load()
+  fetchTodaySales()
   fetchDashboardData()
   fetchRecentTransactions()
 })

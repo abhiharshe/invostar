@@ -369,7 +369,7 @@ set -euo pipefail
 cd /opt/invostar
 
 echo "==> 1. Pulling latest code changes..."
-git pull origin main
+git pull origin invostar-v2
 
 echo "==> 2. Rebuilding frontend and backend containers..."
 make prod-build

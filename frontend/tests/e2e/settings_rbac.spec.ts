@@ -116,6 +116,9 @@ test.describe('System Settings, Dynamic RBAC & Multi-Location (Group 2)', () => 
     await page.fill('input[placeholder="rachel.adams@invostar.io"]', uniqueEmail)
     await page.fill('input[placeholder="Minimum 8 characters"]', 'StaffPassword@2026')
 
+    // The default role may still be loading, so choose one, as a person would.
+    await page.getByRole('button', { name: /^(Select Role|Organization Owner|SuperAdmin|.*Manager|Cashier)/i }).last().click()
+    await page.getByRole('option').filter({ hasText: 'Cashier' }).first().click()
     await page.click('button:has-text("Create Staff User")')
     await expect(page.locator('text=Staff member created successfully')).toBeVisible({ timeout: 5000 })
     await expect(page.locator(`text=${staffName}`).first()).toBeVisible()

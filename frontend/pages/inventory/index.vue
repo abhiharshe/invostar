@@ -88,10 +88,10 @@
           />
 
           <div class="w-48">
-            <BaseSelect
+            <BaseLookupSelect
               v-model="selectedCategoryId"
-              :options="categoryFilterOptions"
-              placeholder="All Categories"
+              resource="categories"
+              :static-options="[{ value: '', label: 'All Categories' }]"
               @update:model-value="fetchProducts"
             />
           </div>
@@ -357,25 +357,27 @@
             </div>
 
             <div class="grid grid-cols-2 gap-4">
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.category_id"
                 label="Category"
-                :options="categorySelectOptions"
-                placeholder="Select category..."
+                resource="categories"
+                :static-options="[{ value: '', label: 'Uncategorized' }]"
               />
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.brand_id"
                 label="Brand"
-                :options="brandSelectOptions"
-                placeholder="Select brand..."
+                resource="brands"
+                :static-options="[{ value: '', label: 'No Brand' }]"
               />
             </div>
 
             <div class="grid grid-cols-2 gap-4">
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.base_uom"
                 label="Base Stocking UOM"
-                :options="uomSelectOptions"
+                resource="uoms"
+                value-field="code"
+                :fallback-label="createForm.base_uom"
                 placeholder="Select base UOM..."
                 required
               />
@@ -417,10 +419,10 @@
                 label="Opening Stock"
                 placeholder="0"
               />
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="createForm.warehouse_id"
                 label="Opening Warehouse"
-                :options="warehouseSelectOptions"
+                resource="warehouses"
                 placeholder="Select warehouse..."
               />
             </div>
@@ -563,23 +565,29 @@
             </div>
 
             <div class="grid grid-cols-2 gap-4">
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="editForm.category_id"
                 label="Category"
-                :options="categorySelectOptions"
+                resource="categories"
+                :static-options="[{ value: '', label: 'Uncategorized' }]"
               />
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="editForm.brand_id"
                 label="Brand"
-                :options="brandSelectOptions"
+                resource="brands"
+                :static-options="[{ value: '', label: 'No Brand' }]"
               />
             </div>
 
             <div class="grid grid-cols-2 gap-4">
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="editForm.base_uom"
                 label="Base Stocking UOM"
-                :options="uomSelectOptions"
+                resource="uoms"
+                value-field="code"
+                :fallback-label="editForm.base_uom"
+                placeholder="Select base UOM..."
+                required
               />
               <BaseInput
                 v-if="!editForm.multi_variant"
@@ -942,10 +950,11 @@
                 Add or Update Packaging Unit
               </h4>
 
-              <BaseSelect
+              <BaseLookupSelect
                 v-model="uomForm.uom_id"
                 label="Target Packaging UOM"
-                :options="packUomOptions"
+                resource="uoms"
+                :filters="{ exclude_code: uomTargetProduct?.base_uom }"
                 placeholder="Select packaging unit..."
                 required
               />
@@ -998,47 +1007,7 @@
       @changed="fetchProducts"
     />
 
-    <!-- Barcode Print Preview Modal -->
-    <BaseModal
-      v-model="isBarcodeModalOpen"
-      title="Barcode Label Preview"
-      subtitle="Ready for thermal or standard label printer output"
-      size="sm"
-    >
-      <div v-if="barcodeTargetProduct" class="space-y-4">
-        <div class="p-6 rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-700 bg-white text-neutral-900 text-center space-y-2">
-          <p class="text-sm font-semibold text-neutral-900">
-            {{ barcodeTargetProduct.name }}
-          </p>
-          <p class="text-xs text-neutral-500 font-mono">
-            SKU: {{ barcodeTargetProduct.variants?.[0]?.sku || 'N/A' }}
-          </p>
-          <div class="py-2 flex items-center justify-center gap-0">
-            <span
-              v-for="(barWidth, idx) in barcodeStrips"
-              :key="idx"
-              :style="{ width: `${barWidth}px` }"
-              :class="idx % 2 === 0 ? 'bg-neutral-900 h-12' : 'bg-white h-12'"
-            />
-          </div>
-          <p class="text-xs font-mono tracking-widest text-neutral-800">
-            {{ primaryBarcodeText }}
-          </p>
-          <p class="text-base font-semibold text-primary">
-            {{ money(barcodeTargetProduct.variants?.[0]?.retail_price || 0) }} / {{ barcodeTargetProduct.base_uom }}
-          </p>
-        </div>
-      </div>
-
-      <template #footer>
-        <BaseButton variant="outline" size="sm" @click="isBarcodeModalOpen = false">
-          Close
-        </BaseButton>
-        <BaseButton variant="primary" size="sm" icon="ri-printer-line" @click="triggerBrowserPrint">
-          Print Label
-        </BaseButton>
-      </template>
-    </BaseModal>
+    <LabelPrintDrawer :items="labelItems" @close="labelItems = null" />
 
     <!-- Bulk CSV/Excel Import Modal -->
     <BulkImportModal
@@ -1050,9 +1019,10 @@
 
 <script setup lang="ts">
 import { useBrandingStore } from '~/stores/branding'
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted } from 'vue'
 import { useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import { useAuthStore } from '~/stores/auth'
 import { usePermissions } from '~/composables/usePermissions'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
@@ -1065,9 +1035,10 @@ import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseTableActions from '~/components/common/BaseTableActions.vue'
 import BaseToggle from '~/components/common/BaseToggle.vue'
 import BaseCheckbox from '~/components/common/BaseCheckbox.vue'
-import BaseModal from '~/components/common/BaseModal.vue'
 import BulkImportModal from '~/components/inventory/BulkImportModal.vue'
 import VariantsDrawer from '~/components/inventory/VariantsDrawer.vue'
+import LabelPrintDrawer from '~/components/inventory/LabelPrintDrawer.vue'
+import type { LabelItem } from '~/utils/labels'
 import type { DropdownItem } from '~/components/common/BaseDropdown.vue'
 
 const money = useBrandingStore().formatMoney
@@ -1079,6 +1050,7 @@ definePageMeta({
 
 const router = useRouter()
 const api = useApi()
+const lookups = useLookupApi()
 const authStore = useAuthStore()
 const { can } = usePermissions()
 
@@ -1097,20 +1069,15 @@ const isCreateDrawerOpen = ref(false)
 const isEditDrawerOpen = ref(false)
 const isDetailDrawerOpen = ref(false)
 const isUomDrawerOpen = ref(false)
-const isBarcodeModalOpen = ref(false)
 const isImportModalOpen = ref(false)
 const isVariantsOpen = ref(false)
 const variantsProductId = ref('')
 
 const products = ref<any[]>([])
-const categories = ref<any[]>([])
-const brands = ref<any[]>([])
-const uoms = ref<any[]>([])
-const warehouses = ref<any[]>([])
 
 const detailProduct = ref<any | null>(null)
 const uomTargetProduct = ref<any | null>(null)
-const barcodeTargetProduct = ref<any | null>(null)
+const labelItems = ref<LabelItem[] | null>(null)
 
 const createForm = reactive({
   name: '',
@@ -1156,99 +1123,11 @@ const uomForm = reactive({
   barcode: '',
 })
 
-const categoryFilterOptions = computed<SelectOption[]>(() => [
-  { value: '', label: 'All Categories' },
-  ...categories.value.map((c) => ({
-    value: c.id,
-    label: c.name,
-    sublabel: c.code,
-  })),
-])
-
 const statusFilterOptions: SelectOption[] = [
   { value: 'active', label: 'Active Products' },
   { value: 'archived', label: 'Archived Only' },
   { value: 'all', label: 'All Statuses' },
 ]
-
-const categorySelectOptions = computed<SelectOption[]>(() => [
-  { value: '', label: 'Uncategorized' },
-  ...categories.value.map((c) => ({
-    value: c.id,
-    label: c.name,
-    sublabel: c.code,
-  })),
-])
-
-const brandSelectOptions = computed<SelectOption[]>(() => [
-  { value: '', label: 'No Brand' },
-  ...brands.value.map((b) => ({
-    value: b.id,
-    label: b.name,
-    sublabel: b.code,
-  })),
-])
-
-const uomSelectOptions = computed<SelectOption[]>(() => {
-  if (uoms.value.length === 0) {
-    return [
-      { value: 'PCS', label: 'Piece (PCS)' },
-      { value: 'KG', label: 'Kilogram (KG)' },
-      { value: 'G', label: 'Gram (G)' },
-      { value: 'L', label: 'Liter (L)' },
-    ]
-  }
-  return uoms.value.map((u) => ({
-    value: u.code,
-    label: `${u.name} (${u.code})`,
-    sublabel: u.category_name,
-  }))
-})
-
-const packUomOptions = computed<SelectOption[]>(() => {
-  const baseCode = String(uomTargetProduct.value?.base_uom || '').toUpperCase()
-  return uoms.value
-    .filter((u) => String(u.code).toUpperCase() !== baseCode)
-    .map((u) => ({
-      value: u.id,
-      label: `${u.name} (${u.code})`,
-      sublabel: u.category_name,
-    }))
-})
-
-const warehouseSelectOptions = computed<SelectOption[]>(() => {
-  const activeBranchId = authStore.activeBranch?.id
-  const active = warehouses.value.filter((w) => w.is_active !== false)
-  const sorted = [...active].sort((a, b) => {
-    const aMatch = activeBranchId && a.branch_id === activeBranchId ? 0 : 1
-    const bMatch = activeBranchId && b.branch_id === activeBranchId ? 0 : 1
-    return aMatch - bMatch || String(a.name).localeCompare(String(b.name))
-  })
-  return sorted.map((w) => ({
-    value: w.id,
-    label: w.name,
-    sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-  }))
-})
-
-const primaryBarcodeText = computed(() => {
-  if (!barcodeTargetProduct.value) return ''
-  return (
-    barcodeTargetProduct.value.variants?.[0]?.barcodes?.[0] ||
-    barcodeTargetProduct.value.variants?.[0]?.sku ||
-    '000000000000'
-  )
-})
-
-const barcodeStrips = computed(() => {
-  const code = primaryBarcodeText.value
-  const widths: number[] = []
-  for (let i = 0; i < Math.max(code.length * 2, 24); i++) {
-    const ch = code.charCodeAt(i % Math.max(code.length, 1))
-    widths.push(((ch + i) % 3) + 1)
-  }
-  return widths
-})
 
 function showBanner(type: 'success' | 'error', message: string) {
   feedbackBanner.value = { type, message }
@@ -1313,28 +1192,6 @@ function buildExtraActions(product: any): DropdownItem[] {
   return actions
 }
 
-async function fetchLookups() {
-  const [catRes, brandRes, uomRes, whRes] = await Promise.all([
-    api.get<any[]>('/catalog/categories'),
-    api.get<any[]>('/catalog/brands'),
-    api.get<any[]>('/catalog/uoms'),
-    api.get<any[]>('/settings/warehouses'),
-  ])
-
-  if (catRes?.success && Array.isArray(catRes.data)) {
-    categories.value = catRes.data
-  }
-  if (brandRes?.success && Array.isArray(brandRes.data)) {
-    brands.value = brandRes.data
-  }
-  if (uomRes?.success && Array.isArray(uomRes.data)) {
-    uoms.value = uomRes.data
-  }
-  if (whRes?.success && Array.isArray(whRes.data)) {
-    warehouses.value = whRes.data
-  }
-}
-
 async function fetchProducts() {
   isLoading.value = true
   try {
@@ -1368,29 +1225,31 @@ function handleSearch() {
   }, 300)
 }
 
-function defaultBranchWarehouseId(): string {
-  const active = warehouses.value.filter((w) => w.is_active !== false)
-  const branchMatch = authStore.activeBranch?.id
-    ? active.find((w) => w.branch_id === authStore.activeBranch?.id)
-    : undefined
-  return branchMatch?.id || active[0]?.id || ''
+async function firstPackUomId(baseCode?: string): Promise<string> {
+  return (await lookups.first('uoms', { exclude_code: baseCode }))?.id ?? ''
 }
 
-function openCreateDrawer() {
+async function openCreateDrawer() {
   drawerError.value = ''
+  const [category, [pieces], anyUom, warehouseId] = await Promise.all([
+    lookups.first('categories'),
+    lookups.list('uoms', { codes: 'PCS' }),
+    lookups.first('uoms'),
+    lookups.defaultWarehouseId(authStore.activeBranch?.id),
+  ])
   createForm.name = ''
   createForm.sku = ''
   createForm.variant_name = 'Standard'
   createForm.product_type = 'standard'
-  createForm.category_id = categories.value[0]?.id || ''
+  createForm.category_id = category?.id || ''
   createForm.brand_id = ''
-  createForm.base_uom = uoms.value.find((u) => String(u.code).toUpperCase() === 'PCS')?.code || uoms.value[0]?.code || 'PCS'
+  createForm.base_uom = pieces?.code || anyUom?.code || 'PCS'
   createForm.barcode = ''
   createForm.retail_price = '24.50'
   createForm.wholesale_price = '16.00'
   createForm.cost_price = '12.00'
   createForm.initial_stock = '0'
-  createForm.warehouse_id = defaultBranchWarehouseId()
+  createForm.warehouse_id = warehouseId
   createForm.description = ''
   createForm.has_variants = false
   isCreateDrawerOpen.value = true
@@ -1438,6 +1297,10 @@ async function handleCreateProduct() {
 }
 
 async function viewProduct(product: any) {
+  if (hasVariants(product)) {
+    openVariants(product)
+    return
+  }
   detailProduct.value = product
   isDetailDrawerOpen.value = true
   isDetailLoading.value = true
@@ -1541,7 +1404,7 @@ async function manageUOM(product: any) {
   drawerError.value = ''
   isDetailDrawerOpen.value = false
   uomTargetProduct.value = product
-  uomForm.uom_id = packUomOptions.value[0]?.value || ''
+  uomForm.uom_id = ''
   uomForm.conversion_factor = '12'
   uomForm.custom_price = ''
   uomForm.barcode = ''
@@ -1550,8 +1413,9 @@ async function manageUOM(product: any) {
   const res = await api.get<any>(`/catalog/products/${product.id}`)
   if (res?.success && res.data) {
     uomTargetProduct.value = res.data
-    uomForm.uom_id = packUomOptions.value[0]?.value || ''
   }
+  const packId = await firstPackUomId(uomTargetProduct.value?.base_uom)
+  uomForm.uom_id ||= packId
 }
 
 async function saveUomConversion() {
@@ -1608,15 +1472,30 @@ async function removeUomConversion(uomId: string) {
   }
 }
 
+// A product with several variants has no single label: pick one on its variants page.
 function printBarcodes(product: any) {
-  barcodeTargetProduct.value = product
-  isBarcodeModalOpen.value = true
+  if (hasVariants(product)) {
+    openVariants(product)
+    return
+  }
+  const v = product.variants?.[0]
+  labelItems.value = [{
+    id: product.id,
+    name: product.name,
+    sku: v?.sku || '',
+    barcode: v?.barcodes?.[0],
+    price: v?.retail_price || 0,
+    uom: product.base_uom,
+    stock: product.total_stock ?? 0,
+  }]
 }
 
-function triggerBrowserPrint() {
-  if (typeof window !== 'undefined') {
-    window.print()
-  }
+function hasVariants(product: any): boolean {
+  return (product?.variants?.length ?? 0) > 1
+}
+
+function openVariants(product: any) {
+  router.push(`/inventory/products/${product.id}`)
 }
 
 function viewLedger(product: any, explicitVariantId?: string) {
@@ -1694,6 +1573,6 @@ watch(
 )
 
 onMounted(async () => {
-  await Promise.all([fetchLookups(), fetchProducts()])
+  await fetchProducts()
 })
 </script>

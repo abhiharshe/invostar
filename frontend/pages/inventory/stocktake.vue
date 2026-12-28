@@ -112,7 +112,7 @@
         <div v-if="drawerError" class="p-4 rounded-lg border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300">
           {{ drawerError }}
         </div>
-        <BaseSelect v-model="createForm.warehouse_id" label="Warehouse" :options="warehouseOptions" required />
+        <BaseLookupSelect v-model="createForm.warehouse_id" label="Warehouse" resource="warehouses" required />
         <BaseInput v-model="createForm.notes" label="Notes" placeholder="e.g. Monthly cycle count, aisle 3" />
         <p class="text-xs text-neutral-500">
           While a stocktake is open, manual stock adjustments for this warehouse are blocked. Sales, receipts and
@@ -263,12 +263,12 @@
 import { useBrandingStore } from '~/stores/branding'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import { usePermissions } from '~/composables/usePermissions'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseCard from '~/components/common/BaseCard.vue'
 import BaseInput from '~/components/common/BaseInput.vue'
-import BaseSelect, { type SelectOption } from '~/components/common/BaseSelect.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseSkeleton from '~/components/common/BaseSkeleton.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
@@ -278,6 +278,7 @@ const money = useBrandingStore().formatMoney
 definePageMeta({ layout: 'default' })
 
 const api = useApi()
+const lookups = useLookupApi()
 const { can } = usePermissions()
 
 const isLoading = ref(true)
@@ -287,7 +288,6 @@ const drawerError = ref('')
 const activeTab = ref('all')
 
 const sessions = ref<any[]>([])
-const warehouses = ref<any[]>([])
 const detail = ref<any | null>(null)
 
 const isCreateOpen = ref(false)
@@ -308,12 +308,6 @@ const filterTabs = [
   { id: 'approved', label: 'Approved' },
   { id: 'cancelled', label: 'Cancelled' },
 ]
-
-const warehouseOptions = computed<SelectOption[]>(() =>
-  warehouses.value
-    .filter((w) => w.is_active !== false)
-    .map((w) => ({ value: w.id, label: w.name, sublabel: w.code })),
-)
 
 const filteredSessions = computed(() =>
   activeTab.value === 'all' ? sessions.value : sessions.value.filter((s) => s.status === activeTab.value),
@@ -380,14 +374,9 @@ async function fetchSessions() {
   }
 }
 
-async function fetchWarehouses() {
-  const res = await api.get<any[]>('/settings/warehouses')
-  if (res?.success && Array.isArray(res.data)) warehouses.value = res.data
-}
-
-function openCreateDrawer() {
+async function openCreateDrawer() {
   drawerError.value = ''
-  createForm.warehouse_id = warehouseOptions.value[0]?.value ?? ''
+  createForm.warehouse_id = (await lookups.first('warehouses'))?.id ?? ''
   createForm.notes = ''
   isCreateOpen.value = true
 }
@@ -532,6 +521,6 @@ async function cancelSession() {
 }
 
 onMounted(async () => {
-  await Promise.all([fetchSessions(), fetchWarehouses()])
+  await fetchSessions()
 })
 </script>

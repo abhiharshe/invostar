@@ -126,49 +126,27 @@
       <!-- Categories Table -->
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-6 py-3">Category Name</th>
-              <th class="px-6 py-3">Code</th>
-              <th class="px-6 py-3">Parent Category</th>
-              <th class="px-6 py-3">Linked Products</th>
-              <th class="px-6 py-3">Status</th>
-              <th class="px-6 py-3 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Category Name</th>
+              <th class="py-4 px-6 font-medium">Code</th>
+              <th class="py-4 px-6 font-medium">Parent Category</th>
+              <th class="py-4 px-6 font-medium">Linked Products</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
             <!-- Loading Skeleton -->
-            <tr v-if="isLoading" v-for="i in 5" :key="`skel-${i}`">
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-40" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-20" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-28" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-12" /></td>
-              <td class="px-6 py-4"><BaseSkeleton class="h-4 w-16" /></td>
-              <td class="px-6 py-4 text-right"><BaseSkeleton class="h-4 w-16 ml-auto" /></td>
-            </tr>
+            <tr v-if="isLoading">
+                <td colspan="6" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
 
             <!-- Empty State -->
             <tr v-else-if="filteredCategories.length === 0">
-              <td colspan="6" class="px-6 py-12 text-center">
-                <div class="flex flex-col items-center justify-center">
-                  <div class="w-12 h-12 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-400 mb-2">
-                    <i class="ri-folder-open-line text-2xl" />
-                  </div>
-                  <h3 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">No categories found</h3>
-                  <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm">
-                    {{ searchQuery ? 'Try adjusting your search terms or filters.' : 'Get started by creating your first product category.' }}
-                  </p>
-                  <BaseButton
-                    v-if="!searchQuery"
-                    variant="primary"
-                    size="sm"
-                    icon="ri-add-line"
-                    class="mt-4"
-                    @click="openCreateModal"
-                  >
-                    Add Category
-                  </BaseButton>
-                </div>
+              <td colspan="6" class="py-8 text-center text-neutral-400">
+                <i class="ri-folder-open-line text-3xl mb-2 block" />
+                <span>{{ searchQuery ? 'Try adjusting your search terms or filters.' : 'Get started by creating your first product category.' }}</span>
               </td>
             </tr>
 
@@ -177,9 +155,9 @@
               v-else
               v-for="cat in filteredCategories"
               :key="cat.id"
-              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+              class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <div class="flex items-center gap-2">
                   <i
                     :class="[
@@ -192,44 +170,44 @@
                   </span>
                 </div>
               </td>
-              <td class="px-6 py-4 font-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+              <td class="py-4 px-6 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                 {{ cat.code }}
               </td>
-              <td class="px-6 py-4 text-neutral-600 dark:text-neutral-300">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-300">
                 <span v-if="cat.parent_name" class="inline-flex items-center gap-1">
                   <i class="ri-folder-2-line text-xs text-neutral-400" />
                   {{ cat.parent_name }}
                 </span>
                 <span v-else class="text-neutral-400 italic">None (Top-Level)</span>
               </td>
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <span class="inline-flex items-center gap-1 font-medium text-neutral-700 dark:text-neutral-300">
                   <i class="ri-price-tag-3-line text-xs text-neutral-400" />
                   {{ cat.product_count || 0 }} items
                 </span>
               </td>
-              <td class="px-6 py-4">
+              <td class="py-4 px-6">
                 <BaseBadge :variant="cat.is_active ? 'success' : 'neutral'" size="sm" dot>
                   {{ cat.is_active ? 'Active' : 'Inactive' }}
                 </BaseBadge>
               </td>
-              <td class="px-6 py-4 text-right">
+              <td class="py-4 px-6 text-right">
                 <div class="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    class="p-2 rounded-md text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 transition-colors cursor-pointer"
+                    class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                     title="Edit Category"
                     @click="openEditModal(cat)"
                   >
-                    <i class="ri-edit-line text-sm" />
+                    <i class="ri-edit-line text-base" />
                   </button>
                   <button
                     type="button"
-                    class="p-2 rounded-md text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                    class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                     title="Delete Category"
                     @click="promptDeleteCategory(cat)"
                   >
-                    <i class="ri-delete-bin-line text-sm" />
+                    <i class="ri-delete-bin-line text-base" />
                   </button>
                 </div>
               </td>
@@ -270,11 +248,12 @@
         </div>
 
         <div>
-          <BaseSelect
+          <BaseLookupSelect
             v-model="modalForm.parent_category_id"
             label="Parent Category (Optional)"
-            placeholder="None (Top-Level Category)"
-            :options="parentCategoryOptions"
+            resource="categories"
+            :filters="{ exclude: editingCategory?.id }"
+            :static-options="[{ value: '', label: 'None (Top-Level Category)' }]"
           />
         </div>
 
@@ -399,21 +378,6 @@ const filteredCategories = computed(() => {
 
     return true
   })
-})
-
-// Options for parent category selection (excluding current editing category to prevent self-parenting)
-const parentCategoryOptions = computed(() => {
-  const currentId = editingCategory.value?.id
-  const opts = [{ value: '', label: 'None (Top-Level Category)' }]
-  categories.value
-    .filter(c => c.id !== currentId)
-    .forEach(c => {
-      opts.push({
-        value: c.id,
-        label: c.name,
-      })
-    })
-  return opts
 })
 
 async function fetchCategories() {

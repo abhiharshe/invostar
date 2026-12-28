@@ -19,7 +19,7 @@ func TestSalesMetricsCalculation(t *testing.T) {
 	unitsSold := decimal.NewFromFloat(200.00)
 	txCount := int64(50)
 
-	summary := svc.CalculateSalesMetrics(grossSales, discounts, tax, cogs, unitsSold, txCount)
+	summary := svc.CalculateSalesMetrics(grossSales, discounts, decimal.Zero, tax, cogs, unitsSold, txCount)
 
 	// Net Sales = 10000 - 500 = 9500
 	if !summary.NetSales.Equal(decimal.NewFromFloat(9500.00)) {

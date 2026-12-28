@@ -37,74 +37,77 @@
     <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden shadow-xs">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
-          <thead class="bg-neutral-50 dark:bg-neutral-800/50 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider font-medium">
+          <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
             <tr>
-              <th class="px-4 py-3">Category</th>
-              <th class="px-4 py-3">Unit Name</th>
-              <th class="px-4 py-3">Symbol</th>
-              <th class="px-4 py-3">Type</th>
-              <th class="px-4 py-3">Conversion Rate</th>
-              <th class="px-4 py-3">Decimal Precision</th>
-              <th class="px-4 py-3">Status</th>
-              <th class="px-4 py-3 text-right">Actions</th>
+              <th class="py-4 px-6 font-medium">Category</th>
+              <th class="py-4 px-6 font-medium">Unit Name</th>
+              <th class="py-4 px-6 font-medium">Symbol</th>
+              <th class="py-4 px-6 font-medium">Type</th>
+              <th class="py-4 px-6 font-medium">Conversion Rate</th>
+              <th class="py-4 px-6 font-medium">Decimal Precision</th>
+              <th class="py-4 px-6 font-medium">Status</th>
+              <th class="py-4 px-6 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-            <tr v-if="isLoading" class="text-center py-6">
-              <td colspan="8" class="py-8 text-neutral-400">Loading units of measure...</td>
+            <tr v-if="isLoading">
+              <td colspan="8" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
             </tr>
-            <tr v-else-if="uoms.length === 0" class="text-center py-6">
-              <td colspan="8" class="py-8 text-neutral-400">No units configured yet.</td>
+            <tr v-else-if="uoms.length === 0">
+              <td colspan="8" class="py-8 text-center text-neutral-400">
+                <i class="ri-scales-3-line text-3xl mb-2 block" />
+                <span>No units configured yet.</span>
+              </td>
             </tr>
             <tr
               v-for="u in uoms"
               :key="u.id"
               class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
             >
-              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 <span class="inline-flex items-center gap-1.5">
                   <i class="ri-scales-3-line text-primary" />
                   {{ u.category_name }}
                 </span>
               </td>
-              <td class="px-4 py-3 font-medium text-neutral-900 dark:text-white">
+              <td class="py-4 px-6 font-medium text-neutral-900 dark:text-neutral-100">
                 {{ u.name }}
               </td>
-              <td class="px-4 py-3 font-mono text-[11px] text-neutral-600 dark:text-neutral-400">
+              <td class="py-4 px-6 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                 {{ u.symbol }}
               </td>
-              <td class="px-4 py-3">
+              <td class="py-4 px-6">
                 <BaseBadge :variant="u.is_base_unit ? 'primary' : 'neutral'" size="sm">
                   {{ u.is_base_unit ? 'Base Reference' : (u.is_discrete ? 'Discrete Piece' : 'Continuous') }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-neutral-600 dark:text-neutral-400 font-mono">
+              <td class="py-4 px-6 text-neutral-600 dark:text-neutral-400 font-mono">
                 1 {{ u.symbol }} = {{ u.conversion_rate }} Base
               </td>
-              <td class="px-4 py-3 text-neutral-500 font-mono">
+              <td class="py-4 px-6 text-neutral-500 font-mono">
                 {{ u.decimal_places }} decimals
               </td>
-              <td class="px-4 py-3">
-                <BaseBadge :variant="u.is_active ? 'success' : 'neutral'" size="sm">
+              <td class="py-4 px-6">
+                <BaseBadge :variant="u.is_active ? 'success' : 'neutral'" size="sm" dot>
                   {{ u.is_active ? 'Active' : 'Disabled' }}
                 </BaseBadge>
               </td>
-              <td class="px-4 py-3 text-right whitespace-nowrap">
+              <td class="py-4 px-6 text-right whitespace-nowrap">
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                  class="p-2 text-neutral-500 hover:text-primary hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-colors cursor-pointer"
                   title="Edit Unit"
                   @click="openEditModal(u)"
                 >
-                  <i class="ri-edit-line text-sm" />
+                  <i class="ri-edit-line text-base" />
                 </button>
                 <button
                   type="button"
-                  class="p-2 rounded text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
+                  class="p-2 text-neutral-500 hover:text-rose-600 hover:bg-rose-50 dark:text-neutral-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/30 rounded-md transition-colors cursor-pointer"
                   title="Delete Unit"
                   @click="confirmDelete(u)"
                 >
-                  <i class="ri-delete-bin-line text-sm" />
+                  <i class="ri-delete-bin-line text-base" />
                 </button>
               </td>
             </tr>

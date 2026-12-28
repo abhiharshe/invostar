@@ -50,12 +50,12 @@ Remix Icons only (`ri-*-line`; `-fill` for active). No other icon set, no hand-w
 
 ## 6. Components and patterns
 
-Reuse `components/common/` atoms: `BaseButton BaseInput BaseSelect BaseTextarea BaseToggle BaseCheckbox BaseRadio BaseCard BaseBadge BaseSkeleton BaseDrawer BaseModal BaseConfirmDialog BaseDropdown BaseTableActions BaseAccordion BaseBreadcrumbs BasePageHeader`. Do not hand-roll equivalents.
+Reuse `components/common/` atoms: `BaseButton BaseInput BaseSelect BaseLookupSelect BaseTextarea BaseToggle BaseCheckbox BaseRadio BaseCard BaseBadge BaseSkeleton BaseDrawer BaseModal BaseConfirmDialog BaseDropdown BaseTableActions BaseAccordion BaseBreadcrumbs BasePageHeader`. Do not hand-roll equivalents.
 
 1. **CRUD = `BaseDrawer`** (props `v-model`, `title`, `subtitle`; slots `default`/`footer`/`header`) or a full page. **Never `BaseModal` for create/edit.** Modals are only for delete confirmation, blind drops and payment-split calculators.
 2. **Delete = `BaseConfirmDialog`** before any `DELETE`. Row actions: visible Show/Edit/Delete/Print icons; everything else (WhatsApp, Void, Duplicate, Export) in the `ri-more-fill` dropdown (`BaseTableActions`).
 3. **Loading = `BaseSkeleton`** shaped like the content. No blank screens, no spinner-only pages.
-4. **Entity pickers = searchable `BaseSelect`** (300 ms debounce, paginated from the API). No raw `<select>` for business entities.
+4. **Entity pickers = `BaseLookupSelect`** (`resource`, optional `filters`, `static-options`, `value-field`, `@select` for the chosen record). It searches and pages on the server through `/api/v1/lookups/{resource}`; never fetch a whole list to fill a dropdown. Defaults and single records: `useLookupApi()` (`first`, `byId`, `list`, `defaultWarehouseId`), called in setup. New source: add a row in `backend/internal/lookups/resources.go` and its name to `LookupResource`. `BaseSelect` is for fixed choices only (status, currency, payment method). No raw `<select>` for business entities.
 5. **Network = `useApi` only** (`api.get/post/put/delete`, returns `{success,data,meta,error}`; it adds Bearer + `X-Branch-ID` and handles refresh). Surface failures with a toast. **Do not add mock fallback data or silent `catch`**: a populated screen that is really mock data is a correctness bug in an ERP. (Legacy pages still have some; remove when touching them.)
 6. **Permissions:** gate buttons with `v-can` / `usePermissions().can('domain:resource:action')`, using exactly the strings in the backend seed. Hiding is UX only; the server must also enforce (`invostar-rbac`).
 7. **TypeScript:** `<script setup lang="ts">`, interfaces for every DTO, no `any` (`useApi` still exports `ApiResponse<T = any>`; always pass `T`). Money/quantity values arrive as strings or decimals: never do arithmetic with JS `Number` on stored amounts; use integer minor units or a decimal helper, and display-format only at the edge.

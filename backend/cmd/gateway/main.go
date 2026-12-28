@@ -20,6 +20,7 @@ import (
 	"github.com/invostar/invostar/internal/catalog"
 	"github.com/invostar/invostar/internal/crm"
 	"github.com/invostar/invostar/internal/inventory"
+	"github.com/invostar/invostar/internal/lookups"
 	"github.com/invostar/invostar/internal/onboarding"
 	"github.com/invostar/invostar/internal/pos"
 	"github.com/invostar/invostar/internal/procurement"
@@ -239,6 +240,9 @@ func main() {
 	supportHandler := support.NewHandler(pool, authHandler.AuthMiddleware).WithRedis(rdb)
 	supportHandler.StartHub(context.Background())
 	r.Mount("/api/v1/support", supportHandler.Routes())
+
+	lookupsHandler := lookups.NewHandler(pool, authHandler.AuthMiddleware)
+	r.Mount("/api/v1/lookups", lookupsHandler.Routes())
 
 	settingsHandler := settings.NewHandler(pool, authHandler.AuthMiddleware)
 	r.Mount("/api/v1/settings", settingsHandler.Routes())

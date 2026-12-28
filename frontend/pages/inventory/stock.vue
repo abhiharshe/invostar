@@ -151,10 +151,11 @@
           />
 
           <div class="w-60">
-            <BaseSelect
+            <BaseLookupSelect
               v-model="selectedWarehouseId"
-              :options="warehouseFilterOptions"
-              placeholder="All Warehouses"
+              resource="warehouses"
+              :filters="{ branch_id: scopedBranchId }"
+              :static-options="allWarehousesOption"
               @update:model-value="fetchStockMatrix"
             />
           </div>
@@ -333,18 +334,18 @@
               {{ drawerError }}
             </div>
 
-            <BaseSelect
+            <BaseLookupSelect
               v-model="adjustmentForm.warehouse_id"
               label="Target Warehouse Location"
-              :options="adjustmentWarehouseOptions"
+              resource="warehouses"
               placeholder="Select warehouse..."
               required
             />
 
-            <BaseSelect
+            <BaseLookupSelect
               v-model="adjustmentForm.variant_id"
               label="Product SKU / Variant"
-              :options="variantSelectOptions"
+              resource="variants"
               placeholder="Search SKU or product name..."
               required
             />
@@ -493,6 +494,7 @@ import { useBrandingStore } from '~/stores/branding'
 import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useRouter } from '#imports'
 import { useApi } from '~/composables/useApi'
+import { useLookupApi } from '~/composables/useLookup'
 import { useAuthStore } from '~/stores/auth'
 import { usePermissions } from '~/composables/usePermissions'
 import BasePageHeader from '~/components/common/BasePageHeader.vue'
@@ -529,6 +531,7 @@ definePageMeta({
 
 const router = useRouter()
 const api = useApi()
+const lookups = useLookupApi()
 const authStore = useAuthStore()
 const { can } = usePermissions()
 
@@ -545,8 +548,6 @@ const selectedWarehouseId = ref<string | number>('')
 const onlyLowStock = ref(false)
 
 const stockItems = ref<any[]>([])
-const warehouses = ref<any[]>([])
-const catalogProducts = ref<any[]>([])
 const expiringBatches = ref<StockBatchDto[]>([])
 
 const isBatchesDrawerOpen = ref(false)
@@ -577,68 +578,10 @@ const reasonCodeOptions: SelectOption[] = [
   { value: 'surplus', label: 'Surplus Intake Found' },
 ]
 
-const warehouseFilterOptions = computed<SelectOption[]>(() => {
-  const activeBranchId = authStore.activeBranch?.id
-  const activeList = warehouses.value.filter((w) => w.is_active !== false)
-  const scopedList = scopeToActiveBranch.value && activeBranchId
-    ? activeList.filter((w) => w.branch_id === activeBranchId)
-    : activeList
-
-  return [
-    {
-      value: '',
-      label: scopeToActiveBranch.value && activeBranchId
-        ? `All ${authStore.branchName} Warehouses`
-        : 'All Organization Warehouses',
-    },
-    ...scopedList.map((w) => ({
-      value: w.id,
-      label: w.name,
-      sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-    })),
-  ]
-})
-
-const adjustmentWarehouseOptions = computed<SelectOption[]>(() => {
-  const activeBranchId = authStore.activeBranch?.id
-  const active = warehouses.value.filter((w) => w.is_active !== false)
-  const sorted = [...active].sort((a, b) => {
-    const aMatch = activeBranchId && a.branch_id === activeBranchId ? 0 : 1
-    const bMatch = activeBranchId && b.branch_id === activeBranchId ? 0 : 1
-    return aMatch - bMatch || String(a.name).localeCompare(String(b.name))
-  })
-  return sorted.map((w) => ({
-    value: w.id,
-    label: w.name,
-    sublabel: `${w.code} • ${w.branch_name || 'Unassigned'}`,
-  }))
-})
-
-const variantSelectOptions = computed<SelectOption[]>(() => {
-  const map = new Map<string, SelectOption>()
-
-  for (const prod of catalogProducts.value) {
-    for (const v of prod.variants || []) {
-      map.set(v.id, {
-        value: v.id,
-        label: `${v.sku} — ${prod.name}`,
-        sublabel: `${v.variant_name || 'Standard'} • Base UOM: ${prod.base_uom || 'PCS'}`,
-      })
-    }
-  }
-
-  for (const st of stockItems.value) {
-    if (!map.has(st.variant_id)) {
-      map.set(st.variant_id, {
-        value: st.variant_id,
-        label: `${st.sku} — ${st.product_name}`,
-        sublabel: `${st.variant_name || 'Standard'} • On hand: ${st.quantity_on_hand} ${st.base_uom}`,
-      })
-    }
-  }
-
-  return Array.from(map.values())
-})
+const scopedBranchId = computed(() => (scopeToActiveBranch.value ? authStore.activeBranch?.id : undefined))
+const allWarehousesOption = computed<SelectOption[]>(() => [
+  { value: '', label: scopedBranchId.value ? `All ${authStore.branchName} Warehouses` : 'All Organization Warehouses' },
+])
 
 const selectedPairStock = computed(() => {
   if (!adjustmentForm.warehouse_id || !adjustmentForm.variant_id) return null
@@ -649,19 +592,6 @@ const selectedPairStock = computed(() => {
 
 function showBanner(type: 'success' | 'error', message: string) {
   feedbackBanner.value = { type, message }
-}
-
-async function fetchLookups() {
-  const [whRes, prodRes] = await Promise.all([
-    api.get<any[]>('/settings/warehouses'),
-    api.get<any[]>('/catalog/products?status=active'),
-  ])
-  if (whRes?.success && Array.isArray(whRes.data)) {
-    warehouses.value = whRes.data
-  }
-  if (prodRes?.success && Array.isArray(prodRes.data)) {
-    catalogProducts.value = prodRes.data
-  }
 }
 
 async function fetchStockMatrix() {
@@ -740,18 +670,15 @@ function openQuickAdjust(item: any) {
   isAdjustmentDrawerOpen.value = true
 }
 
-function openHeaderAdjustDrawer() {
+async function openHeaderAdjustDrawer() {
   drawerError.value = ''
-  const defaultWh =
-    (selectedWarehouseId.value ? String(selectedWarehouseId.value) : '') ||
-    adjustmentWarehouseOptions.value[0]?.value ||
-    ''
-  adjustmentForm.warehouse_id = defaultWh
-  adjustmentForm.variant_id = variantSelectOptions.value[0]?.value || ''
+  adjustmentForm.warehouse_id = selectedWarehouseId.value
+  adjustmentForm.variant_id = ''
   adjustmentForm.reason_code = 'count_variance'
   adjustmentForm.quantity = '1'
   adjustmentForm.notes = ''
   isAdjustmentDrawerOpen.value = true
+  adjustmentForm.warehouse_id ||= await lookups.defaultWarehouseId(authStore.activeBranch?.id)
 }
 
 function openSkuLedger(item: any) {
@@ -902,10 +829,10 @@ function exportStock() {
 
 watch(
   () => [scopeToActiveBranch.value, authStore.activeBranch?.id],
-  () => {
-    if (selectedWarehouseId.value) {
-      const stillValid = warehouseFilterOptions.value.some((o) => o.value === selectedWarehouseId.value)
-      if (!stillValid) selectedWarehouseId.value = ''
+  async () => {
+    if (selectedWarehouseId.value && scopedBranchId.value) {
+      const warehouse = await lookups.byId('warehouses', String(selectedWarehouseId.value))
+      if (warehouse?.data?.branch_id !== scopedBranchId.value) selectedWarehouseId.value = ''
     }
     fetchStockMatrix()
   }
@@ -916,6 +843,6 @@ watch(onlyLowStock, () => {
 })
 
 onMounted(async () => {
-  await Promise.all([fetchLookups(), fetchStockMatrix(), fetchExpiringBatches()])
+  await Promise.all([fetchStockMatrix(), fetchExpiringBatches()])
 })
 </script>

@@ -1536,6 +1536,10 @@ func (h *Handler) ConvertQuotationToInvoice(w http.ResponseWriter, r *http.Reque
 			return
 		}
 
+		if err := CheckQuotationValidityTx(ctx, tx, orgID, qID); err != nil {
+			writeLookupError(w, err, "converting quotation", "quotation_id", qID, "organization_id", orgID)
+			return
+		}
 		if err := requireUninvoiced(ctx, tx, orgID, qID); err != nil {
 			writeLookupError(w, err, "converting quotation", "quotation_id", qID, "organization_id", orgID)
 			return

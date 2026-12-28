@@ -63,8 +63,8 @@
 
     <!-- Ticket Queue -->
     <div class="space-y-6">
-      <BaseCard class="p-6">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+      <BaseCard :padded="false">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-4 pt-4">
           <div>
             <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
               Support Ticket Queue
@@ -76,60 +76,60 @@
 
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 mb-4">
-          <BaseInput v-model="searchQuery" placeholder="Search title, number, reporter..." class="w-64" />
-          <select v-model="statusFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
-            <option value="all">All Statuses</option>
-            <option v-for="st in TICKET_STATUSES" :key="st.value" :value="st.value">{{ st.label }}</option>
-          </select>
-          <select v-model="priorityFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
-            <option value="all">All Priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-          <select v-model="categoryFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
-            <option value="all">All Categories</option>
-            <option v-for="c in TICKET_CATEGORIES" :key="c.value" :value="c.value">{{ c.label }}</option>
-          </select>
-          <select v-model="assigneeFilter" class="text-xs rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-2 focus:border-primary focus:outline-none">
-            <option value="all">Anyone</option>
-            <option value="me">Assigned to me</option>
-            <option value="unassigned">Unassigned</option>
-            <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.full_name }}</option>
-          </select>
-          <BaseButton variant="secondary" size="sm" :loading="isLoadingTickets" @click="fetchTickets">
-            <i class="ri-refresh-line mr-1" />
+        <div class="p-4 flex flex-wrap items-center gap-4 border-b border-neutral-200 dark:border-neutral-800">
+          <BaseInput v-model="searchQuery" placeholder="Search title, number, reporter..." class="w-full sm:w-80" />
+          <div class="w-40">
+            <BaseSelect v-model="statusFilter" :options="[{ value: 'all', label: 'All Statuses' }, ...TICKET_STATUSES]" :searchable="false" />
+          </div>
+          <div class="w-40">
+            <BaseSelect v-model="priorityFilter" :options="priorityOptions" :searchable="false" />
+          </div>
+          <div class="w-48">
+            <BaseSelect v-model="categoryFilter" :options="[{ value: 'all', label: 'All Categories' }, ...TICKET_CATEGORIES]" :searchable="false" />
+          </div>
+          <div class="w-48">
+            <BaseLookupSelect v-model="assigneeFilter" resource="assignees" :static-options="assigneeOptions" />
+          </div>
+          <BaseButton variant="outline" size="sm" icon="ri-refresh-line" :loading="isLoadingTickets" @click="fetchTickets">
             Refresh
           </BaseButton>
         </div>
 
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead class="bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
+            <thead class="bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-200 dark:border-neutral-800 text-neutral-500 uppercase tracking-wider">
               <tr>
-                <th class="py-2 px-4 font-medium">Ticket #</th>
-                <th class="py-2 px-4 font-medium">Title & Category</th>
-                <th class="py-2 px-4 font-medium">Source</th>
-                <th class="py-2 px-4 font-medium">Priority</th>
-                <th class="py-2 px-4 font-medium">Assigned To</th>
-                <th class="py-2 px-4 font-medium">SLA Target</th>
-                <th class="py-2 px-4 font-medium text-center">Status</th>
-                <th class="py-2 px-4 font-medium text-right">Actions</th>
+                <th class="py-4 px-6 font-medium">Ticket #</th>
+                <th class="py-4 px-6 font-medium">Title & Category</th>
+                <th class="py-4 px-6 font-medium">Source</th>
+                <th class="py-4 px-6 font-medium">Priority</th>
+                <th class="py-4 px-6 font-medium">Assigned To</th>
+                <th class="py-4 px-6 font-medium">SLA Target</th>
+                <th class="py-4 px-6 font-medium">Status</th>
+                <th class="py-4 px-6 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+              <tr v-if="isLoadingTickets">
+                <td colspan="8" class="py-4 px-6"><BaseSkeleton variant="table-row" :count="5" /></td>
+              </tr>
+              <tr v-else-if="tickets.length === 0">
+                <td colspan="8" class="py-8 text-center text-neutral-400">
+                  <i class="ri-customer-service-2-line text-3xl mb-2 block" />
+                  <span>No tickets found matching your search or filters.</span>
+                </td>
+              </tr>
               <tr
+                v-else
                 v-for="t in tickets"
                 :key="t.id"
-                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer transition-colors"
+                class="hover:bg-neutral-50 dark:hover:bg-neutral-800/30 cursor-pointer transition-colors"
                 @click="openTicketDrawer(t)"
               >
-                <td class="py-2 px-4 font-mono font-medium text-primary">
+                <td class="py-4 px-6 font-mono font-semibold text-neutral-900 dark:text-neutral-100">
                   {{ t.ticket_number }}
                 </td>
-                <td class="py-2 px-4">
+                <td class="py-4 px-6">
                   <div class="font-medium text-neutral-900 dark:text-neutral-100">
                     {{ t.title }}
                   </div>
@@ -137,13 +137,13 @@
                     {{ t.category }}
                   </div>
                 </td>
-                <td class="py-2 px-4">
+                <td class="py-4 px-6">
                   <span class="inline-flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400">
                     <i :class="t.source === 'email' ? 'ri-mail-line text-emerald-500' : 'ri-user-line text-primary'" />
                     {{ t.source === 'email' ? 'Email' : 'Internal Staff' }}
                   </span>
                 </td>
-                <td class="py-2 px-4">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="t.priority === 'urgent' ? 'danger' : t.priority === 'high' ? 'warning' : 'neutral'"
                     size="sm"
@@ -151,23 +151,23 @@
                     {{ t.priority.toUpperCase() }}
                   </BaseBadge>
                 </td>
-                <td class="py-2 px-4 text-neutral-700 dark:text-neutral-300 font-medium">
+                <td class="py-4 px-6 text-neutral-700 dark:text-neutral-300 font-medium">
                   {{ t.assigned_to || 'Unassigned' }}
                 </td>
-                <td class="py-2 px-4 font-mono text-xs">
+                <td class="py-4 px-6 font-mono text-xs">
                   <span :class="isOverdue(t.sla_due_at) ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-neutral-500'">
                     {{ formatTime(t.sla_due_at) }}
                   </span>
                 </td>
-                <td class="py-2 px-4 text-center">
+                <td class="py-4 px-6">
                   <BaseBadge
                     :variant="t.status === 'resolved' || t.status === 'closed' ? 'success' : t.status === 'in_progress' ? 'warning' : 'neutral'"
                     size="sm"
-                  >
+                   dot>
                     {{ statusLabel(t.status) }}
                   </BaseBadge>
                 </td>
-                <td class="py-2 px-4 text-right">
+                <td class="py-4 px-6 text-right">
                   <BaseButton variant="ghost" size="sm" @click.stop="openTicketDrawer(t)">
                     <i class="ri-arrow-right-s-line" />
                   </BaseButton>
@@ -183,7 +183,6 @@
       v-model="showTicketDrawer"
       :ticket="activeTicket"
       :comments="activeComments"
-      :assignees="assignees"
       :busy="isUpdatingTicket"
       :posting="isPostingComment"
       :error="drawerError"
@@ -194,7 +193,6 @@
 
     <TicketCreateDrawer
       v-model="showCreateModal"
-      :assignees="assignees"
       :submitting="isSubmittingTicket"
       :error="createError"
       @submit="submitNewTicket"
@@ -205,7 +203,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
-import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Assignee, type Ticket, type TicketComment } from '~/utils/supportTypes'
+import { TICKET_CATEGORIES, TICKET_STATUSES, statusLabel, type Ticket, type TicketComment } from '~/utils/supportTypes'
 import { avgResolutionMinutes, slaCompliancePercent, formatDuration } from '~/utils/supportKpis'
 import { useToast } from '~/composables/useToast'
 import { useTicketsStore } from '~/stores/tickets'
@@ -222,6 +220,18 @@ const statusFilter = ref('all')
 const priorityFilter = ref('all')
 const categoryFilter = ref('all')
 const assigneeFilter = ref('all')
+const priorityOptions = [
+  { value: 'all', label: 'All Priorities' },
+  { value: 'urgent', label: 'Urgent' },
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+]
+const assigneeOptions = [
+  { value: 'all', label: 'Anyone' },
+  { value: 'me', label: 'Assigned to me' },
+  { value: 'unassigned', label: 'Unassigned' },
+]
 const searchQuery = ref('')
 const showTicketDrawer = ref(false)
 const showCreateModal = ref(false)
@@ -233,7 +243,7 @@ const isSubmittingTicket = ref(false)
 const drawerError = ref('')
 const createError = ref('')
 
-const { tickets, kpiTickets, assignees, commentsMap } = storeToRefs(ticketsStore)
+const { tickets, kpiTickets, commentsMap } = storeToRefs(ticketsStore)
 
 const activeTicket = ref<Ticket | null>(null)
 
@@ -290,11 +300,6 @@ const fetchTickets = async () => {
   } finally {
     isLoadingTickets.value = false
   }
-}
-
-const fetchAssignees = async () => {
-  const res = await api.get<Assignee[]>('/support/assignees')
-  if (res.success && Array.isArray(res.data)) assignees.value = res.data
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -414,7 +419,6 @@ const formatTime = (iso: string) => {
 
 onMounted(() => {
   fetchTickets()
-  fetchAssignees()
   const token = authStore.tokens?.access_token
   if (token) ticketsStore.connectWS(token)
 })
