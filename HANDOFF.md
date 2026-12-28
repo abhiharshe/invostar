@@ -1,12 +1,16 @@
 # Handoff
 
-## Current: PR #6 open (2026-12-26), `feat/separate-procurement-pages` into `invostar-v2`
+## Current: `fix/report-periods` (2026-12-28), stacked on PR #6's branch, pushed, no PR yet
+P&L fiscal year picker, "Today's POS Orders" home card, and save buttons that wait for prices. Details at the top of `PROJECT_STATE.md`. PR #6 is unchanged and waiting for the user to merge.
+Next: debit note tax, blocked on the accountant's answer (own account for purchase tax, or keep it in the inventory value).
+
+## PR #6 open (2026-12-26), `feat/separate-procurement-pages` into `invostar-v2`
 - **Branches:** `invostar-v2` is the default branch. The old `main` (NestJS/Next.js billing app) is kept as the tag `archive/old-billing-app`. All other merged branches were deleted. After PR #6 merges, delete `feat/separate-procurement-pages` and the local `backup/before-recommit`.
 - **PRs 1-5 merged:** colour schemes and team chat removal, POS calculator, year-end close guards, database backup, product variants and POS scan fix.
 - **Verified:** `make test-backend-db` 31 packages ok (`-race`), Vitest 134/134, `nuxt build` ok, Playwright 41/41 on isolated stacks with a production build.
 - **Dev DB** `db_invostar` is at migration 28, the latest. There is no migration 18.
 - **Run backend DB tests with** `TEST_PG_URL=postgres://ninethree@localhost:5432 make test-backend-db DB_SSLMODE=disable`: the inline comment on `.env` line 43 breaks `TestDatabaseBackupPostgres` under `make`.
-- **Noticed, not fixed:** saving a quotation while a product price is loading shows a message that disappears once the price arrives, and nothing is saved. Other open items are in `PROJECT_STATE.md`.
+- Open items are in `PROJECT_STATE.md`.
 
 Everything below is history: branch names, commit states and migration numbers there are out of date.
 
