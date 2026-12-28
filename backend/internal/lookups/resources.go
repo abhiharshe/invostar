@@ -219,6 +219,16 @@ var resources = []resource{
 		filters:     map[string]filter{"type": {listFilter, `t.account_type = ANY(?)`}},
 	},
 	{
+		name:        "fiscal-years",
+		permissions: []string{rbac.AccountingReportFinancial},
+		from:        `fiscal_years t`,
+		label:       `t.name`,
+		sublabel:    `to_char(t.start_date, 'YYYY-MM-DD') || ' to ' || to_char(t.end_date, 'YYYY-MM-DD') || ' • ' || INITCAP(t.status)`,
+		code:        `t.code`,
+		search:      []string{`t.name`, `t.code`},
+		order:       `t.start_date DESC, t.id`,
+	},
+	{
 		name:     "promotions",
 		from:     `promotions t`,
 		label:    `t.name`,

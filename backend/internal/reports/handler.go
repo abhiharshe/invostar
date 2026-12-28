@@ -1278,11 +1278,32 @@ func (h *Handler) GetTaxNetLiability(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetProfitAndLoss returns income statement report. Year-end closing entries are left out: they move
-// a year's profit to retained earnings and would bring every closed year to zero.
+// a year's profit to retained earnings and would bring every closed year to zero. ?fiscal_year_id= limits it to entries dated in that year.
 func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
+
+		// Nil bounds mean all time.
+		period := "All time"
+		var from, to *time.Time
+		if raw := r.URL.Query().Get("fiscal_year_id"); raw != "" {
+			yearID, err := uuid.Parse(raw)
+			if err != nil {
+				response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid fiscal year ID")
+				return
+			}
+			err = h.db.QueryRow(ctx, `SELECT name, start_date, end_date FROM fiscal_years WHERE id = $1 AND organization_id = $2`,
+				yearID, orgID).Scan(&period, &from, &to)
+			if errors.Is(err, pgx.ErrNoRows) {
+				response.Error(w, http.StatusNotFound, "NOT_FOUND", "Fiscal year not found")
+				return
+			}
+			if err != nil {
+				reportDBError(w, "loading fiscal year", err, orgID)
+				return
+			}
+		}
 
 		var rev, cogs decimal.Decimal
 		if err := h.db.QueryRow(ctx, `
@@ -1290,8 +1311,10 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
 			JOIN journal_entries je ON je.id = jl.journal_entry_id
-			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'revenue'
-		`, orgID, accounting.RefTypeYearEndClose).Scan(&rev); err != nil {
+			WHERE a.organization_id = $1 AND je.reference_type <> $2
+			  AND ($3::date IS NULL OR je.entry_date BETWEEN $3 AND $4)
+			  AND a.account_type = 'revenue'
+		`, orgID, accounting.RefTypeYearEndClose, from, to).Scan(&rev); err != nil {
 			reportDBError(w, "summing revenue", err, orgID)
 			return
 		}
@@ -1300,8 +1323,10 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
 			JOIN journal_entries je ON je.id = jl.journal_entry_id
-			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_number LIKE '5%'
-		`, orgID, accounting.RefTypeYearEndClose).Scan(&cogs); err != nil {
+			WHERE a.organization_id = $1 AND je.reference_type <> $2
+			  AND ($3::date IS NULL OR je.entry_date BETWEEN $3 AND $4)
+			  AND a.account_number LIKE '5%'
+		`, orgID, accounting.RefTypeYearEndClose, from, to).Scan(&cogs); err != nil {
 			reportDBError(w, "summing COGS", err, orgID)
 			return
 		}
@@ -1312,9 +1337,11 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 			FROM journal_lines jl
 			JOIN accounts a ON a.id = jl.account_id
 			JOIN journal_entries je ON je.id = jl.journal_entry_id
-			WHERE a.organization_id = $1 AND je.reference_type <> $2 AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
+			WHERE a.organization_id = $1 AND je.reference_type <> $2
+			  AND ($3::date IS NULL OR je.entry_date BETWEEN $3 AND $4)
+			  AND a.account_type = 'expense' AND a.account_number NOT LIKE '5%'
 			GROUP BY a.name
-		`, orgID, accounting.RefTypeYearEndClose)
+		`, orgID, accounting.RefTypeYearEndClose, from, to)
 		if err != nil {
 			reportDBError(w, "summing operating expenses", err, orgID)
 			return
@@ -1335,7 +1362,7 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 		}
 
 		response.JSON(w, http.StatusOK, h.service.CalculateProfitAndLoss(
-			"All time", rev, decimal.Zero, decimal.Zero, cogs, decimal.Zero, decimal.Zero, opexMap, decimal.Zero))
+			period, rev, decimal.Zero, decimal.Zero, cogs, decimal.Zero, decimal.Zero, opexMap, decimal.Zero))
 		return
 	}
 

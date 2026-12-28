@@ -6,7 +6,7 @@ export type LookupResource =
   | 'products' | 'variants' | 'categories' | 'brands' | 'uoms'
   | 'customers' | 'vendors' | 'branches' | 'warehouses' | 'registers'
   | 'roles' | 'assignees' | 'tax-categories' | 'tax-groups' | 'accounts'
-  | 'promotions' | 'invoices' | 'purchase-orders'
+  | 'fiscal-years' | 'promotions' | 'invoices' | 'purchase-orders'
 
 export interface LookupOption<D = Record<string, unknown>> {
   id: string

@@ -238,12 +238,12 @@ const kpis = ref<KPI[]>([
     iconColor: 'text-emerald-600 dark:text-emerald-400',
   },
   {
-    label: 'POS Register Orders',
+    label: "Today's POS Orders",
     value: '—',
     trendText: '',
     trendVariant: 'success',
     trendIcon: 'ri-arrow-up-line',
-    context: 'Completed POS sales',
+    context: 'Completed at the register',
     icon: 'ri-shopping-bag-3-line',
     iconBg: 'bg-primary-surface dark:bg-primary/20',
     iconColor: 'text-primary dark:text-neutral-100',
@@ -352,6 +352,10 @@ async function fetchTodaySales() {
     const res = await api.get<any>('/reports/sales/daily')
     if (res?.success && res.data?.gross_sales !== undefined) {
       kpis.value[0].value = money(res.data.gross_sales)
+      kpis.value[1].value = `${res.data.pos_order_count} Orders`
+      if (res.data.pos_order_count > 0) {
+        kpis.value[1].context = `Avg basket: ${money(res.data.pos_average_order_value)}`
+      }
     }
   } catch (err) {
     console.warn("Today's sales fetch error:", err)
@@ -364,13 +368,6 @@ async function fetchDashboardData() {
     const res = await api.get<any>('/reports/dashboard')
     if (res?.success && res.data) {
       const d = res.data
-      const summary = d.summary || {}
-      if (summary.transaction_count !== undefined) {
-        kpis.value[1].value = `${summary.transaction_count} Checkouts`
-        if (Number(summary.average_transaction_value) > 0) {
-          kpis.value[1].context = `Avg basket: ${money(summary.average_transaction_value)}`
-        }
-      }
       if (d.low_stock_skus !== undefined) {
         kpis.value[2].value = `${d.low_stock_skus} Items`
       }

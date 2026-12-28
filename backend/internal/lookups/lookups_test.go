@@ -31,6 +31,7 @@ func TestRoutePermissions(t *testing.T) {
 			"GET /tax-categories":  {rbac.TaxRateView},
 			"GET /tax-groups":      {rbac.TaxRateView},
 			"GET /accounts":        {rbac.AccountingJournalView},
+			"GET /fiscal-years":    {rbac.AccountingReportFinancial},
 			"GET /invoices":        {rbac.InvoicingInvoiceView},
 			"GET /purchase-orders": {rbac.ProcurementPoView},
 		},
