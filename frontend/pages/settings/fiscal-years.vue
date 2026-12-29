@@ -50,6 +50,7 @@
       <div
         v-for="fy in fiscalYears"
         :key="fy.id"
+        data-testid="fiscal-year"
         class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg p-5 shadow-xs space-y-4"
       >
         <div class="flex items-center justify-between">
@@ -67,10 +68,22 @@
             </div>
           </div>
 
-          <BaseBadge :variant="fy.is_closed ? 'neutral' : 'success'" size="sm">
-            {{ fy.is_closed ? 'Year Closed' : 'Active Financial Year' }}
-          </BaseBadge>
+          <div class="flex items-center gap-4">
+            <BaseBadge :variant="fy.is_closed ? 'neutral' : 'success'" size="sm">
+              {{ fy.is_closed ? 'Year Closed' : 'Active Financial Year' }}
+            </BaseBadge>
+            <BaseButton
+              v-if="!fy.is_closed && can('accounting:fiscal_year:manage')"
+              variant="outline"
+              size="sm"
+              icon="ri-lock-line"
+              @click="askToClose(fy)"
+            >
+              Close Year
+            </BaseButton>
+          </div>
         </div>
+        <p v-if="closeError?.id === fy.id" role="alert" class="text-xs text-status-danger">{{ closeError?.message }}</p>
 
         <!-- 12 Monthly Periods Grid -->
         <div class="pt-2">
@@ -97,7 +110,7 @@
                 </div>
               </div>
 
-              <div class="mt-2 pt-2 border-t border-neutral-200/60 dark:border-neutral-700/60 flex items-center justify-between text-[11px]">
+              <div v-if="!fy.is_closed" class="mt-2 pt-2 border-t border-neutral-200/60 dark:border-neutral-700/60 flex items-center justify-between text-[11px]">
                 <button
                   type="button"
                   class="text-primary hover:underline cursor-pointer"
@@ -166,6 +179,16 @@
         </div>
       </template>
     </BaseDrawer>
+
+    <BaseConfirmDialog
+      v-model="showCloseDialog"
+      :title="`Close ${yearToClose?.name}?`"
+      :message="`This posts the year-end entry that moves the profit or loss of ${yearToClose?.name} to retained earnings, and locks all of its months. Nothing can be posted to that year afterwards. This cannot be undone.`"
+      confirm-text="Close Year Permanently"
+      variant="danger"
+      :loading="isClosing"
+      @confirm="closeYear"
+    />
   </div>
 </template>
 
@@ -176,12 +199,17 @@ import BaseInput from '~/components/common/BaseInput.vue'
 import BaseButton from '~/components/common/BaseButton.vue'
 import BaseBadge from '~/components/common/BaseBadge.vue'
 import BaseDrawer from '~/components/common/BaseDrawer.vue'
+import BaseConfirmDialog from '~/components/common/BaseConfirmDialog.vue'
+import { usePermissions } from '~/composables/usePermissions'
 
 definePageMeta({
   layout: 'settings',
 })
 
+interface FiscalYearRef { id: string; name: string }
+
 const api = useApi()
+const { can } = usePermissions()
 const fiscalYears = ref<any[]>([])
 const isLoading = ref(false)
 const isSaving = ref(false)
@@ -246,6 +274,33 @@ async function saveFiscalYear() {
     formError.value = messageOf(res, 'The fiscal year was not created')
   }
   isSaving.value = false
+}
+
+const showCloseDialog = ref(false)
+const isClosing = ref(false)
+const yearToClose = ref<FiscalYearRef | null>(null)
+const closeError = ref<{ id: string; message: string } | null>(null)
+
+function askToClose(fy: FiscalYearRef) {
+  yearToClose.value = fy
+  closeError.value = null
+  feedbackMsg.value = ''
+  showCloseDialog.value = true
+}
+
+async function closeYear() {
+  const fy = yearToClose.value
+  if (!fy || isClosing.value) return
+  isClosing.value = true
+  const res = await api.post(`/accounting/fiscal-years/${fy.id}/close`)
+  isClosing.value = false
+  showCloseDialog.value = false
+  if (res.success) {
+    await fetchFiscalYears()
+    feedbackMsg.value = `${fy.name} is closed`
+  } else {
+    closeError.value = { id: fy.id, message: `${fy.name} was not closed: ${messageOf(res, 'the server did not answer')}` }
+  }
 }
 
 async function toggleLock(period: any) {
