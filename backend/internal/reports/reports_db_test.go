@@ -606,6 +606,65 @@ func TestProfitAndLossByFiscalYear(t *testing.T) {
 	}
 }
 
+// The balance sheet includes the chosen day and leaves out everything after it.
+func TestBalanceSheetAsOfDate(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org, other := testdb.NewOrg(t, f.pool), testdb.NewOrg(t, f.pool)
+	svc := accounting.NewService()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	branch := org.BranchID
+	post := func(day, debit, credit, amount string) {
+		t.Helper()
+		on, err := time.Parse(time.DateOnly, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		amt := decimal.RequireFromString(amount)
+		if _, err := svc.PostJournalEntryAtTx(ctx, tx, org.ID, "test", uuid.New(), "test", &branch, []accounting.JournalLine{
+			{AccountID: org.AccountID(t, debit), Debit: amt},
+			{AccountID: org.AccountID(t, credit), Credit: amt},
+		}, on, accounting.PostOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post("2020-03-30", accounting.AcctCash, accounting.AcctOwnerCapital, "1000")
+	post("2020-03-31", accounting.AcctInventory, accounting.AcctPayable, "300") // on the day
+	post("2020-04-01", accounting.AcctPayable, accounting.AcctCash, "120")      // the day after
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(o testdb.Org, query, assets, liabilities, equity string) {
+		t.Helper()
+		bs := f.get(o, "/financial/balance-sheet"+query)
+		wantDec(t, query+" assets", dec(t, bs, "total_assets"), assets)
+		wantDec(t, query+" liabilities", dec(t, bs, "total_liabilities"), liabilities)
+		wantDec(t, query+" equity", dec(t, bs, "total_equity"), equity)
+	}
+	check(org, "?as_of=2020-03-29", "0", "0", "0")
+	check(org, "?as_of=2020-03-30", "1000", "0", "1000")
+	check(org, "?as_of=2020-03-31", "1300", "300", "1000")
+	check(org, "?as_of=2020-04-01", "1180", "180", "1000")
+	check(org, "", "1180", "180", "1000")
+	check(other, "?as_of=2020-04-01", "0", "0", "0")
+	if got := string(f.get(org, "/financial/balance-sheet?as_of=2020-03-31")); !strings.Contains(got, `"as_of_date":"2020-03-31T`) {
+		t.Errorf("as_of_date is not the chosen day: %s", got)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/financial/balance-sheet?as_of=31-03-2020", nil)
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: org.ID, UserID: org.UserID}))
+	rr := httptest.NewRecorder()
+	f.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("malformed date: status %d, want 400", rr.Code)
+	}
+}
+
 func TestTaxRankingAndHoursDeductReturns(t *testing.T) {
 	f := newReportFixture(t)
 	ctx := context.Background()

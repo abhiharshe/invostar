@@ -1372,11 +1372,23 @@ func (h *Handler) GetProfitAndLoss(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, h.pnlReport)
 }
 
-// GetBalanceSheet returns the balance sheet financial statement.
+// GetBalanceSheet returns the balance sheet financial statement. ?as_of=YYYY-MM-DD leaves out entries
+// dated after that day; without it every posted entry counts.
 func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
 	if h.db != nil {
 		orgID := getOrganizationID(r)
 		ctx := r.Context()
+
+		asOf := time.Now().UTC()
+		var cutoff *time.Time
+		if raw := r.URL.Query().Get("as_of"); raw != "" {
+			day, err := time.Parse(time.DateOnly, raw)
+			if err != nil {
+				response.Error(w, http.StatusBadRequest, "INVALID_DATE", "as_of must be a date (YYYY-MM-DD)")
+				return
+			}
+			asOf, cutoff = day, &day
+		}
 
 		curAssets := make(map[string]decimal.Decimal)
 		nonCurAssets := make(map[string]decimal.Decimal)
@@ -1390,10 +1402,11 @@ func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
 			           ELSE (jl.credit - jl.debit)
 			       END), 0) AS balance
 			FROM accounts a
-			LEFT JOIN journal_lines jl ON jl.account_id = a.id
+			LEFT JOIN (journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id)
+			       ON jl.account_id = a.id AND ($2::date IS NULL OR je.entry_date <= $2)
 			WHERE a.organization_id = $1
 			GROUP BY a.id, a.account_number, a.name, a.account_type
-		`, orgID)
+		`, orgID, cutoff)
 		if err != nil {
 			reportDBError(w, "querying balance sheet", err, orgID)
 			return
@@ -1433,7 +1446,7 @@ func (h *Handler) GetBalanceSheet(w http.ResponseWriter, r *http.Request) {
 		// Equity is still the balancing figure (assets less liabilities), not read from the equity
 		// and revenue/expense accounts; see PROJECT_STATE.md.
 		response.JSON(w, http.StatusOK, h.service.CalculateBalanceSheet(
-			time.Now().UTC(), curAssets, nonCurAssets, decimal.Zero, curLiab, nonCurLiab,
+			asOf, curAssets, nonCurAssets, decimal.Zero, curLiab, nonCurLiab,
 			decimal.Zero, decimal.Zero, totalAsset.Sub(totalLiab)))
 		return
 	}

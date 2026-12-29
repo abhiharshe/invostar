@@ -39,6 +39,20 @@ test.describe('Report periods', () => {
     await expect(page.getByText('were posted in this fiscal year')).toBeHidden()
   })
 
+  test('the balance sheet can be read as of a past date', async ({ page }) => {
+    await login(page)
+    await page.goto('/reports')
+    await page.waitForLoadState('networkidle')
+    await page.getByRole('button', { name: /Double-Entry Financials/ }).click()
+    const date = page.locator('input[type="date"]')
+    const answer = page.waitForResponse((r) => r.url().includes('/financial/balance-sheet?as_of=2001-01-31'))
+    await date.fill('2001-01-31')
+    expect((await answer).status()).toBe(200)
+    await expect(page.getByText('No balances had been posted by this date.')).toBeVisible()
+    await date.fill('')
+    await expect(page.getByText('had been posted by this date')).toBeHidden()
+  })
+
   test("the home page counts today's POS orders only", async ({ page }) => {
     const headers = await login(page)
     const daily = (await (await page.request.get('/api/v1/reports/sales/daily', { headers })).json()).data

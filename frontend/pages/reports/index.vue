@@ -754,9 +754,12 @@
           <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
             Balance Sheet Position
           </h4>
+          <BaseInput v-model="balanceDate" type="date" label="As of" hint="Leave empty to include every posted entry." />
 
-          <p v-if="!balance || !hasBalance" class="py-6 text-center text-xs text-neutral-500">
-            No balances have been posted to the ledger yet.
+          <BaseSkeleton v-if="balanceLoading" class="h-32 w-full" />
+          <p v-else-if="balanceError" class="py-6 text-center text-xs text-status-danger" role="alert">{{ balanceError }}</p>
+          <p v-else-if="!balance || !hasBalance" class="py-6 text-center text-xs text-neutral-500">
+            {{ balanceDate ? 'No balances had been posted by this date.' : 'No balances have been posted to the ledger yet.' }}
           </p>
           <div v-else class="space-y-4 text-xs divide-y divide-neutral-200 dark:divide-neutral-800">
             <div class="pt-2 space-y-2">
@@ -1009,6 +1012,9 @@ const pnlYear = ref('') // fiscal year id; empty means all time
 const pnlLoading = ref(false)
 const pnlError = ref('')
 const balance = ref<BalanceSheet | null>(null)
+const balanceDate = ref('') // YYYY-MM-DD; empty means every posted entry
+const balanceLoading = ref(false)
+const balanceError = ref('')
 
 const summary = computed(() => dashboard.value?.summary ?? null)
 // Without a posted cost the margin would read 100%, which says nothing.
@@ -1082,6 +1088,22 @@ async function loadPnl() {
   }
 }
 
+let balanceSequence = 0
+async function loadBalance() {
+  const sequence = ++balanceSequence
+  balanceLoading.value = true
+  balanceError.value = ''
+  try {
+    const query = balanceDate.value ? `?as_of=${encodeURIComponent(balanceDate.value)}` : ''
+    const report = await fetchReport<BalanceSheet>(`financial/balance-sheet${query}`)
+    if (sequence === balanceSequence) balance.value = report ?? null
+  } catch (err) {
+    if (sequence === balanceSequence) balanceError.value = errorMessage(err)
+  } finally {
+    if (sequence === balanceSequence) balanceLoading.value = false
+  }
+}
+
 const loaders: Record<string, () => Promise<void>> = {
   sales: async () => {
     const [t, h] = await Promise.all([
@@ -1117,8 +1139,7 @@ const loaders: Record<string, () => Promise<void>> = {
     tax.value = (await fetchReport<TaxLiability>('tax/net-liability')) ?? null
   },
   financial: async () => {
-    const [b] = await Promise.all([fetchReport<BalanceSheet>('financial/balance-sheet'), loadPnl()])
-    balance.value = b ?? null
+    await Promise.all([loadBalance(), loadPnl()])
   },
   audit: async () => {},
 }
@@ -1209,6 +1230,7 @@ const printSlip = () => window.print()
 
 watch(activeTab, loadTab)
 watch(pnlYear, loadPnl)
+watch(balanceDate, loadBalance)
 
 onMounted(() => {
   branding.load()
