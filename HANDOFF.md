@@ -1,6 +1,9 @@
 # Handoff
 
-## Current: `fix/report-periods` (2026-12-28), stacked on PR #6's branch, pushed, no PR yet
+## Current: `feat/year-end-close-button` (2026-12-29), stacked on `fix/report-periods`, pushed, no PR yet
+Close Year button on the Fiscal Years settings page; months of a closed year cannot be reopened.
+
+## `fix/report-periods` (2026-12-28), stacked on PR #6's branch, pushed, no PR yet
 Balance sheet "As of" date, P&L fiscal year picker, "Today's POS Orders" home card, and save buttons that wait for prices. Details at the top of `PROJECT_STATE.md`. PR #6 is unchanged and waiting for the user to merge.
 Next: debit note tax, blocked on the accountant's answer (own account for purchase tax, or keep it in the inventory value).
 

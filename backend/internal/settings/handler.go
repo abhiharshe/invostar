@@ -1616,11 +1616,33 @@ func (h *Handler) TogglePeriodLock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := h.db.Exec(r.Context(), `
-		UPDATE fiscal_periods SET status = $1 WHERE id = $2 AND organization_id = $3
+	// The months of a closed year stay hard-closed; FOR SHARE makes a close in progress finish first.
+	tag, err := h.db.Exec(r.Context(), `
+		WITH y AS (
+			SELECT fy.id FROM fiscal_years fy
+			WHERE fy.organization_id = $3 AND fy.status <> 'closed'
+			  AND fy.id = (SELECT fiscal_year_id FROM fiscal_periods WHERE id = $2 AND organization_id = $3)
+			FOR SHARE
+		)
+		UPDATE fiscal_periods p SET status = $1 FROM y
+		WHERE p.fiscal_year_id = y.id AND p.id = $2 AND p.organization_id = $3
 	`, req.Status, periodID, id.OrganizationID)
 	if err != nil {
-		response.Error(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		fiscalYearDBError(w, "update the accounting period", err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := h.db.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM fiscal_periods WHERE id = $1 AND organization_id = $2)`,
+			periodID, id.OrganizationID).Scan(&exists); err != nil {
+			fiscalYearDBError(w, "read the accounting period", err)
+			return
+		}
+		if exists {
+			response.Error(w, http.StatusConflict, "FISCAL_YEAR_CLOSED", "The fiscal year is closed, so its months cannot be changed")
+		} else {
+			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Accounting period not found")
+		}
 		return
 	}
 

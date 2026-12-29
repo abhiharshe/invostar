@@ -1,5 +1,10 @@
 # Project State & Implementation Specification
 
+## Year-end close button (2026-12-29, `feat/year-end-close-button`)
+- System Settings > Fiscal Years has a Close Year button (`accounting:fiscal_year:manage`) with a confirmation; a refusal shows its reason on that year's card.
+- The months of a closed year can no longer be reopened (`409 FISCAL_YEAR_CLOSED`); a month of another organization is a 404 instead of a silent success. Postings into a closed year were already refused.
+- OPEN: no reopen endpoint; closing writes no `audit_logs` row (the year records who closed it and when).
+
 ## P&L by fiscal year and today's POS orders (2026-12-28, `fix/report-periods`)
 - `GET /reports/financial/pnl?fiscal_year_id=` limits the statement to entries dated in that year (both boundary days included); another organization's year is a 404. Reports > Double-Entry Financials has a Fiscal Year picker over the new `fiscal-years` lookup (needs `accounting:report:financial`).
 - The home card is now "Today's POS Orders": POS sales only, today only. The sales summary carries `pos_order_count` and `pos_average_order_value`; "today" is still the database's day.
@@ -22,7 +27,7 @@
 - A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
 - The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).
 - The accounting page no longer shows a refused reversal as done.
-- OPEN: no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
+- OPEN: no reopen endpoint; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
 
 ## Database backup download (2026-12-26)
 - System Settings > Database Backup (superadmin only). `GET/POST /api/v1/settings/database/backup` returns a `pg_dump` custom-format file and writes a `database.backup` audit row. Restore with `pg_restore --no-owner`.
