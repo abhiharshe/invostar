@@ -1,7 +1,7 @@
 # Handoff
 
 ## Current: `fix/report-periods` (2026-12-28), stacked on PR #6's branch, pushed, no PR yet
-P&L fiscal year picker, "Today's POS Orders" home card, and save buttons that wait for prices. Details at the top of `PROJECT_STATE.md`. PR #6 is unchanged and waiting for the user to merge.
+Balance sheet "As of" date, P&L fiscal year picker, "Today's POS Orders" home card, and save buttons that wait for prices. Details at the top of `PROJECT_STATE.md`. PR #6 is unchanged and waiting for the user to merge.
 Next: debit note tax, blocked on the accountant's answer (own account for purchase tax, or keep it in the inventory value).
 
 ## PR #6 open (2026-12-26), `feat/separate-procurement-pages` into `invostar-v2`
