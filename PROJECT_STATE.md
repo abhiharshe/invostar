@@ -1,11 +1,18 @@
 # Project State & Implementation Specification
 
+## P&L by fiscal year and today's POS orders (2026-12-28, `fix/report-periods`)
+- `GET /reports/financial/pnl?fiscal_year_id=` limits the statement to entries dated in that year (both boundary days included); another organization's year is a 404. Reports > Double-Entry Financials has a Fiscal Year picker over the new `fiscal-years` lookup (needs `accounting:report:financial`).
+- The home card is now "Today's POS Orders": POS sales only, today only. The sales summary carries `pos_order_count` and `pos_average_order_value`; "today" is still the database's day.
+- Quotation and invoice save buttons stay busy until product prices have loaded; a save in that moment used to be dropped without a lasting message.
+- `GET /reports/financial/balance-sheet?as_of=YYYY-MM-DD` leaves out entries dated after that day; the page has an "As of" date (empty = every posted entry). Equity is still assets less liabilities.
+- OPEN: the other reports take no period. Debit note tax waits for the accountant's decision (own account, or inside inventory value as now).
+
 ## Report totals net of returns, and closed years (2026-12-27)
 - Net sales, tax, gross profit and margin (dashboard, daily sales, sales CSV) and the weekly chart now deduct POS returns and credit notes, on the day of the return and in base currency. `returns_amount` is new in the summary. Average basket and units per basket still describe the sales as made.
 - P&L and the cost of sales in the sales summary leave out `year_end_close` entries, so a closed year keeps its figures.
 - The tax liability report deducts tax on POS returns, credit notes and debit notes. Product ranking takes returned units off at the line's price; hourly sales take a refund off the hour of the original sale.
 - The home card "Today's Gross Sales" reads `/reports/sales/daily`; it showed the all-time figure.
-- OPEN: debit notes are created with a total only (no `debit_note_items`), so they reduce no input tax yet, in the report or the ledger; the home card "POS Register Orders" counts invoices too and is all-time; P&L has no fiscal year filter.
+- OPEN: debit notes are created with a total only (no `debit_note_items`), so they reduce no input tax yet, in the report or the ledger.
 
 ## List tables match the Products page (2026-12-26)
 - List tables (sales, procurement, accounting, CRM, support, categories, groups, promotions, variants, settings) use the Products table layout: flush card, toolbar on top, `py-4 px-6` cells, table-row skeleton, icon empty state. Reference: `pages/inventory/index.vue`.
@@ -15,7 +22,7 @@
 - A fiscal year closes only after its end date has passed in UTC and in the organization's time zone (`409 FISCAL_YEAR_NOT_ENDED`), and only when no earlier year is open (`409 EARLIER_YEAR_OPEN`).
 - The closing entry cannot be reversed (`409 CLOSING_ENTRY_LOCKED`), and a manual journal cannot use `year_end_close` (`422 REFERENCE_TYPE_RESERVED`).
 - The accounting page no longer shows a refused reversal as done.
-- OPEN: balance sheet has no as-of date; no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
+- OPEN: no reopen endpoint; no screen calls close; a new organization has no fiscal year, so nothing is locked until one is created; editing an old invoice moves its revenue to today; postings are dated in UTC, not the organization's zone.
 
 ## Database backup download (2026-12-26)
 - System Settings > Database Backup (superadmin only). `GET/POST /api/v1/settings/database/backup` returns a `pg_dump` custom-format file and writes a `database.backup` audit row. Restore with `pg_restore --no-owner`.
@@ -25,7 +32,7 @@
 - OPEN: no restore from the app, no scheduled or off-site backups; files in S3/MinIO are not included.
 
 ## Searchable, paginated record dropdowns (2026-12-26)
-- One dropdown service: `GET /api/v1/lookups/{resource}?q=&page=&per_page=&exclude=` (`internal/lookups`, 18 resources, tenant-scoped, permission per resource), plus `?ids=` / `?codes=` to label a stored value. Add a source by adding a row in `resources.go`.
+- One dropdown service: `GET /api/v1/lookups/{resource}?q=&page=&per_page=&exclude=` (`internal/lookups`, 19 resources, tenant-scoped, permission per resource), plus `?ids=` / `?codes=` to label a stored value. Add a source by adding a row in `resources.go`.
 - Frontend: `BaseLookupSelect` (search and paging on the server) over `useLookup`; `useLookupApi` for defaults. `BaseSelect` is only for fixed choices; its menu is now `position: fixed`, so tables and drawers do not clip it.
 - All record pickers in sales, procurement, inventory, support, settings, accounting and the POS register prompt use it. The old pickers stopped at the first 100 products.
 - Creating a purchase order no longer fills a missing vendor, warehouse, variant or unit from the first row of any organization. Create and edit share `po_validation.go`: ids must belong to the organization (422), a missing unit means the product's base unit, quantity must be positive. Not audited: orders created earlier may carry another organization's ids.

@@ -105,6 +105,11 @@ test.describe('Customer Relationship Management & B2B Sales (Group 3)', () => {
 
   test('5. Author and submit a new Sales Quotation with customer selection and calculate totals', async ({ page }) => {
     await login(page)
+    // Slow prices: saving must wait for them, not drop the quotation.
+    await page.route('**/api/v1/catalog/products/*', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      await route.continue()
+    })
     await page.goto('/quotations')
     await page.waitForSelector('button:has-text("New Quotation")', { timeout: 10000 })
     await page.click('button:has-text("New Quotation")')

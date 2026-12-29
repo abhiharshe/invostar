@@ -711,11 +711,19 @@
         <!-- Profit & Loss Statement -->
         <BaseCard class="p-6 space-y-4">
           <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            Profit & Loss Statement (all posted entries)
+            Profit & Loss Statement
           </h4>
+          <BaseLookupSelect
+            v-model="pnlYear"
+            resource="fiscal-years"
+            label="Fiscal Year"
+            :static-options="[{ value: '', label: 'All time' }]"
+          />
 
-          <p v-if="!pnl || !hasPnl" class="py-6 text-center text-xs text-neutral-500">
-            No revenue or expenses have been posted to the ledger yet.
+          <BaseSkeleton v-if="pnlLoading" class="h-32 w-full" />
+          <p v-else-if="pnlError" class="py-6 text-center text-xs text-status-danger" role="alert">{{ pnlError }}</p>
+          <p v-else-if="!pnl || !hasPnl" class="py-6 text-center text-xs text-neutral-500">
+            {{ pnlYear ? 'No revenue or expenses were posted in this fiscal year.' : 'No revenue or expenses have been posted to the ledger yet.' }}
           </p>
           <div v-else class="space-y-2 text-xs divide-y divide-neutral-200 dark:divide-neutral-800">
             <div class="flex justify-between pt-2 font-medium text-neutral-900 dark:text-neutral-100">
@@ -746,9 +754,12 @@
           <h4 class="text-xs font-semibold uppercase tracking-wider text-neutral-500">
             Balance Sheet Position
           </h4>
+          <BaseInput v-model="balanceDate" type="date" label="As of" hint="Leave empty to include every posted entry." />
 
-          <p v-if="!balance || !hasBalance" class="py-6 text-center text-xs text-neutral-500">
-            No balances have been posted to the ledger yet.
+          <BaseSkeleton v-if="balanceLoading" class="h-32 w-full" />
+          <p v-else-if="balanceError" class="py-6 text-center text-xs text-status-danger" role="alert">{{ balanceError }}</p>
+          <p v-else-if="!balance || !hasBalance" class="py-6 text-center text-xs text-neutral-500">
+            {{ balanceDate ? 'No balances had been posted by this date.' : 'No balances have been posted to the ledger yet.' }}
           </p>
           <div v-else class="space-y-4 text-xs divide-y divide-neutral-200 dark:divide-neutral-800">
             <div class="pt-2 space-y-2">
@@ -997,7 +1008,13 @@ const abcRows = ref<AbcRow[]>([])
 const batchRows = ref<BatchRow[]>([])
 const tax = ref<TaxLiability | null>(null)
 const pnl = ref<ProfitAndLoss | null>(null)
+const pnlYear = ref('') // fiscal year id; empty means all time
+const pnlLoading = ref(false)
+const pnlError = ref('')
 const balance = ref<BalanceSheet | null>(null)
+const balanceDate = ref('') // YYYY-MM-DD; empty means every posted entry
+const balanceLoading = ref(false)
+const balanceError = ref('')
 
 const summary = computed(() => dashboard.value?.summary ?? null)
 // Without a posted cost the margin would read 100%, which says nothing.
@@ -1055,6 +1072,38 @@ async function loadDashboard() {
   }
 }
 
+let pnlSequence = 0
+async function loadPnl() {
+  const sequence = ++pnlSequence
+  pnlLoading.value = true
+  pnlError.value = ''
+  try {
+    const query = pnlYear.value ? `?fiscal_year_id=${encodeURIComponent(pnlYear.value)}` : ''
+    const report = await fetchReport<ProfitAndLoss>(`financial/pnl${query}`)
+    if (sequence === pnlSequence) pnl.value = report ?? null
+  } catch (err) {
+    if (sequence === pnlSequence) pnlError.value = errorMessage(err)
+  } finally {
+    if (sequence === pnlSequence) pnlLoading.value = false
+  }
+}
+
+let balanceSequence = 0
+async function loadBalance() {
+  const sequence = ++balanceSequence
+  balanceLoading.value = true
+  balanceError.value = ''
+  try {
+    const query = balanceDate.value ? `?as_of=${encodeURIComponent(balanceDate.value)}` : ''
+    const report = await fetchReport<BalanceSheet>(`financial/balance-sheet${query}`)
+    if (sequence === balanceSequence) balance.value = report ?? null
+  } catch (err) {
+    if (sequence === balanceSequence) balanceError.value = errorMessage(err)
+  } finally {
+    if (sequence === balanceSequence) balanceLoading.value = false
+  }
+}
+
 const loaders: Record<string, () => Promise<void>> = {
   sales: async () => {
     const [t, h] = await Promise.all([
@@ -1090,9 +1139,7 @@ const loaders: Record<string, () => Promise<void>> = {
     tax.value = (await fetchReport<TaxLiability>('tax/net-liability')) ?? null
   },
   financial: async () => {
-    const [p, b] = await Promise.all([fetchReport<ProfitAndLoss>('financial/pnl'), fetchReport<BalanceSheet>('financial/balance-sheet')])
-    pnl.value = p ?? null
-    balance.value = b ?? null
+    await Promise.all([loadBalance(), loadPnl()])
   },
   audit: async () => {},
 }
@@ -1182,6 +1229,8 @@ const slipText = computed(() => {
 const printSlip = () => window.print()
 
 watch(activeTab, loadTab)
+watch(pnlYear, loadPnl)
+watch(balanceDate, loadBalance)
 
 onMounted(() => {
   branding.load()

@@ -463,6 +463,18 @@ func TestSalesTotalsDeductReturnsAndCreditNotes(t *testing.T) {
 	exec(`UPDATE pos_returns SET created_at = NOW() - INTERVAL '30 days' WHERE id = $1`, ret)
 	check("today without the old refund", f.get(org, "/sales/daily"), "50", "350", "36")
 
+	// The POS figures leave the invoice out, and follow the day of the sale.
+	exec(`UPDATE pos_orders SET subtotal_amount = 300 WHERE organization_id = $1`, org.ID)
+	daily := f.get(org, "/sales/daily")
+	wantDec(t, "POS orders today", dec(t, daily, "pos_order_count"), "1")
+	wantDec(t, "POS average today", dec(t, daily, "pos_average_order_value"), "300")
+	exec(`UPDATE pos_orders SET created_at = NOW() - INTERVAL '3 days' WHERE organization_id = $1`, org.ID)
+	daily = f.get(org, "/sales/daily")
+	wantDec(t, "POS orders today without the old sale", dec(t, daily, "pos_order_count"), "0")
+	wantDec(t, "POS average without sales", dec(t, daily, "pos_average_order_value"), "0")
+	summary, _, _ = dashboard()
+	wantDec(t, "POS orders, all time", dec(t, summary, "pos_order_count"), "1")
+
 	wantDec(t, "other tenant returns", dec(t, f.get(other, "/sales/daily"), "returns_amount"), "0")
 }
 
@@ -516,6 +528,141 @@ func TestReportsKeepAClosedYearsFigures(t *testing.T) {
 	}
 	must(json.Unmarshal(f.get(org, "/dashboard"), &d))
 	wantDec(t, "dashboard COGS", dec(t, d.Summary, "cogs_amount"), "100")
+}
+
+// The fiscal year filter includes both boundary days and nothing outside them, closed year or not.
+func TestProfitAndLossByFiscalYear(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org, other := testdb.NewOrg(t, f.pool), testdb.NewOrg(t, f.pool)
+	svc := accounting.NewService()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := f.pool.Begin(ctx)
+	must(err)
+	defer tx.Rollback(ctx)
+	newYear := func(o testdb.Org, y string) (id uuid.UUID) {
+		t.Helper()
+		must(tx.QueryRow(ctx, `INSERT INTO fiscal_years (organization_id, name, code, start_date, end_date, status)
+			VALUES ($1, 'FY' || $2::text, 'FY' || $2::text, ($2::text || '-01-01')::date, ($2::text || '-12-31')::date, 'open') RETURNING id`, o.ID, y).Scan(&id))
+		return id
+	}
+	y2020, y2021, foreign := newYear(org, "2020"), newYear(org, "2021"), newYear(other, "2020")
+	branch := org.BranchID
+	post := func(day, debit, credit, amount string) {
+		t.Helper()
+		on, err := time.Parse(time.DateOnly, day)
+		must(err)
+		amt := decimal.RequireFromString(amount)
+		_, err = svc.PostJournalEntryAtTx(ctx, tx, org.ID, "test", uuid.New(), "test", &branch, []accounting.JournalLine{
+			{AccountID: org.AccountID(t, debit), Debit: amt},
+			{AccountID: org.AccountID(t, credit), Credit: amt},
+		}, on, accounting.PostOptions{})
+		must(err)
+	}
+	post("2019-12-31", accounting.AcctReceivable, accounting.AcctB2BRevenue, "1000")
+	post("2020-01-01", accounting.AcctReceivable, accounting.AcctB2BRevenue, "200")
+	post("2020-12-31", accounting.AcctReceivable, accounting.AcctB2BRevenue, "50")
+	post("2020-06-01", accounting.AcctCOGS, accounting.AcctInventory, "100")
+	post("2020-06-01", accounting.AcctRent, accounting.AcctCash, "40")
+	post("2021-01-01", accounting.AcctReceivable, accounting.AcctB2BRevenue, "7")
+	post("2021-01-01", accounting.AcctCOGS, accounting.AcctInventory, "3")
+	post("2021-01-01", accounting.AcctRent, accounting.AcctCash, "2")
+	_, err = svc.CloseFiscalYearTx(ctx, tx, org.ID, y2020, org.UserID)
+	must(err)
+	must(tx.Commit(ctx))
+
+	check := func(query, period, revenue, cogs, opex, profit string) {
+		t.Helper()
+		pnl := f.get(org, "/financial/pnl"+query)
+		wantDec(t, period+" revenue", dec(t, pnl, "net_sales_revenue"), revenue)
+		wantDec(t, period+" COGS", dec(t, pnl, "total_cogs"), cogs)
+		wantDec(t, period+" expenses", dec(t, pnl, "total_opex"), opex)
+		wantDec(t, period+" net profit", dec(t, pnl, "net_profit"), profit)
+		var got struct {
+			Period string `json:"period"`
+		}
+		must(json.Unmarshal(pnl, &got))
+		if got.Period != period {
+			t.Errorf("period = %q, want %q", got.Period, period)
+		}
+	}
+	check("?fiscal_year_id="+y2020.String(), "FY2020", "250", "100", "40", "110")
+	check("?fiscal_year_id="+y2021.String(), "FY2021", "7", "3", "2", "2")
+	check("", "All time", "1257", "103", "42", "1112")
+
+	for id, want := range map[string]int{"nope": http.StatusBadRequest, uuid.NewString(): http.StatusNotFound, foreign.String(): http.StatusNotFound} {
+		req := httptest.NewRequest(http.MethodGet, "/financial/pnl?fiscal_year_id="+id, nil)
+		req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: org.ID, UserID: org.UserID}))
+		rr := httptest.NewRecorder()
+		f.router.ServeHTTP(rr, req)
+		if rr.Code != want {
+			t.Errorf("fiscal_year_id=%s: status %d, want %d", id, rr.Code, want)
+		}
+	}
+}
+
+// The balance sheet includes the chosen day and leaves out everything after it.
+func TestBalanceSheetAsOfDate(t *testing.T) {
+	f := newReportFixture(t)
+	ctx := context.Background()
+	org, other := testdb.NewOrg(t, f.pool), testdb.NewOrg(t, f.pool)
+	svc := accounting.NewService()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	branch := org.BranchID
+	post := func(day, debit, credit, amount string) {
+		t.Helper()
+		on, err := time.Parse(time.DateOnly, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		amt := decimal.RequireFromString(amount)
+		if _, err := svc.PostJournalEntryAtTx(ctx, tx, org.ID, "test", uuid.New(), "test", &branch, []accounting.JournalLine{
+			{AccountID: org.AccountID(t, debit), Debit: amt},
+			{AccountID: org.AccountID(t, credit), Credit: amt},
+		}, on, accounting.PostOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post("2020-03-30", accounting.AcctCash, accounting.AcctOwnerCapital, "1000")
+	post("2020-03-31", accounting.AcctInventory, accounting.AcctPayable, "300") // on the day
+	post("2020-04-01", accounting.AcctPayable, accounting.AcctCash, "120")      // the day after
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(o testdb.Org, query, assets, liabilities, equity string) {
+		t.Helper()
+		bs := f.get(o, "/financial/balance-sheet"+query)
+		wantDec(t, query+" assets", dec(t, bs, "total_assets"), assets)
+		wantDec(t, query+" liabilities", dec(t, bs, "total_liabilities"), liabilities)
+		wantDec(t, query+" equity", dec(t, bs, "total_equity"), equity)
+	}
+	check(org, "?as_of=2020-03-29", "0", "0", "0")
+	check(org, "?as_of=2020-03-30", "1000", "0", "1000")
+	check(org, "?as_of=2020-03-31", "1300", "300", "1000")
+	check(org, "?as_of=2020-04-01", "1180", "180", "1000")
+	check(org, "", "1180", "180", "1000")
+	check(other, "?as_of=2020-04-01", "0", "0", "0")
+	if got := string(f.get(org, "/financial/balance-sheet?as_of=2020-03-31")); !strings.Contains(got, `"as_of_date":"2020-03-31T`) {
+		t.Errorf("as_of_date is not the chosen day: %s", got)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/financial/balance-sheet?as_of=31-03-2020", nil)
+	req = req.WithContext(authctx.WithIdentity(req.Context(), authctx.Identity{IsSuperadmin: true, OrganizationID: org.ID, UserID: org.UserID}))
+	rr := httptest.NewRecorder()
+	f.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("malformed date: status %d, want 400", rr.Code)
+	}
 }
 
 func TestTaxRankingAndHoursDeductReturns(t *testing.T) {

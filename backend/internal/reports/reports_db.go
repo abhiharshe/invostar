@@ -35,8 +35,8 @@ const returnsSQL = `
 // credit notes, for all time or for today. A return counts on the day it is made, as in the journal.
 // Cost of goods sold is what the journal holds, so it is zero until a cost is posted.
 func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOnly bool) (SalesSummary, error) {
-	var gross, discount, returned, tax, units, cogs decimal.Decimal
-	var count int64
+	var gross, discount, returned, tax, units, cogs, posAverage decimal.Decimal
+	var count, posCount int64
 	err := h.db.QueryRow(ctx, `
 		WITH sales AS (
 			SELECT id, 'pos' AS source, subtotal_amount AS gross, discount_amount AS discount, tax_amount AS tax
@@ -61,13 +61,17 @@ func (h *Handler) loadSalesSummary(ctx context.Context, orgID uuid.UUID, todayOn
 		           WHERE a.organization_id = $1 AND je.organization_id = $1 AND a.account_number = '5010'
 		             AND je.reference_type <> $3
 		             AND (NOT $2 OR je.entry_date = CURRENT_DATE)
-		       ), 0)
+		       ), 0),
+		       COUNT(*) FILTER (WHERE source = 'pos'),
+		       COALESCE(ROUND(AVG(gross - discount) FILTER (WHERE source = 'pos'), 2), 0)
 		FROM sales
-	`, orgID, todayOnly, accounting.RefTypeYearEndClose).Scan(&gross, &discount, &returned, &tax, &count, &units, &cogs)
+	`, orgID, todayOnly, accounting.RefTypeYearEndClose).Scan(&gross, &discount, &returned, &tax, &count, &units, &cogs, &posCount, &posAverage)
 	if err != nil {
 		return SalesSummary{}, fmt.Errorf("summing sales: %w", err)
 	}
-	return h.service.CalculateSalesMetrics(gross, discount, returned, tax, cogs, units, count), nil
+	summary := h.service.CalculateSalesMetrics(gross, discount, returned, tax, cogs, units, count)
+	summary.POSOrderCount, summary.POSAverageOrderValue = posCount, posAverage
+	return summary, nil
 }
 
 // loadTopProducts ranks the variants sold at the POS by sales value, with Pareto grades. Returned units

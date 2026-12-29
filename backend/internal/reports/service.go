@@ -27,6 +27,8 @@ type SalesSummary struct {
 	TotalUnitsSold          decimal.Decimal `json:"total_units_sold"`
 	AverageTransactionValue decimal.Decimal `json:"average_transaction_value"` // ATV
 	UnitsPerTransaction     decimal.Decimal `json:"units_per_transaction"`      // UPT
+	POSOrderCount           int64           `json:"pos_order_count"`           // the counts above include invoices
+	POSAverageOrderValue    decimal.Decimal `json:"pos_average_order_value"`   // before tax and returns, like ATV
 }
 
 // CashierZReport represents end-of-shift register settlement.
